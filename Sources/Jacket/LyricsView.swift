@@ -91,7 +91,7 @@ struct LyricsView: View {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 36, height: 34)
+                        .frame(width: 40, height: 36)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -104,7 +104,7 @@ struct LyricsView: View {
                 } label: {
                     Image(systemName: "rectangle.on.rectangle")
                         .font(.system(size: 13, weight: .medium))
-                        .frame(width: 36, height: 34)
+                        .frame(width: 40, height: 36)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -112,9 +112,8 @@ struct LyricsView: View {
                 .help("切换全屏")
             }
             .foregroundStyle(.white.opacity(0.88))
-            .jacketFloatingGlass(cornerRadius: 17)
-            .padding(.leading, 74)
-            .offset(y: -10)
+            .jacketFloatingGlass(cornerRadius: 18)
+            .padding(.leading, 94)
             Spacer()
         }
         .padding(.horizontal, 20)
