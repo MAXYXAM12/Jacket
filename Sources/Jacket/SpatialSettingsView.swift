@@ -4,7 +4,7 @@ import SwiftUI
 /// 侧栏「设置 → 高级」：头追空间音频的全部参数（大部分是可直接输入的数值框）。
 struct SpatialSettingsView: View {
     @EnvironmentObject private var player: AudioPlayer
-    var snapshotHeight: CGFloat? = 900
+    var snapshotHeight: CGFloat? = 1500
     @ViewState private var actionMessage: String?
 
     private func binding<T>(_ keyPath: WritableKeyPath<SpatialSettings, T>) -> Binding<T> {
@@ -25,8 +25,9 @@ struct SpatialSettingsView: View {
         Form {
             statusSection
             layoutSection
+            if player.spatialSettings.layout == .speakerNatural { naturalSection }
             geometrySection
-            hfSection
+            if player.spatialSettings.layout == .msThree { bandsSection }
             reverbSection
             trackingSection
             manualSection
@@ -41,7 +42,7 @@ struct SpatialSettingsView: View {
 
     private var statusSection: some View {
         Section {
-            Toggle("启用头追空间音频（M/S + HRTF）", isOn: binding(\.enabled))
+            Toggle("启用头追空间音频", isOn: binding(\.enabled))
 
             HStack(alignment: .top, spacing: 10) {
                 Text("实时状态")
@@ -109,7 +110,7 @@ struct SpatialSettingsView: View {
         } header: {
             Label("空间音频", systemImage: "headphones")
         } footer: {
-            Text("开关、布局、侧增益、高频侧柔化改变后会重新准备当前曲目（解码→升频→拆分），其余参数实时生效。空间音频与位精确直通互斥；输出经 AUHAL 独占到耳机口。首次开启摄像头追踪会弹系统授权框；若之前拒绝过，系统不会再弹，请点“打开摄像头设置”在 隐私与安全性 → 摄像头 中勾选 Jacket，并完全退出重开 App。")
+            Text("布局、声道滤波、Crossfeed、ER／Late 改变后会重新准备当前曲目；几何、距离和头追参数实时生效。自定义房间处理会增加整曲准备时间。空间音频与位精确直通互斥；首次开启摄像头追踪需要系统授权。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -132,8 +133,10 @@ struct SpatialSettingsView: View {
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            numberRow("侧声道方位角（°）", "侧音箱离正前的角度，45°–65° 为甜点", \.sideAzimuthDeg, unit: "°", digits: 1)
-            Slider(value: numberBinding(\.sideAzimuthDeg), in: 0...90)
+            if player.spatialSettings.layout == .msThree || player.spatialSettings.layout == .directStereo {
+                numberRow("侧声道方位角（°）", "侧音箱离正前的角度，45°–65° 为甜点", \.sideAzimuthDeg, unit: "°", digits: 1)
+                Slider(value: numberBinding(\.sideAzimuthDeg), in: 0...90)
+            }
         } header: {
             Label("声场布局", systemImage: "dot.radiowaves.left.and.right")
         } footer: {
@@ -147,57 +150,91 @@ struct SpatialSettingsView: View {
     // MARK: - 几何与增益
 
     private var geometrySection: some View {
-        Section {
-            numberRow("中置增益（M 路）", "1.0 = 原始中置电平；改变后重载当前曲目", \.centerGain)
-            numberRow("侧声道增益（S 路）", ">1 更宽；改变后重载当前曲目", \.sideGain)
-            numberRow("中置仰角", "米；略微抬高可减少头中感", \.centerElevationMeters, unit: "m")
-            numberRow("侧声道仰角", "米", \.sideElevationMeters, unit: "m")
-            numberRow("声源半径", "米；三路到 listener 的基准距离", \.speakerRadiusMeters, unit: "m")
-            numberRow("中置距离倍数", "相对半径（<1 更近）", \.centerDistanceFactor, unit: "×")
-            numberRow("侧声道距离倍数", "相对半径（>1 更远、更发散）", \.sideDistanceFactor, unit: "×")
-        } header: {
-            Label("几何与电平", systemImage: "ruler")
+        Group {
+            if player.spatialSettings.layout != .ambienceBed {
+                Section {
+                    if player.spatialSettings.layout == .msThree {
+                        numberRow("中置增益（M 路）", "独立中置电平", \.centerGain)
+                        numberRow("总体侧增益（S 路）", "在四段侧声道处理之后统一应用", \.sideGain)
+                        numberRow("中置仰角", "米；略微抬高可减少头中感", \.centerElevationMeters, unit: "m")
+                        numberRow("中置距离倍数", "相对半径（<1 更近）", \.centerDistanceFactor, unit: "×")
+                    }
+                    numberRow("侧声道仰角", "米", \.sideElevationMeters, unit: "m")
+                    numberRow("声源半径", "米；各点声源到 listener 的基准距离", \.speakerRadiusMeters, unit: "m")
+                    numberRow("侧声道距离倍数", "相对半径（>1 更远、更发散）", \.sideDistanceFactor, unit: "×")
+                } header: {
+                    Label("几何与电平", systemImage: "ruler")
+                }
+            }
         }
     }
 
-    // MARK: - 高频侧柔化
+    // MARK: - 自然音箱
 
-    private var hfSection: some View {
+    private var naturalSection: some View {
         Section {
-            Toggle("高频侧声道柔化（零相位高频搁架）", isOn: binding(\.hfSoftenEnabled))
-            numberRow("截止频率", "高于此频率的侧声道被衰减（默认 5500 Hz）", \.hfSoftenFcHz, unit: "Hz", digits: 0)
-            numberRow("高频衰减量", "负值，例如 −5 dB（默认）", \.hfSoftenDb, unit: "dB", digits: 1)
+            numberRow("Crossfeed 电平", "对侧低频延迟信号混入本侧；−12 dB 较温和", \.naturalCrossfeedDb, unit: "dB", digits: 1)
+            numberRow("对侧延迟", "模拟音箱到远侧耳的额外传播时间", \.naturalDelayMs, unit: "ms", digits: 2)
+            numberRow("Crossfeed 低通", "只让较低频率参与对侧混合", \.naturalCutoffHz, unit: "Hz", digits: 0)
         } header: {
-            Label("高频瞬态", systemImage: "waveform")
+            Label("自然音箱 Crossfeed", systemImage: "hifispeaker.2")
         } footer: {
-            Text("电子乐强瞬态发毛主要来自 S 路 ×1.35 经 ±方位角 HRTF 后的多副本。对 S 做正反向各半量的高频搁架（幅度平方、相位为零），低中频宽度不变；修改后重载当前曲目。仅 M/S 三路布局生效。")
+            Text("±32° 虚拟音箱配合延迟、低通 Crossfeed，减轻普通耳机左右完全分离的头中感。此模式不是独立 HRTF 干湿强度控制；修改后重新准备当前曲目。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    // MARK: - 空间混响 ER
+    // MARK: - 分频段侧声道
+
+    private var bandsSection: some View {
+        Section {
+            numberRow("低频 / 低中频分界", "默认 140 Hz", \.bassMonoHz, unit: "Hz", digits: 0)
+            numberRow("低中频 / 高中频分界", "默认 1.8 kHz", \.sideMidCrossoverHz, unit: "Hz", digits: 0)
+            numberRow("高中频 / 高频分界", "默认 5.5 kHz", \.hfSoftenFcHz, unit: "Hz", digits: 0)
+            Toggle("低频侧声道归零", isOn: binding(\.bassMonoEnabled))
+            if !player.spatialSettings.bassMonoEnabled {
+                numberRow("低频侧增益", "低频段保留时可独立调整", \.sideLowGainDb, unit: "dB", digits: 1)
+            }
+            numberRow("低中频侧增益", "低频分界至中间分界", \.sideMidGainDb, unit: "dB", digits: 1)
+            numberRow("高中频侧增益", "中间分界至高频分界", \.sideUpperMidGainDb, unit: "dB", digits: 1)
+            numberRow("高频侧增益", "包含原高频柔化，仅应用一次；默认 −8 dB", \.sideHighGainDb, unit: "dB", digits: 1)
+        } header: {
+            Label("四段侧声道控制", systemImage: "slider.horizontal.3")
+        } footer: {
+            Text("零相位低通与残差构成四个互补频段，可分别调整低频稳定性、人声宽度、存在感与空气感。总体侧增益在四段合成之后应用；仅 M/S 三路生效。")
+                .font(.system(size: 9))
+                .foregroundStyle(JacketTheme.tertiaryText)
+        }
+    }
+
+    // MARK: - 早期反射与晚混响
 
     private var reverbSection: some View {
         Section {
-            Toggle("启用环境混响 / 早期反射", isOn: binding(\.erEnabled))
-            Picker("工厂预设", selection: binding(\.erPreset)) {
+            Toggle("启用早期反射与晚混响", isOn: binding(\.erEnabled))
+            Picker("房间尺度", selection: binding(\.erPreset)) {
                 ForEach(SpatialReverbPreset.allCases) { preset in
                     Text(preset.title).tag(preset)
                 }
             }
             .pickerStyle(.menu)
-            numberRow("混响电平", "−40 … +40 dB", \.erLevelDb, unit: "dB", digits: 1)
-            Toggle("混响高频搁架滤波", isOn: binding(\.erToneEnabled))
-            numberRow("滤波频率", "混响尾部的高频搁架转折点", \.erToneFrequencyHz, unit: "Hz", digits: 0)
-            numberRow("滤波增益", "压一点高频让混响更自然", \.erToneGainDb, unit: "dB", digits: 1)
-            numberRow("中置源的混响混合", "0 = 中置完全干声（瞬态清晰）", \.centerReverbBlend)
-            numberRow("侧声道的混响混合", "越大两侧越有空间感", \.sideReverbBlend)
+            numberRow("首组反射延迟", "三组短反射的基础间距，房间预设会调整尺度", \.earlyDelayMs, unit: "ms", digits: 1)
+            numberRow("早期反射电平", "提供空间边界感，过高会削弱清晰度", \.earlyLevelDb, unit: "dB", digits: 1)
+            numberRow("Late RT60", "晚混响衰减 60 dB 的基础时间", \.lateRt60Seconds, unit: "s", digits: 2)
+            numberRow("晚混响电平", "独立控制反射后的持续尾部", \.lateLevelDb, unit: "dB", digits: 1)
+            numberRow("晚混响高频阻尼", "较低频率会让暗色尾部衰减更自然", \.lateDampingHz, unit: "Hz", digits: 0)
+            numberRow("瞬态保护", "0 = 关闭；1 = 起音时最大限度降低湿声发送", \.transientProtection)
+            if player.spatialSettings.layout == .msThree {
+                numberRow("中置源发送量", "0 = 中置完全干声（瞬态清晰）", \.centerReverbBlend)
+                numberRow("侧声道发送量", "越大两侧越有空间感", \.sideReverbBlend)
+            } else {
+                numberRow("声源发送量", "统一控制两路或环境床的房间发送", \.sideReverbBlend)
+            }
         } header: {
-            Label("环境混响（ER）", systemImage: "aqi.medium")
+            Label("早期反射与晚混响", systemImage: "aqi.medium")
         } footer: {
-            Text("混响由 AVAudioEnvironmentNode 内置 reverb 渲染（非烘进波形），随 listener 姿态实时变化；按声源分别设置 reverbBlend 可让中置保持干净、侧向获得空气感。")
+            Text("ER 由三组离散短反射生成，Late 使用带高频阻尼的反馈梳状与全通网络。瞬态保护只降低起音进入房间网络的电平，不削减干声，也不截断已有尾部。处理后进入 HRTF，环境节点内置混响保持关闭。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -267,7 +304,7 @@ struct SpatialSettingsView: View {
                 }
                 Spacer()
             }
-            Text("默认：M/S 三路 · 侧音箱 55° · 中置 0.95 / 侧 1.35 · 高频侧柔化开（5.5 kHz 以上 −5 dB）· 环境混响 mediumRoom −12 dB · 中置混响混合 0.08 / 侧向 0.30 · 灵敏度 1.0 · 平滑 0.20 · yaw 已翻转（前置摄像头约定）。")
+            Text("默认：M/S 三路 · 55° · 四段分界 140 Hz / 1.8 kHz / 5.5 kHz · 低频侧归零、高频侧 −8 dB · ER 16 ms / −18 dB · Late RT60 0.8 s / −22 dB · 瞬态保护 0.5。自然音箱默认 ±32°、Crossfeed −12 dB / 0.28 ms / 1.8 kHz。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
