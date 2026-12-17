@@ -5,10 +5,9 @@ import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Jacket's glass surfaces and ink colors are authored for a dark
-        // appearance. Without this, macOS light mode turns .regularMaterial /
-        // .ultraThinMaterial into near-white panels with near-white text.
-        NSApp.appearance = NSAppearance(named: .darkAqua)
+        // Appearance is controlled by the user's Follow System / Light / Dark
+        // setting on the SwiftUI scenes; lyrics independently use dark chrome.
+        NSApp.appearance = nil
 
         // Diagnostic hook: `JACKET_UI=settings` opens the settings window on
         // launch so layout can be captured without driving the menu bar.
@@ -252,7 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if ProcessInfo.processInfo.environment["JACKET_UI"] == "shell" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                SnapshotRenderer.renderShell(to: "/tmp/jacket-shell.png")
+                SnapshotRenderer.renderShell(to: ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PATH"] ?? "/tmp/jacket-shell.png")
                 NSApp.terminate(nil)
             }
         }
@@ -266,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `JACKET_UI=lyrics` renders the full-window lyrics screen offscreen.
         if ProcessInfo.processInfo.environment["JACKET_UI"] == "lyrics" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                SnapshotRenderer.renderLyrics(to: "/tmp/jacket-lyrics.png")
+                SnapshotRenderer.renderLyrics(to: ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PATH"] ?? "/tmp/jacket-lyrics.png")
                 NSApp.terminate(nil)
             }
         }
@@ -342,6 +341,13 @@ struct JacketApp: App {
     @StateObject private var appleMusic = AppleMusicSession()
     @StateObject private var appleMusicDownloader = AppleMusicDownloadTool()
     @StateObject private var appleMusicRuntime = AppleMusicRuntime()
+    @AppStorage("jacket.appearance.followSystem") private var followSystemAppearance = true
+    @AppStorage("jacket.appearance.dark") private var darkAppearance = false
+    @AppStorage("jacket.appearance.accentHex") private var accentHex = JacketTheme.defaultAccentHex
+
+    private var preferredAppearance: ColorScheme? {
+        followSystemAppearance ? nil : (darkAppearance ? .dark : .light)
+    }
 
     var body: some Scene {
         WindowGroup("Jacket") {
@@ -353,7 +359,7 @@ struct JacketApp: App {
                 .environmentObject(appleMusicDownloader)
                 .environmentObject(appleMusicRuntime)
                 .frame(minWidth: 1080, minHeight: 720)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(preferredAppearance)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     playback.stop()
                     appleMusicDownloader.shutdown()
@@ -422,7 +428,7 @@ struct JacketApp: App {
                 .environmentObject(appleMusic)
                 .environmentObject(appleMusicDownloader)
                 .environmentObject(appleMusicRuntime)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(preferredAppearance)
         }
     }
 }

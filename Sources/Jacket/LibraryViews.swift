@@ -40,13 +40,49 @@ struct HomeView: View {
             EmptyLibraryView(importFolder: importFolder)
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    hero
-                    stats
-                    listeningSection
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack(alignment: .center) {
+                        Text("首页")
+                            .font(.system(size: 32, weight: .bold))
+                        Spacer()
+                        Button {
+                            let shuffled = tracks.shuffled()
+                            if let first = shuffled.first { playback.play(first, queue: shuffled) }
+                        } label: {
+                            Label("随机播放", systemImage: "shuffle")
+                        }
+                        .buttonStyle(JacketGlassButtonStyle())
+                        .handCursor()
+                    }
+
+                    if !listening.topAlbums.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("最近播放")
+                                .font(.system(size: 21, weight: .bold))
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 24)], spacing: 26) {
+                                ForEach(albums.prefix(10)) { album in
+                                    HomeAlbumCard(album: album) { openAlbum(album) }
+                                }
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("资料库")
+                            .font(.system(size: 21, weight: .bold))
+                        Text("\(albums.count) 张专辑 · \(library.tracks.count) 首歌曲")
+                            .font(.system(size: 12))
+                            .foregroundStyle(JacketTheme.secondaryText)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 24)], spacing: 26) {
+                            ForEach(albums) { album in
+                                HomeAlbumCard(album: album) { openAlbum(album) }
+                            }
+                        }
+                    }
                 }
-                .padding(.horizontal, 28)
-                .padding(.bottom, 32)
+                .padding(.horizontal, 30)
+                .padding(.top, 22)
+                .padding(.bottom, 160)
             }
         }
     }
@@ -70,9 +106,10 @@ struct HomeView: View {
                     Label("随机播放全部", systemImage: "shuffle")
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 15)
-                        .padding(.vertical, 8)
+                        .padding(.top, 8)
+                .padding(.bottom, 160)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(JacketGlassButtonStyle(prominent: true))
                 .handCursor()
                 .padding(.top, 4)
             }
@@ -249,7 +286,7 @@ private struct RankedRow: View {
                     HStack {
                         Text(item.title)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(hovering ? JacketTheme.accent : .white)
+                            .foregroundStyle(hovering ? JacketTheme.accent : .primary)
                             .lineLimit(1)
                         Spacer()
                         Text(formatDuration(item.seconds))
@@ -309,7 +346,35 @@ private struct HomeStat: View {
         .buttonStyle(.plain)
         .handCursor()
         .padding(13)
-        .glassCard(cornerRadius: 14)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct HomeAlbumCard: View {
+    let album: AlbumGroup
+    let action: () -> Void
+    @ViewState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                ArtworkView(data: album.artworkData, title: album.title, cornerRadius: 7)
+                    .aspectRatio(1, contentMode: .fit)
+                    .shadow(color: .black.opacity(hovering ? 0.20 : 0.10), radius: hovering ? 12 : 6, y: 3)
+                Text(album.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                Text(album.artist)
+                    .font(.system(size: 12))
+                    .foregroundStyle(JacketTheme.secondaryText)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .handCursor()
+        .onHover { hovering = $0 }
     }
 }
 
@@ -328,7 +393,8 @@ struct AlbumsView: View {
                     }
                 }
                 .padding(.horizontal, 28)
-                .padding(.vertical, 8)
+                .padding(.top, 8)
+                .padding(.bottom, 160)
             }
         }
     }
@@ -342,12 +408,12 @@ private struct AlbumCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 10) {
-                ArtworkView(data: album.artworkData, title: album.title, cornerRadius: 16)
+                ArtworkView(data: album.artworkData, title: album.title, cornerRadius: 7)
                     .aspectRatio(1, contentMode: .fit)
                     .shadow(color: .black.opacity(hovering ? 0.35 : 0.20), radius: hovering ? 20 : 12, y: 9)
                 Text(album.title)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text("\(album.artist) · \(album.tracks.count) 首")
                     .font(.system(size: 10))
@@ -388,14 +454,15 @@ struct ArtistsView: View {
                                 .foregroundStyle(JacketTheme.tertiaryText)
                         }
                         .padding(12)
-                        .glassCard(cornerRadius: 14)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .handCursor()
                 }
             }
             .padding(.horizontal, 28)
-            .padding(.vertical, 8)
+            .padding(.top, 8)
+                .padding(.bottom, 160)
         }
     }
 }
@@ -460,7 +527,6 @@ struct FoldersView: View {
                 if let currentPath {
                     HStack(spacing: 12) {
                         DetailBackButton(title: "返回上级", action: { self.currentPath = parentPath })
-                            .frame(width: 180)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(URL(fileURLWithPath: currentPath).lastPathComponent)
                                 .font(.system(size: 16, weight: .semibold))
@@ -520,7 +586,8 @@ struct FoldersView: View {
                 }
             }
             .padding(.horizontal, 28)
-            .padding(.vertical, 8)
+            .padding(.top, 8)
+                .padding(.bottom, 160)
         }
         .onChange(of: library.folders) { _, _ in
             if let path = currentPath, !FileManager.default.fileExists(atPath: path) {
@@ -551,7 +618,7 @@ private struct FolderRow: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(name)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(hovering ? JacketTheme.accent : .white)
+                        .foregroundStyle(hovering ? JacketTheme.accent : .primary)
                         .lineLimit(1)
                     Text(detail)
                         .font(.system(size: 10, design: .monospaced))
@@ -590,7 +657,7 @@ private struct FolderRow: View {
             }
         }
         .padding(16)
-        .glassCard(cornerRadius: 16)
+        .contentShape(Rectangle())
     }
 }
 
@@ -610,7 +677,8 @@ struct TrackCollectionView: View {
                     TrackListView(tracks: tracks, showsHeader: true, showTrack: showTrack)
                 }
                 .padding(.horizontal, 28)
-                .padding(.vertical, 8)
+                .padding(.top, 8)
+                .padding(.bottom, 160)
             }
         }
     }
@@ -652,6 +720,7 @@ private struct TrackRow: View {
     let queue: [Track]
     let showTrack: (Track) -> Void
     @ViewState private var hovering = false
+    @ViewState private var selected = false
 
     private var isCurrent: Bool {
         playback.currentTrackID == track.id
@@ -677,7 +746,7 @@ private struct TrackRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
                     .font(.system(size: 12, weight: isCurrent ? .semibold : .medium))
-                    .foregroundStyle(isCurrent ? JacketTheme.accent : .white)
+                    .foregroundStyle(isCurrent ? JacketTheme.accent : .primary)
                     .lineLimit(1)
                 Text(track.artist)
                     .font(.system(size: 10))
@@ -704,6 +773,8 @@ private struct TrackRow: View {
             .buttonStyle(.plain)
             .handCursor()
             .frame(width: 24)
+            .opacity(track.isFavorite || hovering || selected ? 1 : 0)
+            .accessibilityHidden(!(track.isFavorite || hovering || selected))
 
             Button { showTrack(track) } label: {
                 Image(systemName: "info.circle")
@@ -712,15 +783,18 @@ private struct TrackRow: View {
             .buttonStyle(.plain)
             .handCursor()
             .frame(width: 24)
+            .opacity(hovering || selected ? 1 : 0)
+            .accessibilityHidden(!(hovering || selected))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isCurrent ? JacketTheme.accent.opacity(0.09) : (hovering ? .white.opacity(0.045) : .clear))
+                .fill(selected ? JacketTheme.accent.opacity(0.12) : (isCurrent ? JacketTheme.accent.opacity(0.07) : (hovering ? .primary.opacity(0.035) : .clear)))
         }
         .contentShape(Rectangle())
-        .onTapGesture { playback.play(track, queue: queue) }
+        .onTapGesture(count: 2) { playback.play(track, queue: queue) }
+        .onTapGesture(count: 1) { selected.toggle() }
         .handCursor()
         .onHover { hovering = $0 }
     }
@@ -759,7 +833,7 @@ struct CollectionDetailView: View {
                         Label("播放", systemImage: "play.fill")
                             .padding(.horizontal, 14)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(JacketGlassButtonStyle(prominent: true))
                     .handCursor()
                     .padding(.top, 4)
                 }
@@ -819,7 +893,7 @@ struct EmptyLibraryView: View {
                 Label("选择音乐文件夹", systemImage: "folder")
                     .padding(.horizontal, 12)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(JacketGlassButtonStyle(prominent: true))
             .handCursor()
             Text("支持 MP3、M4A、AAC、WAV、AIFF、FLAC、ALAC")
                 .font(.system(size: 9))

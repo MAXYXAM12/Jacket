@@ -6,31 +6,159 @@ import SwiftUI
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 enum JacketTheme {
-    static let background = Color(red: 0.035, green: 0.041, blue: 0.065)
-    static let panel = Color(red: 0.07, green: 0.075, blue: 0.11)
-    static let accent = Color(red: 0.76, green: 0.60, blue: 1.0)
-    static let accentWarm = Color(red: 1.0, green: 0.60, blue: 0.42)
-    static let secondaryText = Color.white.opacity(0.56)
-    static let tertiaryText = Color.white.opacity(0.34)
+    static let defaultAccentHex = "#FA2D48"
+    static let background = Color(nsColor: .windowBackgroundColor)
+    static let panel = Color(nsColor: .controlBackgroundColor)
+    static var accent: Color {
+        let stored = UserDefaults.standard.string(forKey: "jacket.appearance.accentHex") ?? defaultAccentHex
+        return color(hex: normalizedHex(stored) ?? defaultAccentHex)
+    }
+    static var accentWarm: Color { accent }
+    static let secondaryText = Color.primary.opacity(0.56)
+    static let tertiaryText = Color.primary.opacity(0.36)
+
+    static func normalizedHex(_ input: String) -> String? {
+        var value = input.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if value.hasPrefix("#") { value.removeFirst() }
+        guard value.count == 6, value.allSatisfy(\.isHexDigit) else { return nil }
+        return "#" + value
+    }
+
+    static func color(hex: String) -> Color {
+        let value = String((normalizedHex(hex) ?? defaultAccentHex).dropFirst())
+        var rgb: UInt64 = 0
+        Scanner(string: value).scanHexInt64(&rgb)
+        return Color(
+            red: Double((rgb >> 16) & 0xFF) / 255,
+            green: Double((rgb >> 8) & 0xFF) / 255,
+            blue: Double(rgb & 0xFF) / 255
+        )
+    }
 }
 
 struct GlassCardModifier: ViewModifier {
     var cornerRadius: CGFloat = 18
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+            .background {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        shape.fill(
+                            LinearGradient(
+                                colors: [.white.opacity(0.095), .white.opacity(0.018), .black.opacity(0.045)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    }
             }
-            .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
+            .overlay {
+                shape
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.30), .white.opacity(0.075), JacketTheme.accent.opacity(0.12)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            }
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(.white.opacity(0.12))
+                    .frame(height: 1)
+                    .padding(.horizontal, cornerRadius)
+                    .offset(y: 1)
+            }
+            .shadow(color: .black.opacity(0.24), radius: 20, y: 10)
+    }
+}
+
+/// A static, low-cost background shared by the window and modal surfaces.
+/// Materials above it provide the translucency; no private Liquid Glass API.
+struct JacketBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        ZStack {
+            JacketTheme.background
+            RadialGradient(
+                colors: [colorScheme == .dark ? JacketTheme.accent.opacity(0.10) : .white.opacity(0.90), .clear],
+                center: .topLeading, startRadius: 0, endRadius: 720
+            )
+        }
+        .ignoresSafeArea()
+    }
+}
+
+struct JacketGlassButtonStyle: ButtonStyle {
+    var prominent = false
+    var compact = false
+    @ViewState private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        return configuration.label
+            .font(.system(size: compact ? 12 : 13, weight: .semibold))
+            .foregroundStyle(prominent ? Color.white : Color.primary.opacity(isEnabled ? 0.88 : 0.32))
+            .padding(.horizontal, compact ? 11 : 15)
+            .frame(minHeight: compact ? 30 : 36)
+            .background {
+                if #available(macOS 26.0, *) {
+                    Capsule()
+                        .fill(prominent ? JacketTheme.accent.opacity(0.01) : Color.clear)
+                        .glassEffect(
+                            prominent ? .regular.tint(JacketTheme.accent).interactive() : .regular.interactive(),
+                            in: Capsule()
+                        )
+                } else {
+                    Capsule(style: .continuous)
+                        .fill(prominent ? AnyShapeStyle(JacketTheme.accent) : AnyShapeStyle(.regularMaterial))
+                        .overlay { Capsule().fill(.white.opacity(prominent ? 0 : (hovering ? 0.10 : 0.035))) }
+                        .overlay { Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.7) }
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.55)
+            .brightness(pressed ? -0.08 : 0)
+            .scaleEffect(pressed ? 0.96 : 1)
+            .shadow(color: .black.opacity(hovering ? 0.25 : 0.12), radius: hovering ? 10 : 5, y: 3)
+            .animation(.easeOut(duration: 0.14), value: hovering)
+            .animation(.easeOut(duration: 0.10), value: pressed)
+            .onHover { hovering = $0 }
     }
 }
 
 extension View {
     func glassCard(cornerRadius: CGFloat = 18) -> some View {
         modifier(GlassCardModifier(cornerRadius: cornerRadius))
+    }
+
+    @ViewBuilder
+    func jacketFloatingGlass(cornerRadius: CGFloat = 18) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.10), lineWidth: 0.7)
+                }
+                .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
+        }
+    }
+
+    @ViewBuilder
+    func jacketCircularGlass() -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            background(.regularMaterial, in: Circle())
+                .overlay { Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 0.7) }
+                .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+        }
     }
 
     /// SwiftUI buttons keep the arrow cursor, and onHover + push/pop is
@@ -99,39 +227,24 @@ private struct CursorRectView: NSViewRepresentable {
     }
 }
 
-/// Shared navigation control for detail pages. The hit area is deliberately
-/// much larger than the glyphs: the whole 180×36 capsule reacts to hover and
-/// returns, so the user does not have to aim at the two Chinese characters.
+/// Apple Music-style circular navigation control shared by detail pages.
 struct DetailBackButton: View {
     let title: String
     let action: () -> Void
-    @ViewState private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 14, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-            }
-            .foregroundStyle(hovering ? JacketTheme.accent : JacketTheme.secondaryText)
-            .padding(.horizontal, 14)
-            .frame(width: 180, height: 36, alignment: .leading)
-            .background {
-                if hovering {
-                    Capsule()
-                        .fill(JacketTheme.accent.opacity(0.12))
-                }
-            }
-            .contentShape(Rectangle())
+            Image(systemName: "chevron.left")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 34, height: 34)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .jacketCircularGlass()
         .handCursor()
-        .frame(width: 180, height: 36, alignment: .leading)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .help("返回")
+        .keyboardShortcut(.escape, modifiers: [])
+        .help("\(title) · Esc")
+        .accessibilityLabel(title)
     }
 }
 
@@ -188,7 +301,7 @@ struct ArtworkView: View {
 struct MetricBlock: View {
     let label: String
     let value: String
-    var tint: Color = .white
+    var tint: Color = .primary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {

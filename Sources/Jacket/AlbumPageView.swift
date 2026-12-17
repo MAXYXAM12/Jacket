@@ -33,7 +33,7 @@ struct AlbumPageView: View {
                     trackTable
                 }
                 .padding(.horizontal, 30)
-                .padding(.bottom, 32)
+                .padding(.bottom, 160)
             }
         }
         .background(JacketTheme.background)
@@ -48,17 +48,17 @@ struct AlbumPageView: View {
                 .tracking(1.2)
                 .foregroundStyle(JacketTheme.tertiaryText)
         }
-        // The hidden titlebar leaves the traffic lights at y≈14. Lift the
-        // 36 pt back control so its centre sits on that same line.
-        .padding(.horizontal, 22)
-        .padding(.top, -8)
+        .padding(.leading, 22)
+        .padding(.trailing, 22)
+        .padding(.bottom, 8)
+        .offset(y: -35)
     }
 
     private var albumHeader: some View {
         HStack(alignment: .bottom, spacing: 24) {
-            ArtworkView(data: album.artworkData, title: album.title, cornerRadius: 20)
-                .frame(width: 190, height: 190)
-                .shadow(color: .black.opacity(0.35), radius: 26, y: 12)
+            ArtworkView(data: album.artworkData, title: album.title, cornerRadius: 8)
+                .frame(width: 210, height: 210)
+                .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
 
             VStack(alignment: .leading, spacing: 9) {
                 Text("ALBUM")
@@ -66,7 +66,7 @@ struct AlbumPageView: View {
                     .tracking(1.7)
                     .foregroundStyle(JacketTheme.accent)
                 Text(album.title)
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .font(.system(size: 30, weight: .bold))
                     .lineLimit(2)
                 Text(album.artist)
                     .font(.system(size: 15, weight: .medium))
@@ -74,18 +74,26 @@ struct AlbumPageView: View {
                 Text("\(tracks.count) 首曲目 · \(formatTime(tracks.reduce(0) { $0 + $1.duration }))")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(JacketTheme.tertiaryText)
-                Button {
-                    if let first = tracks.first {
-                        playback.play(first, queue: tracks)
+                HStack(spacing: 10) {
+                    Button {
+                        if let first = tracks.first { playback.play(first, queue: tracks) }
+                    } label: {
+                        Label("播放", systemImage: "play.fill").frame(minWidth: 64)
                     }
-                } label: {
-                    Label("播放", systemImage: "play.fill")
-                        .padding(.horizontal, 12)
+                    .buttonStyle(JacketGlassButtonStyle(prominent: true))
+                    .handCursor()
+                    .disabled(tracks.isEmpty)
+                    Button {
+                        let shuffled = tracks.shuffled()
+                        if let first = shuffled.first { playback.play(first, queue: shuffled) }
+                    } label: {
+                        Label("随机播放", systemImage: "shuffle").frame(minWidth: 84)
+                    }
+                    .buttonStyle(JacketGlassButtonStyle())
+                    .handCursor()
+                    .disabled(tracks.isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .handCursor()
-                .disabled(tracks.isEmpty)
-                .padding(.top, 4)
+                .padding(.top, 5)
             }
             Spacer()
         }
@@ -154,7 +162,7 @@ private struct AlbumTrackRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
                     .font(.system(size: 13, weight: isCurrent ? .semibold : .medium))
-                    .foregroundStyle(isCurrent ? JacketTheme.accent : .white)
+                    .foregroundStyle(isCurrent ? JacketTheme.accent : .primary)
                     .lineLimit(1)
                 Text(track.artist)
                     .font(.system(size: 10))
@@ -200,7 +208,7 @@ private struct AlbumTrackRow: View {
         .padding(.vertical, 8)
         .background {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isCurrent ? JacketTheme.accent.opacity(0.09) : (hovering ? .white.opacity(0.045) : .clear))
+                .fill(isCurrent ? JacketTheme.accent.opacity(0.09) : (hovering ? .primary.opacity(0.035) : .clear))
         }
         .contentShape(Rectangle())
         .onTapGesture {

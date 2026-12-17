@@ -60,17 +60,13 @@ struct NowPlayingBar: View {
     var body: some View {
         VStack(spacing: 0) {
             if isWeb {
-                WebProgressView(
-                    position: web.position,
-                    duration: web.duration,
-                    onSeek: { web.seek(to: $0) }
-                )
-                .padding(.horizontal, 22)
-                .padding(.top, 10)
+                WebProgressView(position: web.position, duration: web.duration, onSeek: { web.seek(to: $0) })
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
             } else {
                 WaveformProgressView()
-                    .padding(.horizontal, 22)
-                    .padding(.top, 10)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
             }
 
             HStack(spacing: 16) {
@@ -183,7 +179,7 @@ struct NowPlayingBar: View {
                     .buttonStyle(.plain)
                     .handCursor()
                     .disabled(!canTransport || (!isWeb && player.isLoading))
-                    .shadow(color: .white.opacity(0.12), radius: 8)
+                    .shadow(color: .primary.opacity(0.12), radius: 8)
 
                     Button {
                         isWeb ? web.next() : player.next()
@@ -251,7 +247,7 @@ struct NowPlayingBar: View {
                         MetricBlock(
                             label: "dBTP≈",
                             value: formatDecibels(analysis.truePeakDb),
-                            tint: analysis.truePeakDb > 0 ? JacketTheme.accentWarm : .white
+                            tint: analysis.truePeakDb > 0 ? JacketTheme.accentWarm : .primary
                         )
                     } else {
                         MetricBlock(label: "ENGINE", value: player.engineRateSummary, tint: JacketTheme.accent)
@@ -288,20 +284,16 @@ struct NowPlayingBar: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.horizontal, 22)
-            .padding(.top, 8)
-            .padding(.bottom, 13)
+            .padding(.top, 4)
+            .padding(.bottom, 11)
         }
-        .background(.regularMaterial)
+        .jacketFloatingGlass(cornerRadius: 18)
         .alert("播放提示", isPresented: errorPresented) {
             Button("好") { player.errorMessage = nil }
         } message: {
             Text(player.errorMessage ?? "")
         }
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(.white.opacity(0.10))
-                .frame(height: 0.7)
-        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onChange(of: player.currentTrack?.id) { _, trackID in
             finishListening()
             if let trackID {
@@ -362,13 +354,13 @@ private struct WebProgressView: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(.white.opacity(0.10))
+                        .fill(.primary.opacity(0.10))
                         .frame(height: 4)
                     Capsule()
                         .fill(JacketTheme.accent.opacity(0.82))
                         .frame(width: max(0, geometry.size.width * progress), height: 4)
                     Circle()
-                        .fill(.white.opacity(0.95))
+                        .fill(.primary.opacity(0.95))
                         .frame(width: 7, height: 7)
                         .offset(x: max(0, geometry.size.width * progress - 3.5))
                 }
@@ -445,7 +437,7 @@ private struct WaveformProgressView: View {
                         let played = x <= progressX
                         let color: Color = played
                             ? JacketTheme.accent.opacity(0.78)
-                            : .white.opacity(0.12)
+                            : .primary.opacity(0.12)
                         context.fill(
                             Path(roundedRect: rect, cornerRadius: 1.0, style: .continuous),
                             with: .color(color)
@@ -473,8 +465,8 @@ private struct WaveformProgressView: View {
                         line.move(to: CGPoint(x: progressX, y: 1))
                         line.addLine(to: CGPoint(x: progressX, y: size.height - 1))
                         context.fill(glowPath, with: .color(JacketTheme.accent.opacity(0.24)))
-                        context.stroke(line, with: .color(.white.opacity(0.42)), lineWidth: 0.65)
-                        context.fill(markerPath, with: .color(.white.opacity(0.95)))
+                        context.stroke(line, with: .color(.primary.opacity(0.42)), lineWidth: 0.65)
+                        context.fill(markerPath, with: .color(.primary.opacity(0.95)))
                     }
                 }
                 .frame(width: geometry.size.width, height: 30)

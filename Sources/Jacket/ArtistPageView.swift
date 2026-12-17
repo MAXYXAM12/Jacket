@@ -28,7 +28,7 @@ struct ArtistPageView: View {
                     trackTable
                 }
                 .padding(.horizontal, 30)
-                .padding(.bottom, 32)
+                .padding(.bottom, 160)
             }
         }
         .background(JacketTheme.background)
@@ -43,8 +43,10 @@ struct ArtistPageView: View {
                 .tracking(1.2)
                 .foregroundStyle(JacketTheme.tertiaryText)
         }
-        .padding(.horizontal, 22)
-        .padding(.top, -8)
+        .padding(.leading, 22)
+        .padding(.trailing, 22)
+        .padding(.bottom, 8)
+        .offset(y: -35)
     }
 
     private var artistHeader: some View {
@@ -59,7 +61,7 @@ struct ArtistPageView: View {
                     .tracking(1.7)
                     .foregroundStyle(JacketTheme.accent)
                 Text(artist.name)
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .font(.system(size: 30, weight: .bold))
                     .lineLimit(2)
                 Text("\(albumCount) 张专辑 · \(tracks.count) 首曲目")
                     .font(.system(size: 10, design: .monospaced))
@@ -72,7 +74,7 @@ struct ArtistPageView: View {
                     Label("播放", systemImage: "play.fill")
                         .padding(.horizontal, 12)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(JacketGlassButtonStyle(prominent: true))
                 .handCursor()
                 .disabled(tracks.isEmpty)
                 .padding(.top, 4)
@@ -160,7 +162,7 @@ private struct ArtistTrackRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title)
                         .font(.system(size: 13, weight: isCurrent ? .semibold : .medium))
-                        .foregroundStyle(isCurrent ? JacketTheme.accent : .white)
+                        .foregroundStyle(isCurrent ? JacketTheme.accent : .primary)
                         .lineLimit(1)
                     Text(track.artist)
                         .font(.system(size: 10))
@@ -227,7 +229,7 @@ private struct ArtistTrackRow: View {
         .padding(.vertical, 8)
         .background {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isCurrent ? JacketTheme.accent.opacity(0.09) : (hovering ? .white.opacity(0.045) : .clear))
+                .fill(isCurrent ? JacketTheme.accent.opacity(0.09) : (hovering ? .primary.opacity(0.035) : .clear))
         }
         .onHover { hovering = $0 }
     }

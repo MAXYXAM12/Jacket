@@ -95,7 +95,7 @@ struct ContentView: View {
                     // opacity / hit-testing change, so coming back never
                     // re-creates a ScrollView at the top.
                     ZStack {
-                        JacketTheme.background
+                        JacketBackdrop()
                         ForEach(LibrarySection.allCases.filter { mountedSections.contains($0) }) { section in
                             page(for: section)
                                 .opacity(isPageVisible(section) ? 1 : 0)
@@ -144,6 +144,17 @@ struct ContentView: View {
                             .accessibilityHidden(selection != .appleMusic)
                     }
                 }
+                .overlay(alignment: .bottom) {
+                    // Float above scrollable content. The material must sample
+                    // artwork and rows underneath, never a separate solid pane.
+                    NowPlayingBar(section: selection, onOpenLyrics: { isWeb in
+                        lyricsIsWeb = isWeb
+                        withAnimation(.easeInOut(duration: 0.22)) { showsLyrics = true }
+                    })
+                    .frame(maxWidth: 900)
+                    .padding(.horizontal, 36)
+                    .padding(.bottom, 16)
+                }
                 .onAppear {
                     if selection == .appleMusic { appleMusicMounted = true }
                     mountedSections.insert(selection)
@@ -153,12 +164,6 @@ struct ContentView: View {
                     mountedSections.insert(newValue)
                 }
 
-                NowPlayingBar(section: selection, onOpenLyrics: { isWeb in
-                    lyricsIsWeb = isWeb
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        showsLyrics = true
-                    }
-                })
                 PlaybackMutexObserver()
                 RuntimeAttachmentObserver()
             }
@@ -175,7 +180,7 @@ struct ContentView: View {
             albumVisible = false
             artistVisible = false
         }
-        .background(JacketTheme.background)
+        .background(JacketBackdrop())
         .tint(JacketTheme.accent)
         .overlay {
             LyricsCover(isPresented: showsLyrics, isWeb: lyricsIsWeb, onClose: {
@@ -406,7 +411,8 @@ private struct SidebarView: View {
             OutputStatusView()
                 .padding(12)
         }
-        .background(.regularMaterial)
+        .background(.thinMaterial)
+        .background(JacketTheme.background.opacity(0.34))
         .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 270)
     }
 }
@@ -443,6 +449,7 @@ private extension SidebarView {
             HStack(spacing: 12) {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(JacketTheme.accent)
                     .frame(width: 20)
                 Text(title)
                     .font(.system(size: 13, weight: active ? .semibold : .regular))
@@ -453,13 +460,13 @@ private extension SidebarView {
                         .frame(width: 5, height: 5)
                 }
             }
-            .foregroundStyle(active ? Color.white : JacketTheme.secondaryText)
+            .foregroundStyle(active ? Color.primary : JacketTheme.secondaryText)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
             .contentShape(Rectangle())
             .background {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(active ? Color.white.opacity(0.10) : Color.clear)
+                    .fill(active ? Color.primary.opacity(0.075) : Color.clear)
             }
         }
         .buttonStyle(.plain)
@@ -477,6 +484,7 @@ private extension SidebarView {
             HStack(spacing: 12) {
                 Image(systemName: section.icon)
                     .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(JacketTheme.accent)
                     .frame(width: 20)
                 Text(section.rawValue)
                     .font(.system(size: 13, weight: selection == section ? .semibold : .regular))
@@ -484,8 +492,8 @@ private extension SidebarView {
             }
             .foregroundStyle(
                 selection == section
-                    ? Color.white
-                    : (hovering ? Color.white.opacity(0.90) : JacketTheme.secondaryText)
+                    ? Color.primary
+                    : (hovering ? Color.primary.opacity(0.90) : JacketTheme.secondaryText)
             )
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
@@ -494,8 +502,8 @@ private extension SidebarView {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(
                         selection == section
-                            ? Color.white.opacity(0.10)
-                            : (hovering ? Color.white.opacity(0.055) : Color.clear)
+                            ? Color.primary.opacity(0.075)
+                            : (hovering ? Color.primary.opacity(0.04) : Color.clear)
                     )
             }
             .overlay {
@@ -581,8 +589,8 @@ private struct OutputStatusView: View {
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .lineLimit(1)
         }
-        .padding(14)
-        .glassCard(cornerRadius: 13)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 }
 
@@ -618,14 +626,14 @@ private struct DetailHeader: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(JacketGlassButtonStyle(prominent: true))
             .handCursor()
             .controlSize(.large)
         }
         .padding(.horizontal, 28)
         .padding(.top, 16)
         .padding(.bottom, 14)
-        .background(JacketTheme.background)
+        .background(.thinMaterial)
     }
 }
 

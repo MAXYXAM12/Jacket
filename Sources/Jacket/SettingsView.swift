@@ -4,6 +4,11 @@ import SwiftUI
 
 struct BasicSettingsView: View {
     @EnvironmentObject private var player: AudioPlayer
+    @AppStorage("jacket.appearance.followSystem") private var followSystemAppearance = true
+    @AppStorage("jacket.appearance.dark") private var darkAppearance = false
+    @AppStorage("jacket.appearance.accentHex") private var accentHex = JacketTheme.defaultAccentHex
+    @ViewState private var customAccentHex = JacketTheme.defaultAccentHex
+    private let accentPresets = ["#FA2D48", "#FF8A34", "#FFD60A", "#34C759", "#0A84FF", "#BF5AF2", "#FF69B4"]
     /// Diagnostics only: lets the offscreen snapshot render a finished state.
     var initialResponse: FilterResponseMeasurement?
     var snapshotHeight: CGFloat? = 900
@@ -40,6 +45,8 @@ struct BasicSettingsView: View {
 
     var body: some View {
         Form {
+            appearanceSection
+            accentColorSection
             deviceSection
             filterSection
             levelSection
@@ -50,10 +57,89 @@ struct BasicSettingsView: View {
         .frame(width: 640, height: snapshotHeight)
         .tint(JacketTheme.accent)
         .onAppear {
+            customAccentHex = accentHex
             if response == nil, let initialResponse { response = initialResponse }
         }
         .task(id: responseKey) {
             await measure()
+        }
+    }
+
+    private var appearanceSection: some View {
+        Section {
+            Toggle("跟随系统外观", isOn: $followSystemAppearance)
+            Picker("主题", selection: $darkAppearance) {
+                Text("浅色").tag(false)
+                Text("深色").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .disabled(followSystemAppearance)
+        } header: {
+            Label("外观", systemImage: "circle.lefthalf.filled")
+        } footer: {
+            Text(followSystemAppearance ? "自动使用 macOS 当前的浅色或深色外观。" : "手动主题会立即应用到曲库和设置；歌词页始终保持封面取色的深色背景。")
+        }
+    }
+
+    private var accentColorSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                Text("预置颜色")
+                Spacer()
+                ForEach(accentPresets, id: \.self) { hex in
+                    Button {
+                        accentHex = hex
+                        customAccentHex = hex
+                    } label: {
+                        ZStack {
+                            Circle().fill(JacketTheme.color(hex: hex))
+                            if accentHex == hex {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .frame(width: 22, height: 22)
+                        .overlay {
+                            Circle().strokeBorder(.primary.opacity(accentHex == hex ? 0.42 : 0.12), lineWidth: 1)
+                        }
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .handCursor()
+                    .help("使用 \(hex)")
+                    .accessibilityLabel("主题色 \(hex)")
+                }
+            }
+
+            HStack(spacing: 12) {
+                Text("自定义色号")
+                Spacer()
+                Circle()
+                    .fill(JacketTheme.accent)
+                    .frame(width: 18, height: 18)
+                    .overlay { Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 1) }
+                TextField("#FA2D48", text: $customAccentHex)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 112)
+                    .onChange(of: customAccentHex) { _, value in
+                        if let normalized = JacketTheme.normalizedHex(value) {
+                            accentHex = normalized
+                        }
+                    }
+                    .onSubmit {
+                        guard let normalized = JacketTheme.normalizedHex(customAccentHex) else { return }
+                        customAccentHex = normalized
+                        accentHex = normalized
+                    }
+            }
+        } header: {
+            Label("主题色", systemImage: "paintpalette")
+        } footer: {
+            Text(JacketTheme.normalizedHex(customAccentHex) == nil
+                ? "请输入 6 位十六进制 RGB 色号，例如 #FA2D48；当前输入尚未应用。"
+                : "支持 #RRGGBB 或 RRGGBB，主题色会立即保存并应用到按钮、选中状态和播放控制。")
         }
     }
 
@@ -290,7 +376,7 @@ struct BasicSettingsView: View {
                 .foregroundStyle(JacketTheme.tertiaryText)
             Text(value)
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.primary.opacity(0.9))
             Text(detail)
                 .font(.system(size: 8))
                 .foregroundStyle(JacketTheme.tertiaryText)
@@ -408,7 +494,7 @@ struct BasicSettingsView: View {
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(JacketTheme.tertiaryText)
             Rectangle()
-                .fill(.white.opacity(0.08))
+                .fill(.primary.opacity(0.08))
                 .frame(height: 1)
         }
     }
@@ -765,7 +851,7 @@ private struct ResponseMetric: View {
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(JacketTheme.tertiaryText)
             }
-            .foregroundStyle(passed ? Color.white.opacity(0.92) : JacketTheme.accentWarm)
+            .foregroundStyle(passed ? Color.primary.opacity(0.92) : JacketTheme.accentWarm)
             Text(target)
                 .font(.system(size: 8, design: .monospaced))
                 .foregroundStyle(JacketTheme.tertiaryText)
@@ -773,10 +859,10 @@ private struct ResponseMetric: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(.white.opacity(0.06), lineWidth: 0.5)
+                .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5)
         }
     }
 }

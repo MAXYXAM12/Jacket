@@ -86,7 +86,12 @@ enum SnapshotRenderer {
             .flatMap(Double.init) ?? 1320
         let height = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_HEIGHT"]
             .flatMap(Double.init) ?? 860
-        let lyrics = LyricsView(isWeb: false, onClose: {})
+        let sample = (0..<28).map { "[00:\(String(format: "%02d", $0 * 4)).00] 第 \($0 + 1) 行同步歌词 · Jacket Liquid Glass" }.joined(separator: "\n")
+        let lyrics = LyricsView(
+            isWeb: false,
+            onClose: {},
+            previewLines: ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_DEMO"] == "1" ? LyricsStore.parse(sample) : nil
+        )
             .environmentObject(player)
             .environmentObject(web)
             .environmentObject(library)
@@ -170,9 +175,9 @@ enum SnapshotRenderer {
             .environmentObject(AppleMusicSession())
             .environmentObject(AppleMusicDownloadTool())
             .environmentObject(AppleMusicRuntime())
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_DARK"] == "1" ? .dark : .light)
         let hosting = NSHostingView(rootView: root)
-        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.appearance = NSAppearance(named: ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_DARK"] == "1" ? .darkAqua : .aqua)
         hosting.frame = NSRect(x: 0, y: 0, width: 1320, height: 860)
         hosting.layoutSubtreeIfNeeded()
         hosting.displayIfNeeded()
