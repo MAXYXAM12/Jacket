@@ -2,13 +2,13 @@
 
 Jacket 是一款面向 Apple Silicon Mac 的原生音乐播放器，重点提供可定制的 2 倍升频 FIR 滤波、头动追踪空间音频，以及本地音乐库和 Apple Music 相关功能。
 
-当前源码版本：**0.9.4（build 39）**。
+当前源码版本：**0.9.5 Demo（build 40）**。
 
 ## 主要功能
 
 - **可定制的 2 倍升频**：Kaiser、Gaussian、Blackman-Harris、Halfband 与 Equiripple 设计，支持线性、最小和混合相位选项。
 - **实际系数验证**：显示通带偏差、阻带响应、群延迟和脉冲响应；流式渲染与整曲参考渲染设有数值一致性检查。
-- **空间音频**：基于 `AVAudioEnvironmentNode` 的 Apple HRTF 渲染，支持三路 M/S、双声道直放和环境床布局。
+- **空间音频**：基于 `AVAudioEnvironmentNode` 的 Apple HRTF 渲染，支持四段侧声道 M/S、双声道直放、自然音箱 Crossfeed 和环境床布局；包含独立早期反射、Late RT60 与瞬态保护。
 - **头动追踪**：可使用前置摄像头的 Vision 人脸姿态，或兼容头戴耳机的运动数据；包含校准、灵敏度与平滑设置。
 - **音频输出**：Core Audio 输出设备管理、可选 Hog Mode、物理格式检测、硬件音量与响度分析。
 - **音乐库与歌词**：本地曲库、专辑与艺术家视图、收藏、播放统计和歌词显示。

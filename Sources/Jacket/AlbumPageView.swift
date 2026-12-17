@@ -48,10 +48,10 @@ struct AlbumPageView: View {
                 .tracking(1.2)
                 .foregroundStyle(JacketTheme.tertiaryText)
         }
-        .padding(.leading, 22)
+        .padding(.leading, 26)
         .padding(.trailing, 22)
-        .padding(.bottom, 8)
-        .offset(y: -35)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
     }
 
     private var albumHeader: some View {

@@ -237,10 +237,12 @@ struct DetailBackButton: View {
             Image(systemName: "chevron.left")
                 .font(.system(size: 15, weight: .semibold))
                 .frame(width: 34, height: 34)
-                .contentShape(Circle())
+                .jacketCircularGlass()
+                // 视觉圆仍为 34 pt，外围透明区域纳入 48 pt 点击范围。
+                .padding(7)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .jacketCircularGlass()
         .handCursor()
         .keyboardShortcut(.escape, modifiers: [])
         .help("\(title) · Esc")
