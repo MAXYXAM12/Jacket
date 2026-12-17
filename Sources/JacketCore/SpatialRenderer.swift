@@ -83,7 +83,7 @@ public final class SpatialRenderer {
                 player.sourceMode = .pointSource
                 player.renderingAlgorithm = .HRTFHQ
             }
-        case .directStereo:
+        case .directStereo, .speakerNatural:
             guard let mono = monoFormat(for: outputFormat.sampleRate) else { return }
             for player in [leftPlayer, rightPlayer] {
                 engine.connect(player, to: environment, format: mono)
@@ -124,7 +124,8 @@ public final class SpatialRenderer {
 
     private func applyGeometry(_ s: SpatialSettings) {
         let radius = Float(s.speakerRadiusMeters)
-        let az = Float(s.sideAzimuthDeg) * Float.pi / 180
+        let azimuth = connectedLayout == .speakerNatural ? 32.0 : s.sideAzimuthDeg
+        let az = Float(azimuth) * Float.pi / 180
         let cY = Float(s.centerElevationMeters)
         let sY = Float(s.sideElevationMeters)
         let cR = radius * Float(s.centerDistanceFactor)
@@ -147,21 +148,11 @@ public final class SpatialRenderer {
     }
 
     private func applyReverb(_ s: SpatialSettings) {
-        let reverb = environment.reverbParameters
-        reverb.enable = s.erEnabled
-        guard s.erEnabled else { return }
-        reverb.loadFactoryReverbPreset(s.erPreset.avPreset)
-        reverb.level = Float(s.erLevelDb)
-        let filter = reverb.filterParameters
-        filter.filterType = .highShelf
-        filter.frequency = Float(s.erToneFrequencyHz)
-        filter.gain = Float(s.erToneGainDb)
-        filter.bypass = !s.erToneEnabled
-
-        centerPlayer.reverbBlend = Float(s.centerReverbBlend)
-        leftPlayer.reverbBlend = Float(s.sideReverbBlend)
-        rightPlayer.reverbBlend = Float(s.sideReverbBlend)
-        bedPlayer.reverbBlend = Float(s.sideReverbBlend)
+        // ER / Late 已在离线预处理中生成，环境节点不再叠加第二套混响。
+        environment.reverbParameters.enable = false
+        for player in [centerPlayer, leftPlayer, rightPlayer, bedPlayer] {
+            player.reverbBlend = 0
+        }
     }
 
     public func setVolume(_ value: Float) {
@@ -185,7 +176,7 @@ public final class SpatialRenderer {
 
         switch layout {
         case .ambienceBed:
-            guard let buffer = slice(stereoBuffer, from: startFrame) else { return }
+            guard let buffer = slice(channels?.stereoBuffer ?? stereoBuffer, from: startFrame) else { return }
             activeClockNode = bedPlayer
             bedPlayer.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
                 completion()
@@ -204,7 +195,7 @@ public final class SpatialRenderer {
                     player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
                 }
             }
-        case .directStereo:
+        case .directStereo, .speakerNatural:
             guard let channels, channels.buffers.count == 2 else { return }
             for (index, player) in [leftPlayer, rightPlayer].enumerated() {
                 guard let buffer = slice(channels.buffers[index], from: startFrame) else { return }
@@ -239,7 +230,7 @@ public final class SpatialRenderer {
     private var activePlayers: [AVAudioPlayerNode] {
         switch connectedLayout {
         case .msThree: return [centerPlayer, leftPlayer, rightPlayer]
-        case .directStereo: return [leftPlayer, rightPlayer]
+        case .directStereo, .speakerNatural: return [leftPlayer, rightPlayer]
         case .ambienceBed: return [bedPlayer]
         case nil: return []
         }
