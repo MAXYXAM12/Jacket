@@ -3,13 +3,10 @@ import Foundation
 
 // MARK: - 枚举
 
-/// 空间化布局：
-/// - `msThree`：M=(L+R)/2 放正前 0°、S=(L−R)/2 放左 −az、−S 放右 +az（默认，朝前 + 宽 + 出脑）
-/// - `directStereo`：L 放左 −az、R 放右 +az（更接近传统双音箱，染色少）
-/// - `ambienceBed`：原立体声作为环境床整体渲染（无需拆分，旋转时声场整体转动）
 public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable {
     case msThree
     case directStereo
+    case speakerNatural
     case ambienceBed
 
     public var id: String { rawValue }
@@ -18,22 +15,24 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
         switch self {
         case .msThree: return "M/S 三路"
         case .directStereo: return "L/R 直放两路"
+        case .speakerNatural: return "自然音箱"
         case .ambienceBed: return "立体声环境床"
         }
     }
 
     public var detail: String {
         switch self {
-        case .msThree: return "中置 M 在正前，侧声道 S 在 ±方位角（需要离线拆三路）"
-        case .directStereo: return "左右声道直接作为 ±方位角两个点声源（离线拆两路）"
-        case .ambienceBed: return "原立体声整体作为环境床渲染并随头旋转（不拆分）"
+        case .msThree: return "中置 M 在正前，侧声道 S 在 ±方位角；支持分频段侧声道控制"
+        case .directStereo: return "左右声道直接作为 ±方位角两个点声源，染色较少"
+        case .speakerNatural: return "±32° 虚拟音箱，加入延迟、低通 Crossfeed，空间化更温和"
+        case .ambienceBed: return "原立体声整体作为环境床渲染并随头旋转"
         }
     }
 
     public var sourceCount: Int {
         switch self {
         case .msThree: return 3
-        case .directStereo: return 2
+        case .directStereo, .speakerNatural: return 2
         case .ambienceBed: return 0
         }
     }
@@ -44,7 +43,6 @@ public enum SpatialTrackerSource: String, CaseIterable, Codable, Identifiable, S
     case airPodsMotion
 
     public var id: String { rawValue }
-
     public var title: String {
         switch self {
         case .visionCamera: return "摄像头（Vision 人脸）"
@@ -58,7 +56,6 @@ public enum SpatialReverbPreset: String, CaseIterable, Codable, Identifiable, Se
     case mediumChamber, largeChamber, cathedral, largeRoom2, mediumHall2, mediumHall3, largeHall2
 
     public var id: String { rawValue }
-
     public var title: String {
         switch self {
         case .smallRoom: return "小房间"
@@ -66,7 +63,7 @@ public enum SpatialReverbPreset: String, CaseIterable, Codable, Identifiable, Se
         case .largeRoom: return "大房间"
         case .mediumHall: return "中厅"
         case .largeHall: return "大厅"
-        case .plate: return "板式混响"
+        case .plate: return "板式"
         case .mediumChamber: return "中混响室"
         case .largeChamber: return "大混响室"
         case .cathedral: return "教堂"
@@ -77,35 +74,25 @@ public enum SpatialReverbPreset: String, CaseIterable, Codable, Identifiable, Se
         }
     }
 
-    public var avPreset: AVAudioUnitReverbPreset {
+    /// 自定义房间处理器的尺度：同时调整反射间距、 comb 延迟与 RT60。
+    public var roomScale: Double {
         switch self {
-        case .smallRoom: return .smallRoom
-        case .mediumRoom: return .mediumRoom
-        case .largeRoom: return .largeRoom
-        case .mediumHall: return .mediumHall
-        case .largeHall: return .largeHall
-        case .plate: return .plate
-        case .mediumChamber: return .mediumChamber
-        case .largeChamber: return .largeChamber
-        case .cathedral: return .cathedral
-        case .largeRoom2: return .largeRoom2
-        case .mediumHall2: return .mediumHall2
-        case .mediumHall3: return .mediumHall3
-        case .largeHall2: return .largeHall2
+        case .smallRoom: return 0.70
+        case .mediumRoom, .plate: return 1.0
+        case .largeRoom, .largeRoom2, .mediumChamber: return 1.30
+        case .mediumHall, .mediumHall2, .mediumHall3, .largeChamber: return 1.75
+        case .largeHall, .largeHall2: return 2.20
+        case .cathedral: return 2.80
         }
     }
 }
 
 // MARK: - 用户参数
 
-/// 全部可在「设置 → 高级」里编辑的参数；Codable 持久化到 UserDefaults。
 public struct SpatialSettings: Codable, Equatable, Sendable {
-
-    // 总开关与布局
     public var enabled: Bool
     public var layout: SpatialLayout
 
-    // 声场几何（实时生效）
     public var sideAzimuthDeg: Double
     public var centerElevationMeters: Double
     public var sideElevationMeters: Double
@@ -113,14 +100,27 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var centerDistanceFactor: Double
     public var sideDistanceFactor: Double
 
-    // 离线增益与高频处理（需重新准备缓冲）
     public var centerGain: Double
     public var sideGain: Double
     public var hfSoftenEnabled: Bool
     public var hfSoftenFcHz: Double
     public var hfSoftenDb: Double
 
-    // 环境混响 ER（实时生效）
+    // 分频段侧声道（离线）
+    public var bassMonoEnabled: Bool
+    public var bassMonoHz: Double
+    public var sideMidCrossoverHz: Double
+    public var sideLowGainDb: Double
+    public var sideMidGainDb: Double
+    public var sideUpperMidGainDb: Double
+    public var sideHighGainDb: Double
+
+    // 自然音箱 Crossfeed（离线）
+    public var naturalCrossfeedDb: Double
+    public var naturalDelayMs: Double
+    public var naturalCutoffHz: Double
+
+    // 自定义早期反射与晚混响（离线）。旧 erLevel / erTone 字段仅为迁移保留。
     public var erEnabled: Bool
     public var erPreset: SpatialReverbPreset
     public var erLevelDb: Double
@@ -129,12 +129,16 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var erToneGainDb: Double
     public var centerReverbBlend: Double
     public var sideReverbBlend: Double
+    public var earlyDelayMs: Double
+    public var earlyLevelDb: Double
+    public var lateRt60Seconds: Double
+    public var lateLevelDb: Double
+    public var lateDampingHz: Double
+    public var transientProtection: Double
 
-    // 距离衰减（实时生效）
     public var distanceReferenceMeters: Double
     public var distanceRolloffFactor: Double
 
-    // 头追（实时生效）
     public var trackerSource: SpatialTrackerSource
     public var trackingEnabled: Bool
     public var sensitivity: Double
@@ -152,19 +156,28 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public init() {
         enabled = false
         layout = .msThree
-
         sideAzimuthDeg = 55
         centerElevationMeters = 0
         sideElevationMeters = 0
         speakerRadiusMeters = 1.5
         centerDistanceFactor = 1.0
         sideDistanceFactor = 1.0
-
         centerGain = 0.95
         sideGain = 1.35
         hfSoftenEnabled = true
         hfSoftenFcHz = 5500
         hfSoftenDb = -5.0
+
+        bassMonoEnabled = true
+        bassMonoHz = 140
+        sideMidCrossoverHz = 1800
+        sideLowGainDb = 0
+        sideMidGainDb = 0
+        sideUpperMidGainDb = 0
+        sideHighGainDb = -8
+        naturalCrossfeedDb = -12
+        naturalDelayMs = 0.28
+        naturalCutoffHz = 1800
 
         erEnabled = true
         erPreset = .mediumRoom
@@ -174,10 +187,15 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         erToneGainDb = -4
         centerReverbBlend = 0.08
         sideReverbBlend = 0.30
+        earlyDelayMs = 16
+        earlyLevelDb = -18
+        lateRt60Seconds = 0.8
+        lateLevelDb = -22
+        lateDampingHz = 6000
+        transientProtection = 0.5
 
         distanceReferenceMeters = 1.5
         distanceRolloffFactor = 1.0
-
         trackerSource = .visionCamera
         trackingEnabled = true
         sensitivity = 1.0
@@ -193,7 +211,88 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         manualYawDeg = 0
     }
 
-    /// 把每一个字段钳到合理范围（文本框乱填也不会让引擎异常）。
+    private enum CodingKeys: String, CodingKey {
+        case enabled, layout, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
+        case speakerRadiusMeters, centerDistanceFactor, sideDistanceFactor
+        case centerGain, sideGain, hfSoftenEnabled, hfSoftenFcHz, hfSoftenDb
+        case bassMonoEnabled, bassMonoHz, sideMidCrossoverHz, sideLowGainDb
+        case sideMidGainDb, sideUpperMidGainDb, sideHighGainDb
+        case naturalCrossfeedDb, naturalDelayMs, naturalCutoffHz
+        case erEnabled, erPreset, erLevelDb, erToneEnabled, erToneFrequencyHz, erToneGainDb
+        case centerReverbBlend, sideReverbBlend, earlyDelayMs, earlyLevelDb
+        case lateRt60Seconds, lateLevelDb, lateDampingHz, transientProtection
+        case distanceReferenceMeters, distanceRolloffFactor, trackerSource, trackingEnabled
+        case sensitivity, maxYawDeg, smoothing, yawSign, pitchSign, rollSign
+        case oneEuroMinCutoff, oneEuroBeta, oneEuroDerivativeCutoff, manualYawEnabled, manualYawDeg
+    }
+
+    /// 逐字段缺省解码，旧版本 JSON 不会因为新增参数而整份回退到默认设置。
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        layout = try c.decodeIfPresent(SpatialLayout.self, forKey: .layout) ?? layout
+        sideAzimuthDeg = try c.decodeIfPresent(Double.self, forKey: .sideAzimuthDeg) ?? sideAzimuthDeg
+        centerElevationMeters = try c.decodeIfPresent(Double.self, forKey: .centerElevationMeters) ?? centerElevationMeters
+        sideElevationMeters = try c.decodeIfPresent(Double.self, forKey: .sideElevationMeters) ?? sideElevationMeters
+        speakerRadiusMeters = try c.decodeIfPresent(Double.self, forKey: .speakerRadiusMeters) ?? speakerRadiusMeters
+        centerDistanceFactor = try c.decodeIfPresent(Double.self, forKey: .centerDistanceFactor) ?? centerDistanceFactor
+        sideDistanceFactor = try c.decodeIfPresent(Double.self, forKey: .sideDistanceFactor) ?? sideDistanceFactor
+        centerGain = try c.decodeIfPresent(Double.self, forKey: .centerGain) ?? centerGain
+        sideGain = try c.decodeIfPresent(Double.self, forKey: .sideGain) ?? sideGain
+        hfSoftenEnabled = try c.decodeIfPresent(Bool.self, forKey: .hfSoftenEnabled) ?? hfSoftenEnabled
+        hfSoftenFcHz = try c.decodeIfPresent(Double.self, forKey: .hfSoftenFcHz) ?? hfSoftenFcHz
+        hfSoftenDb = try c.decodeIfPresent(Double.self, forKey: .hfSoftenDb) ?? hfSoftenDb
+        bassMonoEnabled = try c.decodeIfPresent(Bool.self, forKey: .bassMonoEnabled) ?? bassMonoEnabled
+        bassMonoHz = try c.decodeIfPresent(Double.self, forKey: .bassMonoHz) ?? bassMonoHz
+        sideMidCrossoverHz = try c.decodeIfPresent(Double.self, forKey: .sideMidCrossoverHz) ?? sideMidCrossoverHz
+        sideLowGainDb = try c.decodeIfPresent(Double.self, forKey: .sideLowGainDb) ?? sideLowGainDb
+        sideMidGainDb = try c.decodeIfPresent(Double.self, forKey: .sideMidGainDb) ?? sideMidGainDb
+        sideUpperMidGainDb = try c.decodeIfPresent(Double.self, forKey: .sideUpperMidGainDb) ?? sideUpperMidGainDb
+        sideHighGainDb = try c.decodeIfPresent(Double.self, forKey: .sideHighGainDb) ?? sideHighGainDb
+        naturalCrossfeedDb = try c.decodeIfPresent(Double.self, forKey: .naturalCrossfeedDb) ?? naturalCrossfeedDb
+        naturalDelayMs = try c.decodeIfPresent(Double.self, forKey: .naturalDelayMs) ?? naturalDelayMs
+        naturalCutoffHz = try c.decodeIfPresent(Double.self, forKey: .naturalCutoffHz) ?? naturalCutoffHz
+        erEnabled = try c.decodeIfPresent(Bool.self, forKey: .erEnabled) ?? erEnabled
+        erPreset = try c.decodeIfPresent(SpatialReverbPreset.self, forKey: .erPreset) ?? erPreset
+        erLevelDb = try c.decodeIfPresent(Double.self, forKey: .erLevelDb) ?? erLevelDb
+        erToneEnabled = try c.decodeIfPresent(Bool.self, forKey: .erToneEnabled) ?? erToneEnabled
+        erToneFrequencyHz = try c.decodeIfPresent(Double.self, forKey: .erToneFrequencyHz) ?? erToneFrequencyHz
+        erToneGainDb = try c.decodeIfPresent(Double.self, forKey: .erToneGainDb) ?? erToneGainDb
+        centerReverbBlend = try c.decodeIfPresent(Double.self, forKey: .centerReverbBlend) ?? centerReverbBlend
+        sideReverbBlend = try c.decodeIfPresent(Double.self, forKey: .sideReverbBlend) ?? sideReverbBlend
+        earlyDelayMs = try c.decodeIfPresent(Double.self, forKey: .earlyDelayMs) ?? earlyDelayMs
+        earlyLevelDb = try c.decodeIfPresent(Double.self, forKey: .earlyLevelDb) ?? earlyLevelDb
+        lateRt60Seconds = try c.decodeIfPresent(Double.self, forKey: .lateRt60Seconds) ?? lateRt60Seconds
+        lateLevelDb = try c.decodeIfPresent(Double.self, forKey: .lateLevelDb) ?? lateLevelDb
+        lateDampingHz = try c.decodeIfPresent(Double.self, forKey: .lateDampingHz) ?? lateDampingHz
+        transientProtection = try c.decodeIfPresent(Double.self, forKey: .transientProtection) ?? transientProtection
+        distanceReferenceMeters = try c.decodeIfPresent(Double.self, forKey: .distanceReferenceMeters) ?? distanceReferenceMeters
+        distanceRolloffFactor = try c.decodeIfPresent(Double.self, forKey: .distanceRolloffFactor) ?? distanceRolloffFactor
+        trackerSource = try c.decodeIfPresent(SpatialTrackerSource.self, forKey: .trackerSource) ?? trackerSource
+        trackingEnabled = try c.decodeIfPresent(Bool.self, forKey: .trackingEnabled) ?? trackingEnabled
+        sensitivity = try c.decodeIfPresent(Double.self, forKey: .sensitivity) ?? sensitivity
+        maxYawDeg = try c.decodeIfPresent(Double.self, forKey: .maxYawDeg) ?? maxYawDeg
+        smoothing = try c.decodeIfPresent(Double.self, forKey: .smoothing) ?? smoothing
+        yawSign = try c.decodeIfPresent(Double.self, forKey: .yawSign) ?? yawSign
+        pitchSign = try c.decodeIfPresent(Double.self, forKey: .pitchSign) ?? pitchSign
+        rollSign = try c.decodeIfPresent(Double.self, forKey: .rollSign) ?? rollSign
+        oneEuroMinCutoff = try c.decodeIfPresent(Double.self, forKey: .oneEuroMinCutoff) ?? oneEuroMinCutoff
+        oneEuroBeta = try c.decodeIfPresent(Double.self, forKey: .oneEuroBeta) ?? oneEuroBeta
+        oneEuroDerivativeCutoff = try c.decodeIfPresent(Double.self, forKey: .oneEuroDerivativeCutoff) ?? oneEuroDerivativeCutoff
+        manualYawEnabled = try c.decodeIfPresent(Bool.self, forKey: .manualYawEnabled) ?? manualYawEnabled
+        manualYawDeg = try c.decodeIfPresent(Double.self, forKey: .manualYawDeg) ?? manualYawDeg
+        // 旧版高频柔化与高频侧增益合并一次，保持响度且避免重复衰减。
+        if !c.contains(.sideHighGainDb) {
+            sideHighGainDb = hfSoftenDb
+        } else if !c.contains(.sideUpperMidGainDb) {
+            sideHighGainDb += hfSoftenDb
+        }
+        if !c.contains(.lateDampingHz), c.contains(.erToneFrequencyHz) {
+            lateDampingHz = erToneFrequencyHz
+        }
+    }
+
     public mutating func normalize() {
         sideAzimuthDeg = clamp(sideAzimuthDeg, 0, 90)
         centerElevationMeters = clamp(centerElevationMeters, -1, 1)
@@ -201,21 +300,33 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         speakerRadiusMeters = clamp(speakerRadiusMeters, 0.3, 5)
         centerDistanceFactor = clamp(centerDistanceFactor, 0.3, 3)
         sideDistanceFactor = clamp(sideDistanceFactor, 0.3, 3)
-
         centerGain = clamp(centerGain, 0, 2.5)
         sideGain = clamp(sideGain, 0, 3.0)
         hfSoftenFcHz = clamp(hfSoftenFcHz, 500, 18000)
         hfSoftenDb = clamp(hfSoftenDb, -18, 0)
-
+        bassMonoHz = clamp(bassMonoHz, 40, 300)
+        sideMidCrossoverHz = clamp(sideMidCrossoverHz, max(500, bassMonoHz + 100), 8000)
+        hfSoftenFcHz = clamp(hfSoftenFcHz, max(1000, sideMidCrossoverHz + 500), 18000)
+        sideLowGainDb = clamp(sideLowGainDb, -18, 6)
+        sideMidGainDb = clamp(sideMidGainDb, -18, 6)
+        sideUpperMidGainDb = clamp(sideUpperMidGainDb, -18, 6)
+        sideHighGainDb = clamp(sideHighGainDb, -18, 6)
+        naturalCrossfeedDb = clamp(naturalCrossfeedDb, -30, 0)
+        naturalDelayMs = clamp(naturalDelayMs, 0, 1.2)
+        naturalCutoffHz = clamp(naturalCutoffHz, 500, 8000)
         erLevelDb = clamp(erLevelDb, -40, 40)
         erToneFrequencyHz = clamp(erToneFrequencyHz, 200, 16000)
         erToneGainDb = clamp(erToneGainDb, -18, 12)
         centerReverbBlend = clamp(centerReverbBlend, 0, 1)
         sideReverbBlend = clamp(sideReverbBlend, 0, 1)
-
+        earlyDelayMs = clamp(earlyDelayMs, 5, 60)
+        earlyLevelDb = clamp(earlyLevelDb, -60, 0)
+        lateRt60Seconds = clamp(lateRt60Seconds, 0.1, 4)
+        lateLevelDb = clamp(lateLevelDb, -60, 0)
+        lateDampingHz = clamp(lateDampingHz, 800, 16000)
+        transientProtection = clamp(transientProtection, 0, 1)
         distanceReferenceMeters = clamp(distanceReferenceMeters, 0.2, 10)
         distanceRolloffFactor = clamp(distanceRolloffFactor, 0, 4)
-
         sensitivity = clamp(sensitivity, 0.2, 3)
         maxYawDeg = clamp(maxYawDeg, 5, 120)
         smoothing = clamp(smoothing, 0, 1)
@@ -236,7 +347,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
 // MARK: - 离线准备配置 / 产物
 
-/// 会影响离线准备结果（拆分出的缓冲）的那部分参数。
 public struct SpatialPrepConfig: Equatable, Sendable {
     public var layout: SpatialLayout
     public var centerGain: Double
@@ -244,6 +354,26 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public var hfSoftenEnabled: Bool
     public var hfSoftenFcHz: Double
     public var hfSoftenDb: Double
+    public var bassMonoEnabled: Bool
+    public var bassMonoHz: Double
+    public var sideMidCrossoverHz: Double
+    public var sideLowGainDb: Double
+    public var sideMidGainDb: Double
+    public var sideUpperMidGainDb: Double
+    public var sideHighGainDb: Double
+    public var naturalCrossfeedDb: Double
+    public var naturalDelayMs: Double
+    public var naturalCutoffHz: Double
+    public var roomEnabled: Bool
+    public var roomPreset: SpatialReverbPreset
+    public var earlyDelayMs: Double
+    public var earlyLevelDb: Double
+    public var lateRt60Seconds: Double
+    public var lateLevelDb: Double
+    public var lateDampingHz: Double
+    public var transientProtection: Double
+    public var centerReverbBlend: Double
+    public var sideReverbBlend: Double
 
     public init(
         layout: SpatialLayout = .msThree,
@@ -251,7 +381,27 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         sideGain: Double = 1.35,
         hfSoftenEnabled: Bool = true,
         hfSoftenFcHz: Double = 5500,
-        hfSoftenDb: Double = -5.0
+        hfSoftenDb: Double = -5.0,
+        bassMonoEnabled: Bool = true,
+        bassMonoHz: Double = 140,
+        sideMidCrossoverHz: Double = 1800,
+        sideLowGainDb: Double = 0,
+        sideMidGainDb: Double = 0,
+        sideUpperMidGainDb: Double = 0,
+        sideHighGainDb: Double = -8,
+        naturalCrossfeedDb: Double = -12,
+        naturalDelayMs: Double = 0.28,
+        naturalCutoffHz: Double = 1800,
+        roomEnabled: Bool = true,
+        roomPreset: SpatialReverbPreset = .mediumRoom,
+        earlyDelayMs: Double = 16,
+        earlyLevelDb: Double = -18,
+        lateRt60Seconds: Double = 0.8,
+        lateLevelDb: Double = -22,
+        lateDampingHz: Double = 6000,
+        transientProtection: Double = 0.5,
+        centerReverbBlend: Double = 0.08,
+        sideReverbBlend: Double = 0.30
     ) {
         self.layout = layout
         self.centerGain = centerGain
@@ -259,6 +409,26 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         self.hfSoftenEnabled = hfSoftenEnabled
         self.hfSoftenFcHz = hfSoftenFcHz
         self.hfSoftenDb = hfSoftenDb
+        self.bassMonoEnabled = bassMonoEnabled
+        self.bassMonoHz = bassMonoHz
+        self.sideMidCrossoverHz = sideMidCrossoverHz
+        self.sideLowGainDb = sideLowGainDb
+        self.sideMidGainDb = sideMidGainDb
+        self.sideUpperMidGainDb = sideUpperMidGainDb
+        self.sideHighGainDb = sideHighGainDb
+        self.naturalCrossfeedDb = naturalCrossfeedDb
+        self.naturalDelayMs = naturalDelayMs
+        self.naturalCutoffHz = naturalCutoffHz
+        self.roomEnabled = roomEnabled
+        self.roomPreset = roomPreset
+        self.earlyDelayMs = earlyDelayMs
+        self.earlyLevelDb = earlyLevelDb
+        self.lateRt60Seconds = lateRt60Seconds
+        self.lateLevelDb = lateLevelDb
+        self.lateDampingHz = lateDampingHz
+        self.transientProtection = transientProtection
+        self.centerReverbBlend = centerReverbBlend
+        self.sideReverbBlend = sideReverbBlend
     }
 
     public init(settings: SpatialSettings) {
@@ -268,27 +438,54 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             sideGain: settings.sideGain,
             hfSoftenEnabled: settings.hfSoftenEnabled,
             hfSoftenFcHz: settings.hfSoftenFcHz,
-            hfSoftenDb: settings.hfSoftenDb
+            hfSoftenDb: settings.hfSoftenDb,
+            bassMonoEnabled: settings.bassMonoEnabled,
+            bassMonoHz: settings.bassMonoHz,
+            sideMidCrossoverHz: settings.sideMidCrossoverHz,
+            sideLowGainDb: settings.sideLowGainDb,
+            sideMidGainDb: settings.sideMidGainDb,
+            sideUpperMidGainDb: settings.sideUpperMidGainDb,
+            sideHighGainDb: settings.sideHighGainDb,
+            naturalCrossfeedDb: settings.naturalCrossfeedDb,
+            naturalDelayMs: settings.naturalDelayMs,
+            naturalCutoffHz: settings.naturalCutoffHz,
+            roomEnabled: settings.erEnabled,
+            roomPreset: settings.erPreset,
+            earlyDelayMs: settings.earlyDelayMs,
+            earlyLevelDb: settings.earlyLevelDb,
+            lateRt60Seconds: settings.lateRt60Seconds,
+            lateLevelDb: settings.lateLevelDb,
+            lateDampingHz: settings.lateDampingHz,
+            transientProtection: settings.transientProtection,
+            centerReverbBlend: settings.centerReverbBlend,
+            sideReverbBlend: settings.sideReverbBlend
         )
     }
 }
 
-/// 离线准备出的空间化声道：`msThree` 为 [M, S, −S]，`directStereo` 为 [L, R]，
-/// `ambienceBed` 为空（直接复用 stereo buffer）。全部为 mono Float32。
 public final class SpatialChannels: @unchecked Sendable {
     public let layout: SpatialLayout
     public let buffers: [AVAudioPCMBuffer]
     public let monoFormat: AVAudioFormat?
+    public let stereoBuffer: AVAudioPCMBuffer?
 
-    public init(layout: SpatialLayout, buffers: [AVAudioPCMBuffer], monoFormat: AVAudioFormat?) {
+    public init(
+        layout: SpatialLayout,
+        buffers: [AVAudioPCMBuffer],
+        monoFormat: AVAudioFormat?,
+        stereoBuffer: AVAudioPCMBuffer? = nil
+    ) {
         self.layout = layout
         self.buffers = buffers
         self.monoFormat = monoFormat
+        self.stereoBuffer = stereoBuffer
     }
 
     public var memoryBytes: Int {
-        buffers.reduce(0) { sum, buffer in
+        let mono = buffers.reduce(0) { sum, buffer in
             sum + Int(buffer.frameLength) * Int(buffer.format.channelCount) * MemoryLayout<Float>.size
         }
+        let stereo = stereoBuffer.map { Int($0.frameLength) * Int($0.format.channelCount) * MemoryLayout<Float>.size } ?? 0
+        return mono + stereo
     }
 }
