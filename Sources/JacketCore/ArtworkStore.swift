@@ -65,6 +65,13 @@ public enum ArtworkStore {
         return data
     }
 
+    /// 曲库刷新使用：ID 存在但缓存被删除或数据无法解码时也判定为失效。
+    public static func hasReadableImage(for identifier: String?) -> Bool {
+        guard let identifier, !identifier.isEmpty else { return false }
+        guard let data = data(for: identifier) else { return false }
+        return NSImage(data: data) != nil
+    }
+
     /// Decoded image, cached as an object so SwiftUI redraws do not rebuild it.
     public static func image(for identifier: String?) -> NSImage? {
         guard let data = data(for: identifier) else { return nil }

@@ -1,13 +1,8 @@
 import AVFoundation
 import Foundation
 
-/// 离线空间预处理：在升频后的 stereo Float32 缓冲上（整曲一次）完成
-/// M/S 拆分、零相位高频侧搁架、三路增益，得到 mono Float32 缓冲。
-///
-/// 质量要点：滤波器状态用 Double 累积，只做一次 Float32 落盘（与 Jacket 的
-/// 单一 Float32 转换一致）；整段处理不依赖任何峰值保护，不做限幅。
+/// 升频后的整曲离线空间预处理。滤波使用 Double 状态，输出只落一次 Float32。
 public enum SpatialPreprocessor {
-
     public static func process(
         stereo: AVAudioPCMBuffer,
         config: SpatialPrepConfig
@@ -32,9 +27,37 @@ public enum SpatialPreprocessor {
             return (buffer, data[0])
         }
 
+        func room(_ buffer: AVAudioPCMBuffer, send: Double, variant: Int = 0) {
+            guard let data = buffer.floatChannelData else { return }
+            SpatialRoomProcessor.process(
+                input: data[0], output: data[0], count: frames,
+                sampleRate: fs, config: config, send: send, channelVariant: variant
+            )
+        }
+
         switch config.layout {
         case .ambienceBed:
-            return SpatialChannels(layout: .ambienceBed, buffers: [], monoFormat: nil)
+            guard config.roomEnabled,
+                  let buffer = AVAudioPCMBuffer(
+                    pcmFormat: stereo.format,
+                    frameCapacity: AVAudioFrameCount(frames)
+                  ),
+                  let destination = buffer.floatChannelData else {
+                return SpatialChannels(layout: .ambienceBed, buffers: [], monoFormat: nil)
+            }
+            buffer.frameLength = AVAudioFrameCount(frames)
+            let bytes = frames * MemoryLayout<Float>.stride
+            memcpy(destination[0], source[0], bytes)
+            memcpy(destination[1], source[1], bytes)
+            room(buffer, send: config.sideReverbBlend, variant: 0)
+            // 分别处理右声道，形成轻微去相关的左右房间反射。
+            SpatialRoomProcessor.process(
+                input: destination[1], output: destination[1], count: frames,
+                sampleRate: fs, config: config, send: config.sideReverbBlend, channelVariant: 1
+            )
+            return SpatialChannels(
+                layout: .ambienceBed, buffers: [], monoFormat: nil, stereoBuffer: buffer
+            )
 
         case .msThree:
             guard let (mBuf, m) = makeMono(),
@@ -43,50 +66,145 @@ public enum SpatialPreprocessor {
             let left = source[0]
             let right = source[1]
             let cg = Float(config.centerGain)
-            // M, S 原始（S 先不乘增益，方便高频搁架按线性处理）
             for i in 0..<frames {
-                let l = left[i], r = right[i]
-                m[i] = (l + r) * 0.5 * cg
-                s[i] = (l - r) * 0.5
+                m[i] = (left[i] + right[i]) * 0.5 * cg
+                s[i] = (left[i] - right[i]) * 0.5
             }
-            if config.hfSoftenEnabled, config.hfSoftenDb < -0.001 {
-                applyZeroPhaseHighShelf(
-                    s,
-                    count: frames,
-                    sampleRate: fs,
-                    cutoffHz: config.hfSoftenFcHz,
-                    netGainDb: config.hfSoftenDb
-                )
+
+            // 四个互补频段只增益一次。低通与残差之和等于输入，避免旧版
+            // “高频侧增益 + 高频柔化”在同一频段重复衰减。
+            var low = Array(UnsafeBufferPointer(start: s, count: frames))
+            low.withUnsafeMutableBufferPointer {
+                applyZeroPhaseLowPass($0.baseAddress!, count: frames, sampleRate: fs, cutoffHz: config.bassMonoHz)
+            }
+            var lowerMid = [Float](repeating: 0, count: frames)
+            var upperMid = [Float](repeating: 0, count: frames)
+            for i in 0..<frames { lowerMid[i] = s[i] - low[i] }
+            lowerMid.withUnsafeMutableBufferPointer {
+                applyZeroPhaseLowPass($0.baseAddress!, count: frames, sampleRate: fs, cutoffHz: config.sideMidCrossoverHz)
+            }
+            for i in 0..<frames { upperMid[i] = s[i] - low[i] - lowerMid[i] }
+            upperMid.withUnsafeMutableBufferPointer {
+                applyZeroPhaseLowPass($0.baseAddress!, count: frames, sampleRate: fs, cutoffHz: config.hfSoftenFcHz)
+            }
+            let lowGain = config.bassMonoEnabled ? 0 : Float(pow(10.0, config.sideLowGainDb / 20.0))
+            let midGain = Float(pow(10.0, config.sideMidGainDb / 20.0))
+            let upperGain = Float(pow(10.0, config.sideUpperMidGainDb / 20.0))
+            let highGain = Float(pow(10.0, config.sideHighGainDb / 20.0))
+            for i in 0..<frames {
+                let high = s[i] - low[i] - lowerMid[i] - upperMid[i]
+                s[i] = low[i] * lowGain + lowerMid[i] * midGain
+                    + upperMid[i] * upperGain + high * highGain
             }
             let sg = Float(config.sideGain)
-            if abs(sg - 1) > 1e-6 {
-                for i in 0..<frames {
-                    let v = s[i] * sg
-                    s[i] = v
-                    n[i] = -v
-                }
-            } else {
-                for i in 0..<frames { n[i] = -s[i] }
-            }
+            for i in 0..<frames { s[i] *= sg }
+            room(mBuf, send: config.centerReverbBlend)
+            room(sBuf, send: config.sideReverbBlend)
+            for i in 0..<frames { n[i] = -s[i] }
             return SpatialChannels(layout: .msThree, buffers: [mBuf, sBuf, nBuf], monoFormat: monoFormat)
 
-        case .directStereo:
+        case .directStereo, .speakerNatural:
             guard let (lBuf, lo) = makeMono(),
                   let (rBuf, ro) = makeMono() else { return nil }
             let left = source[0]
             let right = source[1]
-            for i in 0..<frames {
-                lo[i] = left[i]
-                ro[i] = right[i]
+            if config.layout == .directStereo {
+                for i in 0..<frames {
+                    lo[i] = left[i]
+                    ro[i] = right[i]
+                }
+            } else {
+                applyNaturalCrossfeed(
+                    left: left, right: right, outputLeft: lo, outputRight: ro,
+                    count: frames, sampleRate: fs, config: config
+                )
             }
-            return SpatialChannels(layout: .directStereo, buffers: [lBuf, rBuf], monoFormat: monoFormat)
+            room(lBuf, send: config.sideReverbBlend, variant: 0)
+            room(rBuf, send: config.sideReverbBlend, variant: 1)
+            return SpatialChannels(layout: config.layout, buffers: [lBuf, rBuf], monoFormat: monoFormat)
         }
     }
 
-    // MARK: - 零相位高频搁架（RBJ high-shelf，正向 + 反向各滤一遍）
+    // MARK: - 自然音箱 Crossfeed
 
-    /// 正反向各滤一遍：幅度 = 每遍²，相位为零。`netGainDb` 是高频总增益
-    /// （例如 −5 dB → 每遍 −2.5 dB）。滤波器状态用 Double，样本存储 Float32。
+    private static func applyNaturalCrossfeed(
+        left: UnsafePointer<Float>,
+        right: UnsafePointer<Float>,
+        outputLeft: UnsafeMutablePointer<Float>,
+        outputRight: UnsafeMutablePointer<Float>,
+        count: Int,
+        sampleRate: Double,
+        config: SpatialPrepConfig
+    ) {
+        let coefficient = 1.0 - exp(-2.0 * Double.pi * min(config.naturalCutoffHz, sampleRate * 0.45) / sampleRate)
+        var lowLeft = [Double](repeating: 0, count: count)
+        var lowRight = [Double](repeating: 0, count: count)
+        var stateLeft = 0.0, stateRight = 0.0
+        for i in 0..<count {
+            stateLeft += coefficient * (Double(left[i]) - stateLeft)
+            stateRight += coefficient * (Double(right[i]) - stateRight)
+            lowLeft[i] = stateLeft
+            lowRight[i] = stateRight
+        }
+
+        let delay = max(0, config.naturalDelayMs * 0.001 * sampleRate)
+        let whole = Int(delay)
+        let fraction = delay - Double(whole)
+        let gain = pow(10.0, config.naturalCrossfeedDb / 20.0)
+
+        func delayed(_ data: [Double], _ index: Int) -> Double {
+            let position = index - whole
+            guard position > 0, position < data.count else { return 0 }
+            let a = data[position - 1]
+            let b = data[position]
+            return a + (b - a) * fraction
+        }
+
+        for i in 0..<count {
+            outputLeft[i] = Float(Double(left[i]) + gain * delayed(lowRight, i))
+            outputRight[i] = Float(Double(right[i]) + gain * delayed(lowLeft, i))
+        }
+    }
+
+    // MARK: - 零相位滤波
+
+    /// 正反向 RBJ low-pass，用于分频段处理而不增加群延迟。
+    public static func applyZeroPhaseLowPass(
+        _ data: UnsafeMutablePointer<Float>,
+        count: Int,
+        sampleRate: Double,
+        cutoffHz: Double
+    ) {
+        guard count > 8, sampleRate > 0, cutoffHz > 0, cutoffHz < sampleRate / 2 else { return }
+        let w0 = 2.0 * Double.pi * cutoffHz / sampleRate
+        let cosine = cos(w0), sine = sin(w0)
+        let alpha = sine * 0.5 * sqrt(2.0)
+        let b0 = (1 - cosine) / 2, b1 = 1 - cosine, b2 = (1 - cosine) / 2
+        let a0 = 1 + alpha, a1 = -2 * cosine, a2 = 1 - alpha
+        let nb0 = b0 / a0, nb1 = b1 / a0, nb2 = b2 / a0
+        let na1 = a1 / a0, na2 = a2 / a0
+
+        var z1 = 0.0, z2 = 0.0
+        for i in 0..<count {
+            let x = Double(data[i])
+            let y = nb0 * x + z1
+            z1 = nb1 * x - na1 * y + z2
+            z2 = nb2 * x - na2 * y
+            data[i] = Float(y)
+        }
+        z1 = 0.0; z2 = 0.0
+        var i = count - 1
+        while i >= 0 {
+            let x = Double(data[i])
+            let y = nb0 * x + z1
+            z1 = nb1 * x - na1 * y + z2
+            z2 = nb2 * x - na2 * y
+            data[i] = Float(y)
+            i -= 1
+        }
+    }
+
+    /// 正反向各滤一遍：幅度 = 每遍²，相位为零。`netGainDb` 是高频总增益。
     public static func applyZeroPhaseHighShelf(
         _ data: UnsafeMutablePointer<Float>,
         count: Int,
@@ -99,7 +217,7 @@ public enum SpatialPreprocessor {
         let a = pow(10.0, perPassDb / 40.0)
         let w0 = 2.0 * Double.pi * cutoffHz / sampleRate
         let cosW = cos(w0), sinW = sin(w0)
-        let alpha = sinW * 0.5 * sqrt(2.0)          // shelf slope S = 1
+        let alpha = sinW * 0.5 * sqrt(2.0)
         let twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
 
         let b0 = a * ((a + 1) + (a - 1) * cosW + twoSqrtAAlpha)
@@ -108,7 +226,6 @@ public enum SpatialPreprocessor {
         let a0 = (a + 1) - (a - 1) * cosW + twoSqrtAAlpha
         let a1 = 2 * ((a - 1) - (a + 1) * cosW)
         let a2 = (a + 1) - (a - 1) * cosW - twoSqrtAAlpha
-
         let nb0 = b0 / a0, nb1 = b1 / a0, nb2 = b2 / a0
         let na1 = a1 / a0, na2 = a2 / a0
 
