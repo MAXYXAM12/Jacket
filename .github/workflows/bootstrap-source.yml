@@ -1,0 +1,55 @@
+name: Bootstrap Jacket source
+
+on:
+  push:
+    paths:
+      - '.github/workflows/bootstrap-source.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: jacket-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  publish-source:
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify and unpack source archive
+        run: |
+          set -euo pipefail
+          base64 -D -i .bootstrap/source.tar.gz.b64 -o .bootstrap/source.tar.gz
+          tar -xzf .bootstrap/source.tar.gz
+          test -f Package.swift
+          test -f Sources/JacketCore/UpsamplingFilter.swift
+          test -f Resources/Icon.svg
+
+      - name: Generate icon assets from SVG
+        run: zsh Scripts/render-icon.sh
+
+      - name: Remove bootstrap files and publish source
+        run: |
+          set -euo pipefail
+          rm -rf .bootstrap
+          rm -f .github/workflows/bootstrap-source.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo 'No source changes to commit'
+            exit 1
+          fi
+          git commit -m 'Publish Jacket source and generated icon assets'
+          git push
+
+      - name: Verify published file inventory
+        run: |
+          set -euo pipefail
+          test "$(git ls-files | wc -l | tr -d ' ')" = '80'
+          test ! -e .github/workflows/bootstrap-source.yml
+          test ! -e .bootstrap
+          echo 'BOOTSTRAP_PUBLISH=PASS'
