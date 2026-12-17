@@ -1,0 +1,37 @@
+# Swift / Xcode build products
+.build/
+.swiftpm/
+dist/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Development records and editor state
+.workbuddy/
+.idea/
+.vscode/
+
+# macOS
+.DS_Store
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+config.yaml
+2fa.txt
+*.pem
+*.key
+*.p12
+*.cer
+*.mobileprovision
+id_rsa*
+
+# External runtime data and logs
+data/
+rootfs/
+*.log
+
+# Temporary files
+*.tmp
+*.swp

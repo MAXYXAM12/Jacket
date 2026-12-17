@@ -1,0 +1,25 @@
+Jacket
+Copyright (C) 2026 MAXYXAM12
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+Jacket's FIR implementation was developed with reference to RLPlayer-Mac:
+https://github.com/BH2VOQ/RLPlayer-Mac
+
+RLPlayer-Mac is licensed under GPL-3.0-or-later.
+Its DSP source files carry the following copyright notices:
+Copyright (C) 2026 rainlain <https://github.com/okhuoyanyan>
+Copyright (C) 2026 BH2VOQ <https://github.com/BH2VOQ>
+
+See THIRD_PARTY_NOTICES.md for external runtime components, algorithm
+references, and the scope of materials distributed with Jacket.

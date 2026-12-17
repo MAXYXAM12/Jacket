@@ -1,0 +1,1749 @@
+import AppKit
+import AudioToolbox
+import AVFoundation
+import CoreAudio
+import Foundation
+
+public struct OutputDeviceInfo: Sendable {
+    public var deviceID: UInt32
+    public var name: String
+    public var sampleRate: Double
+    public var physicalFormatName: String
+    public var isFloat32: Bool
+    public var supportsFloat32: Bool
+    public var hogOwnerPID: Int32
+
+    public init(
+        deviceID: UInt32 = 0,
+        name: String = "默认输出",
+        sampleRate: Double = 0,
+        physicalFormatName: String = "未知",
+        isFloat32: Bool = false,
+        supportsFloat32: Bool = false,
+        hogOwnerPID: Int32 = -1
+    ) {
+        self.deviceID = deviceID
+        self.name = name
+        self.sampleRate = sampleRate
+        self.physicalFormatName = physicalFormatName
+        self.isFloat32 = isFloat32
+        self.supportsFloat32 = supportsFloat32
+        self.hogOwnerPID = hogOwnerPID
+    }
+
+    public var isHogOwnedByThisProcess: Bool {
+        hogOwnerPID == getpid()
+    }
+}
+
+/// Cancels a superseded track preparation. Rapidly clicking through tracks
+/// used to leave every in-flight prepare holding its own whole-track Float32
+/// buffer, so peak memory scaled with the number of clicks.
+final class PrepareCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
+@MainActor
+public final class AudioPlayer: ObservableObject {
+    @Published public private(set) var currentTrack: Track?
+    @Published public private(set) var isPlaying = false
+    @Published public private(set) var isLoading = false
+    @Published public private(set) var currentTime: Double = 0
+    @Published public private(set) var duration: Double = 0
+    @Published public private(set) var analysis: AudioAnalysis?
+    @Published public private(set) var activeFilterInfo: FilterKernelInfo?
+    @Published public private(set) var sourceSampleRate: Double = 0
+    @Published public private(set) var playlist: [Track] = []
+    @Published public private(set) var playlistIndex = 0
+    @Published public private(set) var lastDSPStats: DSPProcessingStats?
+    @Published public private(set) var cumulativeDSPMs: Double = 0
+    @Published public private(set) var cumulativeDSPBlocks = 0
+    /// Wall-clock time of the most recent "click play → decoded → FP64
+    /// processed → Float32 output" preparation.
+    @Published public private(set) var lastPreparationMs: Double?
+    @Published public private(set) var outputDevice = OutputDeviceInfo()
+    @Published public private(set) var availableOutputDevices: [AudioOutputDevice] = []
+    @Published public private(set) var selectedOutputDevice: AudioOutputDevice?
+    @Published public private(set) var selectedOutputUID: String?
+    @Published public private(set) var outputVerification: OutputVerificationReport?
+    @Published public var outputConfigurationMessage: String?
+    @Published public var errorMessage: String?
+
+    /// 头追空间音频全部参数（JSON 持久化在 UserDefaults["spatial.settings.v1"]）。
+    @Published public var spatialSettings: SpatialSettings {
+        didSet {
+            guard spatialSettings != oldValue else { return }
+            var normalized = spatialSettings
+            normalized.normalize()
+            if normalized != spatialSettings {
+                spatialSettings = normalized
+                return
+            }
+            if let data = try? JSONEncoder().encode(spatialSettings) {
+                UserDefaults.standard.set(data, forKey: "spatial.settings.v1")
+            }
+            applySpatialSettingsChange(from: oldValue)
+        }
+    }
+    /// 高级设置页显示的实时状态（摄像头/姿态/耳机运动）。
+    @Published public private(set) var spatialStatusText: String = "空间音频未启用"
+    /// 摄像头权限状态（尚未授权 / 已授权 / 权限被拒绝），供高级设置页显示。
+    @Published public private(set) var spatialCameraAuthorizationText: String = FacePoseTracker.cameraAuthorizationText
+
+    @Published public var hogModeEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(hogModeEnabled, forKey: "output.hogMode")
+            configureOutputDevice(requestedSampleRate: playbackSampleRate)
+        }
+    }
+
+    @Published public var upsamplingEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(upsamplingEnabled, forKey: "dsp.upsampling")
+            configureOutputDevice(requestedSampleRate: playbackSampleRate)
+        }
+    }
+
+    /// Integer upsampling multiplier: 2× or 4× of the source clock family.
+    /// Non-integer conversions are never generated.
+    @Published public var upsamplingFactor: Int {
+        didSet {
+            UserDefaults.standard.set(upsamplingFactor, forKey: "dsp.upsamplingFactor")
+            configureOutputDevice(requestedSampleRate: playbackSampleRate)
+        }
+    }
+
+    /// Loudness normalisation (ITU-R BS.1770-4 integrated LUFS). The gain is
+    /// computed from the whole track in Float64 before the single Float32
+    /// conversion, and is bounded by the output ceiling.
+    @Published public var normalizationEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(normalizationEnabled, forKey: "dsp.loudness.enabled")
+        }
+    }
+
+    @Published public var normalizationTargetLufs: Double {
+        didSet {
+            UserDefaults.standard.set(normalizationTargetLufs, forKey: "dsp.loudness.target")
+        }
+    }
+
+    /// The built-in jack accepts a 32-bit float stream format and cannot host
+    /// a hardware headroom stage. Peak headroom is therefore unavailable there.
+    public var usesNativeFloatOutput: Bool {
+        guard let device = selectedOutputDevice else { return false }
+        return device.isBuiltInEndpoint
+    }
+
+    public var canUsePeakHeadroom: Bool { !usesNativeFloatOutput }
+
+    /// True when the short Float32-only path can be used: built-in endpoint,
+    /// no FIR, no analysis-dependent gain stage.
+    public var usesDirectFloatPath: Bool {
+        usesNativeFloatOutput && !upsamplingEnabled && !normalizationEnabled
+    }
+
+    /// The kernel family is no longer a separate choice: it follows from the
+    /// design method the user picked, so the two can never disagree.
+    public var upsamplingFilter: UpsamplingFilter { designSpec.resolvedFilter }
+
+    @Published public var playbackMode: PlaybackMode {
+        didSet {
+            UserDefaults.standard.set(playbackMode.rawValue, forKey: "playback.mode")
+        }
+    }
+
+    /// The endpoint's own volume scalar (0…1) — the same control Control
+    /// Center, the keyboard keys and Audio MIDI Setup move. Jacket keeps one
+    /// single gain stage: when the device exposes a volume control the player
+    /// node runs at unity and the hardware attenuates; devices without one
+    /// fall back to the node gain.
+    @Published public var volume: Float {
+        didSet {
+            UserDefaults.standard.set(volume, forKey: "player.volume")
+            guard !isApplyingDeviceVolume else { return }
+            applyVolumeToDevice()
+        }
+    }
+
+    /// Live device state backing the dB readout next to the volume slider.
+    @Published public private(set) var volumeState = HardwareVolumeState()
+
+    /// Optional, off by default. Peak monitoring always runs; this only
+    /// enables a static whole-track attenuation when headroom is exceeded.
+    /// No limiter / dynamic processing is inserted into the playback chain.
+    @Published public var peakProtection: Bool {
+        didSet {
+            UserDefaults.standard.set(peakProtection, forKey: "dsp.peakProtection")
+        }
+    }
+
+    @Published public var ceilingDb: Double {
+        didSet {
+            UserDefaults.standard.set(ceilingDb, forKey: "dsp.ceilingDb")
+        }
+    }
+
+    /// User parameters for the parametric Kaiser design (auto-solved β/taps).
+    @Published public var designSpec: FilterDesignSpec {
+        didSet {
+            UserDefaults.standard.set(designSpec.passbandEdgeHz, forKey: "dsp.design.passbandEdge")
+            UserDefaults.standard.set(designSpec.stopbandAttenuationDb, forKey: "dsp.design.stopbandAttenuation")
+            UserDefaults.standard.set(designSpec.passbandRippleDb, forKey: "dsp.design.passbandRipple")
+            UserDefaults.standard.set(designSpec.designMethod.rawValue, forKey: "dsp.design.method")
+            UserDefaults.standard.set(designSpec.phaseResponse.rawValue, forKey: "dsp.design.phase")
+            UserDefaults.standard.set(designSpec.interpolation.rawValue, forKey: "dsp.design.interpolation")
+        }
+    }
+
+    /// Single entry point for UI edits. Re-applies the constraints the chosen
+    /// method imposes (halfband is linear-phase only) so the stored spec can
+    /// never describe a filter the design cannot build.
+    public func updateDesignSpec(_ mutate: (inout FilterDesignSpec) -> Void) {
+        var spec = designSpec
+        mutate(&spec)
+        spec.normalize()
+        guard spec != designSpec else { return }
+        designSpec = spec
+    }
+
+    private let engine = AVAudioEngine()
+    private let playerNode = AVAudioPlayerNode()
+    private let spatialRenderer: SpatialRenderer
+    private let faceTracker = FacePoseTracker()
+    private let headphoneTracker = HeadphoneMotionTracker()
+    private var connectedSpatial = false
+    private var pendingStartOffset: Double = 0
+    private var lastPoseYaw: Double = 0
+    private var lastPosePitch: Double = 0
+    private var lastPoseRoll: Double = 0
+    private var trackerRequestToken = 0
+    private var cameraPermissionRequestInFlight = false
+    private let volumeMonitor = HardwareVolumeMonitor()
+    /// True while `volume` is being driven by the device itself (or by a
+    /// restore), so writes are not echoed straight back to the hardware.
+    private var isApplyingDeviceVolume = false
+    /// Last time Jacket wrote the device volume; listener echoes that land
+    /// inside this window must not drag the slider back mid-drag.
+    private var lastVolumeWriteAt: Date?
+    private var prepared: PreparedAudio?
+    private var shuffleHistory: [UUID] = []
+    private var playbackOffset: Double = 0
+    /// The rate the engine is actually rendering at right now (88.2k/96k
+    /// after upsampling, or the native source rate when bypassed).
+    @Published public private(set) var playbackSampleRate: Double = AudioPipeline.targetSampleRate
+    private var loadToken = 0
+    private var scheduleToken = 0
+    /// The AVAudioEngine node graph is expensive to tear down and rebuild.
+    /// Seeks and resumes that keep the same PCM format can reuse it.
+    private var connectedFormat: AVAudioFormat?
+    private var activePrepare: PrepareCancellation?
+    private var timer: DispatchSourceTimer?
+    private var memoryTimer: DispatchSourceTimer?
+    private var tickCount = 0
+
+    public init() {
+        let storedVolume = UserDefaults.standard.object(forKey: "player.volume") as? Float
+        volume = min(1, max(0, storedVolume ?? 0.6))
+        if let data = UserDefaults.standard.data(forKey: "spatial.settings.v1"),
+           var savedSpatial = try? JSONDecoder().decode(SpatialSettings.self, from: data) {
+            savedSpatial.normalize()
+            spatialSettings = savedSpatial
+        } else {
+            spatialSettings = SpatialSettings()
+        }
+        spatialRenderer = SpatialRenderer(engine: engine)
+        if UserDefaults.standard.object(forKey: "dsp.peakProtection") == nil {
+            peakProtection = false
+        } else {
+            peakProtection = UserDefaults.standard.bool(forKey: "dsp.peakProtection")
+        }
+        var initialSpec = FilterDesignSpec(
+            passbandEdgeHz: UserDefaults.standard.object(forKey: "dsp.design.passbandEdge") as? Double
+                ?? FilterDesignSpec.standard.passbandEdgeHz,
+            stopbandAttenuationDb: UserDefaults.standard.object(forKey: "dsp.design.stopbandAttenuation") as? Double
+                ?? FilterDesignSpec.standard.stopbandAttenuationDb,
+            passbandRippleDb: UserDefaults.standard.object(forKey: "dsp.design.passbandRipple") as? Double
+                ?? FilterDesignSpec.standard.passbandRippleDb,
+            designMethod: UserDefaults.standard.string(forKey: "dsp.design.method")
+                .flatMap(DesignMethod.init(rawValue:)) ?? .kaiser,
+            phaseResponse: UserDefaults.standard.string(forKey: "dsp.design.phase")
+                .flatMap(PhaseResponse.init(rawValue:)) ?? .linear,
+            interpolation: UserDefaults.standard.string(forKey: "dsp.design.interpolation")
+                .flatMap(InterpolationAlgorithm.init(rawValue:)) ?? .polyphaseSinc
+        )
+        let savedCeiling = UserDefaults.standard.object(forKey: "dsp.ceilingDb") as? Double ?? -1.0
+        ceilingDb = min(-0.1, max(-6, savedCeiling))
+        upsamplingFactor = {
+            let raw = UserDefaults.standard.integer(forKey: "dsp.upsamplingFactor")
+            return raw == 4 ? 4 : 2
+        }()
+        normalizationEnabled = UserDefaults.standard.bool(forKey: "dsp.loudness.enabled")
+        normalizationTargetLufs = {
+            let raw = UserDefaults.standard.object(forKey: "dsp.loudness.target") as? Double ?? -14
+            return min(-6, max(-30, raw))
+        }()
+        hogModeEnabled = UserDefaults.standard.object(forKey: "output.hogMode") == nil
+            ? true
+            : UserDefaults.standard.bool(forKey: "output.hogMode")
+        upsamplingEnabled = {
+            if let saved = UserDefaults.standard.object(forKey: "dsp.upsampling") as? Bool {
+                return saved
+            }
+            // Migrate from the pre-2x key.
+            if UserDefaults.standard.object(forKey: "dsp.resampleTo96k") != nil {
+                return UserDefaults.standard.bool(forKey: "dsp.resampleTo96k")
+            }
+            return true
+        }()
+        // The preset list was folded into the design method. Map a stored
+        // preset onto the equivalent parameter set exactly once, so the UI
+        // never shows a filter name that no longer exists.
+        if !UserDefaults.standard.bool(forKey: "dsp.design.unified") {
+            if let raw = UserDefaults.standard.string(forKey: "dsp.upsamplingFilter"),
+               let preset = UpsamplingFilter(storedRawValue: raw) {
+                var migrated = initialSpec
+                switch preset {
+                case .polySincGauss, .polySincGaussApod:
+                    migrated.designMethod = .gaussian
+                    migrated.stopbandAttenuationDb = 160
+                case .polySincExt2, .polySincExt2Apod:
+                    migrated.designMethod = .kaiser
+                    migrated.stopbandAttenuationDb = 160
+                case .closedForm, .closedFormFast:
+                    migrated.designMethod = .kaiser
+                    migrated.stopbandAttenuationDb = preset.attenuationDb
+                case .halfband:
+                    migrated.designMethod = .halfband
+                case .parametricKaiser:
+                    break
+                }
+                migrated.normalize()
+                initialSpec = migrated
+            }
+            UserDefaults.standard.set(true, forKey: "dsp.design.unified")
+        }
+        designSpec = initialSpec
+        playbackMode = UserDefaults.standard.string(forKey: "playback.mode")
+            .flatMap(PlaybackMode.init(rawValue:)) ?? .sequential
+
+        availableOutputDevices = OutputDeviceManager.availableOutputDevices()
+        configureInitialOutputSelection()
+        engine.attach(playerNode)
+        engine.connect(
+            playerNode,
+            to: engine.mainMixerNode,
+            format: AudioPipeline.makeOutputFormat(targetSampleRate: targetOutputSampleRate(for: nil))
+        )
+        engine.mainMixerNode.volume = 1
+        playerNode.volume = volume
+        spatialRenderer.apply(spatialSettings)
+        spatialRenderer.setVolume(volume)
+        faceTracker.onPose = { [weak self] yaw, pitch, roll in
+            Task { @MainActor [weak self] in
+                self?.handleTrackedPose(yaw: yaw, pitch: pitch, roll: roll)
+            }
+        }
+        headphoneTracker.onPose = { [weak self] yaw, pitch, roll in
+            Task { @MainActor [weak self] in
+                self?.handleTrackedPose(yaw: yaw, pitch: pitch, roll: roll)
+            }
+        }
+        _ = lockEngineToSelectedDevice(reportError: false)
+        outputDevice = selectedDeviceInfo()
+        attachVolumeMonitor()
+        adoptDeviceVolume(restoreIfSilent: true)
+        startTimer()
+        if MemoryDiagnostics.isEnabled {
+            startMemoryLogTimer()
+        }
+    }
+
+    public func play(_ track: Track, queue newQueue: [Track]) {
+        let resolvedQueue = newQueue.isEmpty ? [track] : newQueue
+        let resolvedIndex = resolvedQueue.firstIndex(where: { $0.id == track.id }) ?? 0
+        if currentTrack?.id == track.id, prepared != nil {
+            playlist = resolvedQueue
+            playlistIndex = resolvedIndex
+            togglePlay()
+            return
+        }
+        playlist = resolvedQueue
+        playlistIndex = resolvedIndex
+        shuffleHistory.removeAll()
+        loadCurrent(autoplay: true)
+    }
+
+    public func togglePlay() {
+        guard currentTrack != nil, prepared != nil, !isLoading else { return }
+        if isPlaying {
+            updateTime()
+            pauseTransport()
+            isPlaying = false
+        } else {
+            // Re-assert the headphone endpoint before resuming, and rebuild
+            // the render graph if the engine was stopped or the buffer has
+            // already played through (otherwise play() would be silent).
+            ensureHeadphoneOutputForPlayback(
+                rebuildGraph: false,
+                requestedSampleRate: playbackSampleRate
+            )
+            do {
+                if let audio = prepared, !engine.isRunning || currentTime >= duration - 0.05 {
+                    let offset = currentTime >= duration - 0.05 ? 0 : currentTime
+                    try schedule(audio, offset: offset, autoplay: true)
+                } else {
+                    if !engine.isRunning {
+                        try engine.start()
+                    }
+                    resumeTransport()
+                    isPlaying = true
+                }
+            } catch {
+                errorMessage = "无法启动音频设备：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func next() {
+        advanceTrack(direction: 1, automatic: false)
+    }
+
+    public func previous() {
+        guard !playlist.isEmpty else { return }
+        if currentTime > 3 {
+            seek(to: 0)
+            return
+        }
+        advanceTrack(direction: -1, automatic: false)
+    }
+
+    private func advanceTrack(direction: Int, automatic: Bool) {
+        guard !playlist.isEmpty, playlist.indices.contains(playlistIndex) else { return }
+
+        if automatic && playbackMode == .repeatOne {
+            loadCurrent(autoplay: true)
+            return
+        }
+
+        if direction > 0 {
+            if playbackMode == .shuffle {
+                shuffleHistory.append(playlist[playlistIndex].id)
+                playlistIndex = shuffledNextIndex()
+            } else {
+                let nextIndex = playlistIndex + 1
+                if nextIndex < playlist.count {
+                    playlistIndex = nextIndex
+                } else if automatic && playbackMode == .sequential {
+                    stop()
+                    return
+                } else {
+                    playlistIndex = 0
+                }
+            }
+        } else if playbackMode == .shuffle {
+            if let lastID = shuffleHistory.popLast(),
+               let lastIndex = playlist.firstIndex(where: { $0.id == lastID }) {
+                playlistIndex = lastIndex
+            } else {
+                playlistIndex = shuffledPreviousIndex()
+            }
+        } else {
+            playlistIndex = (playlistIndex - 1 + playlist.count) % playlist.count
+        }
+
+        loadCurrent(autoplay: true)
+    }
+
+    private func shuffledNextIndex() -> Int {
+        guard playlist.count > 1 else { return playlistIndex }
+        let candidates = playlist.indices.filter { $0 != playlistIndex }
+        guard let candidate = candidates.randomElement() else { return playlistIndex }
+        return candidate
+    }
+
+    private func shuffledPreviousIndex() -> Int {
+        guard playlist.count > 1 else { return playlistIndex }
+        let candidates = playlist.indices.filter { $0 != playlistIndex }
+        guard let candidate = candidates.randomElement() else { return playlistIndex }
+        return candidate
+    }
+
+    public func seek(to requestedTime: Double) {
+        guard let prepared, duration > 0 else { return }
+        let target = min(duration, max(0, requestedTime))
+        let shouldPlay = isPlaying
+        stopTransport()
+        isPlaying = false
+        do {
+            try schedule(prepared, offset: target, autoplay: shouldPlay)
+        } catch {
+            errorMessage = "跳转播放失败：\(error.localizedDescription)"
+        }
+    }
+
+    public func stop() {
+        loadToken += 1
+        scheduleToken += 1
+        connectedFormat = nil
+        connectedSpatial = false
+        stopTransport()
+        stopTrackers()
+        updateSpatialStatusText()
+        isPlaying = false
+        if engine.isRunning {
+            engine.stop()
+        }
+        if let error = OutputDeviceManager.releaseIfOwned(deviceID: selectedOutputDevice?.id) {
+            errorMessage = error
+        }
+    }
+
+    /// Checks the live output chain without moving the device clock or
+    /// starting transport. Starting the engine after a plain pause used to
+    /// resume the scheduled node, which made Verify appear to auto-play.
+    public func verifyOutputPath() {
+        guard let device = selectedOutputDevice else {
+            errorMessage = "请先选择一个输出设备。"
+            return
+        }
+        if isPlaying { updateTime() }
+        let wasPlaying = isPlaying
+        let resumeTime = currentTime
+        let resumeAudio = prepared
+        // Stop the node before touching the engine so no pending buffer can
+        // resume as a side effect of restarting AUHAL.
+        playerNode.stop()
+        spatialRenderer.stop()
+        isPlaying = false
+
+        // Refresh Hog / physical format only. `changeSampleRate: false` is
+        // important: idle verification must leave the endpoint's clock where
+        // it is instead of parking it at the idle 96 kHz default.
+        _ = lockEngineToSelectedDevice(reportError: true)
+        configureOutputDevice(requestedSampleRate: device.sampleRate, changeSampleRate: false)
+        // Built-in headphone/speaker share one hardware device: point the
+        // system default at the chosen endpoint *before* AUHAL starts, then
+        // re-assert the binding afterwards just like the playback path does.
+        OutputDeviceManager.setDefaultOutputDeviceIfNeeded(device.id)
+        _ = lockEngineToSelectedDevice(reportError: false)
+
+        // Verify at the rate that is actually in use: with a loaded track
+        // that is the prepared buffer rate; idle it is the device's current
+        // clock, never a hard-coded 96 kHz.
+        let currentDeviceRate = OutputDeviceManager.deviceInfo(device.id).sampleRate
+        let verifyRate: Double = {
+            if currentTrack != nil, playbackSampleRate > 0 { return playbackSampleRate }
+            return currentDeviceRate > 1_000 ? currentDeviceRate : 44_100
+        }()
+
+        var items: [OutputVerificationItem] = []
+        do {
+            if engine.isRunning {
+                engine.stop()
+            }
+            // Rebuild the graph exactly like the playback path does. An AUHAL
+            // whose device/rate changed while a node connection was alive can
+            // refuse to start even though no error is reported.
+            spatialRenderer.disconnect()
+            engine.disconnectNodeOutput(playerNode)
+            engine.connect(
+                playerNode,
+                to: engine.mainMixerNode,
+                format: AudioPipeline.makeOutputFormat(targetSampleRate: verifyRate)
+            )
+            connectedFormat = nil
+            connectedSpatial = false
+            engine.prepare()
+            try engine.start()
+            // AUHAL can report "not running" for a few milliseconds while the
+            // device route settles; the playback path starts the same engine
+            // successfully, so give it a short, bounded confirmation window
+            // and one clean retry before reporting a failure.
+            var waited = 0
+            while !engine.isRunning && waited < 20 {
+                Thread.sleep(forTimeInterval: 0.025)
+                waited += 1
+            }
+            if !engine.isRunning {
+                engine.stop()
+                Thread.sleep(forTimeInterval: 0.15)
+                _ = lockEngineToSelectedDevice(reportError: false)
+                try engine.start()
+                waited = 0
+                while !engine.isRunning && waited < 20 {
+                    Thread.sleep(forTimeInterval: 0.025)
+                    waited += 1
+                }
+            }
+            _ = lockEngineToSelectedDevice(reportError: false)
+            items.append(OutputVerificationItem(
+                id: "engine",
+                label: "音频引擎",
+                detail: "AUHAL 已启动",
+                passed: engine.isRunning
+            ))
+        } catch {
+            items.append(OutputVerificationItem(
+                id: "engine",
+                label: "音频引擎",
+                detail: error.localizedDescription,
+                passed: false
+            ))
+        }
+
+        var routedDeviceID = AudioDeviceID(0)
+        if let audioUnit = engine.outputNode.audioUnit {
+            var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+            let status = AudioUnitGetProperty(
+                audioUnit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &routedDeviceID,
+                &size
+            )
+            items.append(OutputVerificationItem(
+                id: "routing",
+                label: "设备锁定",
+                detail: status == noErr
+                    ? "AUHAL \(routedDeviceID) = \(device.name) (\(device.id))"
+                    : "无法读取 AUHAL 当前设备，OSStatus \(status)",
+                passed: status == noErr && routedDeviceID == device.id
+            ))
+        } else {
+            items.append(OutputVerificationItem(
+                id: "routing",
+                label: "设备锁定",
+                detail: "AUHAL 输出单元不可用",
+                passed: false
+            ))
+        }
+
+        let inputFormat = engine.outputNode.inputFormat(forBus: 0)
+        let hardwareFormat = engine.outputNode.outputFormat(forBus: 0)
+        let engineIsFloat32 = hardwareFormat.commonFormat == .pcmFormatFloat32
+        let expectedRates = [verifyRate]
+        let expectedLabel = String(format: "%.1f", verifyRate / 1000)
+        let rateMatches = abs(hardwareFormat.sampleRate - verifyRate) < 1
+        items.append(OutputVerificationItem(
+            id: "engine-format",
+            label: "引擎输出流",
+            detail: "\(Int(hardwareFormat.sampleRate.rounded())) Hz · \(hardwareFormat.channelCount) ch · \(engineFormatName(hardwareFormat))（输入 \(engineFormatName(inputFormat))，期望 \(expectedLabel) kHz）",
+            passed: engineIsFloat32 && rateMatches && hardwareFormat.channelCount == 2
+        ))
+
+        let info = OutputDeviceManager.deviceInfo(device.id)
+        items.append(OutputVerificationItem(
+            id: "physical-format",
+            label: "设备物理流",
+            detail: "\(info.physicalFormatName) · \(Int(info.sampleRate.rounded())) Hz（期望 \(expectedLabel) kHz）",
+            passed: info.isFloat32 && expectedRates.contains { abs(info.sampleRate - $0) < 1 }
+        ))
+
+        items.append(OutputVerificationItem(
+            id: "float32-capability",
+            label: "32-bit Float 能力",
+            detail: info.supportsFloat32 ? "设备报告支持 32-bit Float" : "设备未报告 32-bit Float",
+            passed: info.isFloat32 && info.supportsFloat32
+        ))
+
+        items.append(OutputVerificationItem(
+            id: "hog",
+            label: "Hog Mode 独占",
+            detail: info.isHogOwnedByThisProcess
+                ? "Jacket 持有设备独占 owner=\(info.hogOwnerPID)"
+                : "未取得独占 owner=\(info.hogOwnerPID)",
+            passed: hogModeEnabled && info.isHogOwnedByThisProcess
+        ))
+
+        let deviceVolume = HardwareVolume.state(deviceID: device.id)
+        items.append(OutputVerificationItem(
+            id: "volume",
+            label: "输出音量",
+            detail: deviceVolume.hasVolumeControl
+                ? String(
+                    format: "%.1f dB · 标量 %.3f · 设备音量控制（与音频 MIDI 设置一致）",
+                    deviceVolume.decibels ?? 0,
+                    deviceVolume.scalar ?? 0
+                )
+                : "设备无软件音量控制 · 使用数字音量 \(volumeReadout)",
+            passed: true
+        ))
+
+        if let filterInfo = activeFilterInfo {
+            items.append(OutputVerificationItem(
+                id: "filter",
+                label: "升频滤波",
+                detail: filterInfo.summary,
+                passed: abs(Double(filterInfo.outputRate) - playbackSampleRate) < 1
+            ))
+        } else if upsamplingEnabled {
+            items.append(OutputVerificationItem(
+                id: "filter",
+                label: "升频滤波",
+                detail: "源采样率直通（源已在目标速率或更高）",
+                passed: true
+            ))
+        } else {
+            items.append(OutputVerificationItem(
+                id: "filter",
+                label: "升频滤波",
+                detail: "已关闭，按源采样率旁路",
+                passed: true
+            ))
+        }
+
+        outputVerification = OutputVerificationReport(
+            deviceName: device.name,
+            items: items
+        )
+
+        // Put the transport back where it was. A paused/idle player is
+        // rescheduled with autoplay off, so verification never makes sound.
+        if let resumeAudio {
+            do {
+                try schedule(resumeAudio, offset: resumeTime, autoplay: wasPlaying)
+                if !wasPlaying { isPlaying = false }
+            } catch {
+                isPlaying = false
+                errorMessage = "验证后无法恢复播放状态：\(error.localizedDescription)"
+            }
+        } else if !wasPlaying, engine.isRunning {
+            engine.stop()
+        }
+    }
+
+    private func engineFormatName(_ format: AVAudioFormat) -> String {
+        let common: String
+        switch format.commonFormat {
+        case .pcmFormatFloat32: common = "Float32"
+        case .pcmFormatFloat64: common = "Float64"
+        case .pcmFormatInt16: common = "Int16"
+        case .pcmFormatInt32: common = "Int32"
+        default: common = "PCM"
+        }
+        return common
+    }
+
+    public func refreshAvailableOutputDevices() {
+        availableOutputDevices = OutputDeviceManager.availableOutputDevices()
+        if let uid = selectedOutputUID,
+           let current = availableOutputDevices.first(where: { $0.uid == uid }) {
+            selectedOutputDevice = current
+            outputDevice = selectedDeviceInfo()
+        }
+    }
+
+    public func selectOutputDevice(uid: String) {
+        guard let device = availableOutputDevices.first(where: { $0.uid == uid }) else { return }
+        let resumeTime = currentTime
+        let shouldKeepPrepared = prepared
+        if isPlaying { updateTime() }
+        stopTransport()
+        isPlaying = false
+        if engine.isRunning {
+            engine.stop()
+        }
+        if let previous = selectedOutputDevice,
+           let error = OutputDeviceManager.releaseIfOwned(deviceID: previous.id) {
+            outputConfigurationMessage = error
+        }
+
+        selectedOutputDevice = device
+        selectedOutputUID = device.uid
+        UserDefaults.standard.set(device.uid, forKey: "output.deviceUID")
+        _ = lockEngineToSelectedDevice(reportError: true)
+        configureOutputDevice(requestedSampleRate: playbackSampleRate)
+        attachVolumeMonitor()
+        adoptDeviceVolume(restoreIfSilent: true)
+        if let shouldKeepPrepared {
+            do {
+                try schedule(shouldKeepPrepared, offset: resumeTime, autoplay: false)
+            } catch {
+                errorMessage = "切换输出设备后无法恢复音频：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func configureInitialOutputSelection() {
+        let savedUID = UserDefaults.standard.string(forKey: "output.deviceUID")
+        let realDevices = availableOutputDevices.filter { !$0.looksLikeCoreAudioAggregate }
+        let selected = realDevices.first(where: { $0.uid == savedUID })
+            ?? realDevices.first(where: { $0.looksLikeHeadphones })
+            ?? realDevices.first(where: { $0.looksLikeBuiltInSpeakers })
+            ?? realDevices.first(where: { $0.isDefault })
+            ?? realDevices.first
+            ?? availableOutputDevices.first(where: { $0.looksLikeHeadphones })
+            ?? availableOutputDevices.first(where: { $0.looksLikeBuiltInSpeakers })
+            ?? availableOutputDevices.first(where: { $0.isDefault })
+            ?? availableOutputDevices.first
+        selectedOutputDevice = selected
+        selectedOutputUID = selected?.uid
+    }
+
+    private func selectedDeviceInfo() -> OutputDeviceInfo {
+        guard let id = selectedOutputDevice?.id else { return OutputDeviceInfo() }
+        return OutputDeviceManager.deviceInfo(id)
+    }
+
+    @discardableResult
+    private func lockEngineToSelectedDevice(reportError: Bool) -> Bool {
+        guard let deviceID = selectedOutputDevice?.id else {
+            if reportError {
+                errorMessage = "没有可用的输出设备，请连接耳机后重试。"
+            }
+            return false
+        }
+        guard let audioUnit = engine.outputNode.audioUnit else {
+            if reportError {
+                errorMessage = "无法访问 AUHAL 输出单元。"
+            }
+            return false
+        }
+        OutputDeviceManager.setDefaultOutputDeviceIfNeeded(deviceID)
+        var mutableDeviceID = deviceID
+        let status = AudioUnitSetProperty(
+            audioUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &mutableDeviceID,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+        guard status == noErr else {
+            if reportError {
+                errorMessage = "无法锁定输出设备 \(selectedOutputDevice?.name ?? "")：OSStatus \(status)。"
+            }
+            return false
+        }
+        return true
+    }
+
+    /// Every playback request lands on the built-in 3.5 mm headphone endpoint
+    /// with Hog Mode held, regardless of the system default output or a
+    /// previously saved speaker selection. Built-in headphone/speaker share
+    /// one hardware device, so the system default must be pointed at the
+    /// chosen endpoint before AUHAL is bound (otherwise it falls back to the
+    /// speakers and the graph is silent).
+    private func ensureHeadphoneOutputForPlayback(rebuildGraph: Bool, requestedSampleRate: Double) {
+        refreshAvailableOutputDevices()
+        let realDevices = availableOutputDevices.filter { !$0.looksLikeCoreAudioAggregate }
+        guard let headphone = realDevices.first(where: { $0.looksLikeHeadphones })
+            ?? availableOutputDevices.first(where: { $0.looksLikeHeadphones }) else {
+            if let id = selectedOutputDevice?.id {
+                OutputDeviceManager.setDefaultOutputDeviceIfNeeded(id)
+                _ = lockEngineToSelectedDevice(reportError: false)
+                configureOutputDevice(
+                    requestedSampleRate: requestedSampleRate,
+                    changeSampleRate: !engine.isRunning
+                )
+            }
+            attachVolumeMonitor()
+            refreshVolumeState()
+            return
+        }
+
+        let needsSwitch = selectedOutputDevice?.uid != headphone.uid
+        if needsSwitch || !hogModeEnabled {
+            // A device switch always needs the graph rebuilt: setting the
+            // AUHAL current device on a running engine leaves it silent.
+            if rebuildGraph || needsSwitch {
+                stopTransport()
+                isPlaying = false
+                if engine.isRunning { engine.stop() }
+                if let previous = selectedOutputDevice {
+                    _ = OutputDeviceManager.releaseIfOwned(deviceID: previous.id)
+                }
+            }
+            selectedOutputDevice = headphone
+            selectedOutputUID = headphone.uid
+            UserDefaults.standard.set(headphone.uid, forKey: "output.deviceUID")
+            if !hogModeEnabled { hogModeEnabled = true }
+        }
+
+        OutputDeviceManager.setDefaultOutputDeviceIfNeeded(headphone.id)
+        _ = lockEngineToSelectedDevice(reportError: true)
+        configureOutputDevice(
+            requestedSampleRate: requestedSampleRate,
+            changeSampleRate: !engine.isRunning
+        )
+        outputDevice = selectedDeviceInfo()
+        attachVolumeMonitor()
+        adoptDeviceVolume(restoreIfSilent: needsSwitch)
+    }
+
+    private func loadCurrent(autoplay: Bool, resumeAt: Double = 0) {
+        guard playlist.indices.contains(playlistIndex) else { return }
+        let track = playlist[playlistIndex]
+        MemoryDiagnostics.log(String(
+            format: "load “%@” %.1fs %.0f Hz",
+            track.title,
+            track.duration,
+            track.sampleRate
+        ))
+        activePrepare?.cancel()
+        // A new track may use a different endpoint clock; force one graph
+        // rebuild even when the PCM format happens to match the old track.
+        connectedFormat = nil
+        connectedSpatial = false
+        let cancellation = PrepareCancellation()
+        activePrepare = cancellation
+        loadToken += 1
+        scheduleToken += 1
+        let token = loadToken
+        stopTransport()
+        isPlaying = false
+        isLoading = true
+        currentTrack = track
+        prepared = nil
+        analysis = nil
+        activeFilterInfo = nil
+        lastDSPStats = nil
+        lastPreparationMs = nil
+        sourceSampleRate = track.sampleRate
+        currentTime = resumeAt
+        playbackOffset = resumeAt
+        pendingStartOffset = resumeAt
+        duration = track.duration
+        errorMessage = nil
+
+        let targetRate = targetOutputSampleRate(for: track)
+        playbackSampleRate = targetRate
+        // Changing the device's nominal rate (e.g. 96k → 88.2k for a 44.1k
+        // source) while AUHAL is rendering can leave a silent graph. Stop the
+        // engine here; schedule() rebuilds the connection and restarts it.
+        if engine.isRunning {
+            engine.stop()
+        }
+        // One device configuration per track load: switch to the 3.5 mm
+        // endpoint, claim Hog Mode and set the nominal rate for this source.
+        ensureHeadphoneOutputForPlayback(
+            rebuildGraph: true,
+            requestedSampleRate: targetRate
+        )
+
+        let protection = peakProtection && canUsePeakHeadroom
+        let ceiling = ceilingDb
+        let filter = upsamplingFilter
+        let spec = designSpec
+        let normalization = normalizationEnabled
+        let loudnessTarget = normalizationTargetLufs
+        let spatialConfig: SpatialPrepConfig? = spatialSettings.enabled ? SpatialPrepConfig(settings: spatialSettings) : nil
+        // 空间模式必须走带空间预处理的 prepare；直通快路径只留给纯立体声。
+        let direct = usesDirectFloatPath && spatialConfig == nil && abs(targetRate - track.sampleRate) < 1
+        configureTrackers()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let result = direct
+                    ? try AudioPipeline.prepareDirect(url: track.url, isCancelled: { cancellation.isCancelled })
+                    : try AudioPipeline.prepare(
+                        url: track.url,
+                        targetSampleRate: targetRate,
+                        filter: filter,
+                        designSpec: spec,
+                        peakProtection: protection,
+                        ceilingDb: ceiling,
+                        normalizationEnabled: normalization,
+                        targetLufs: loudnessTarget,
+                        spatial: spatialConfig,
+                        isCancelled: { cancellation.isCancelled }
+                    )
+                DispatchQueue.main.async {
+                    self?.finishLoading(result, token: token, autoplay: autoplay)
+                }
+            } catch AudioPipelineError.cancelled {
+                // A newer load already replaced this one; nothing to report.
+                MemoryDiagnostics.log("prepare cancelled (superseded)")
+            } catch {
+                guard !cancellation.isCancelled else { return }
+                DispatchQueue.main.async {
+                    self?.failLoading(error, token: token)
+                }
+            }
+        }
+    }
+
+    private func finishLoading(_ result: PreparedAudio, token: Int, autoplay: Bool) {
+        guard token == loadToken else { return }
+        prepared = result
+        analysis = result.analysis
+        MemoryDiagnostics.log(String(
+            format: "prepared buffer=%.0f MB · %.2fs · “%@”",
+            Double(result.buffer.frameLength) * Double(result.buffer.format.channelCount) * 4 / 1024 / 1024,
+            result.preparationMs / 1000,
+            result.sourceSampleRate > 0 ? currentTrack?.title ?? "-" : "-"
+        ))
+        activeFilterInfo = result.filterInfo
+        sourceSampleRate = result.sourceSampleRate
+        duration = result.duration
+        isLoading = false
+        lastPreparationMs = result.preparationMs
+        if let stats = result.dspStats {
+            lastDSPStats = stats
+            cumulativeDSPMs += stats.durationMs
+            cumulativeDSPBlocks += stats.blockCount
+        }
+        do {
+            try schedule(result, offset: pendingStartOffset, autoplay: autoplay)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func failLoading(_ error: Error, token: Int) {
+        guard token == loadToken else { return }
+        isLoading = false
+        errorMessage = "无法播放 \(currentTrack?.title ?? "曲目")：\(error.localizedDescription)"
+    }
+
+    private func schedule(_ audio: PreparedAudio, offset: Double, autoplay: Bool) throws {
+        scheduleToken += 1
+        let token = scheduleToken
+        let format = audio.buffer.format
+        let useSpatial = spatialSettings.enabled
+            && (spatialSettings.layout == .ambienceBed
+                || (audio.spatial?.layout == spatialSettings.layout && audio.spatial != nil))
+        playbackOffset = offset
+        playbackSampleRate = format.sampleRate
+        currentTime = offset
+
+        let reusableGraph = engine.isRunning
+            && connectedFormat?.isEqual(to: format) == true
+            && connectedSpatial == useSpatial
+        if !reusableGraph {
+            // Rebuilding the node connection while the engine is running
+            // leaves the render graph in a broken, silent state. Stop first.
+            if engine.isRunning { engine.stop() }
+            // AUHAL can read back the shared hardware's main (speaker) ID on
+            // startup. Point the system default at the chosen endpoint and
+            // re-bind while the engine is stopped, immediately before start.
+            if let id = selectedOutputDevice?.id {
+                OutputDeviceManager.setDefaultOutputDeviceIfNeeded(id)
+            }
+            _ = lockEngineToSelectedDevice(reportError: false)
+            playerNode.stop()
+            spatialRenderer.disconnect()
+            engine.disconnectNodeOutput(playerNode)
+            if useSpatial {
+                spatialRenderer.apply(spatialSettings)
+                spatialRenderer.connect(layout: spatialSettings.layout, outputFormat: format)
+            } else {
+                engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+            }
+            connectedFormat = format
+            connectedSpatial = useSpatial
+            try engine.start()
+        }
+        MemoryDiagnostics.log("start \(renderFormatSummary) · reusedGraph=\(reusableGraph) · spatial=\(useSpatial)")
+
+        let advance: () -> Void = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.scheduleToken == token else { return }
+                self.isPlaying = false
+                self.currentTime = self.duration
+                self.advanceTrack(direction: 1, automatic: true)
+            }
+        }
+
+        if useSpatial {
+            spatialRenderer.apply(spatialSettings)
+            spatialRenderer.setVolume(currentNodeGain)
+            spatialRenderer.schedule(
+                channels: audio.spatial,
+                stereoBuffer: audio.buffer,
+                layout: spatialSettings.layout,
+                offset: offset,
+                completion: advance
+            )
+            spatialRenderer.resetListener()
+            if spatialSettings.manualYawEnabled {
+                spatialRenderer.setManualListener(yawDegrees: spatialSettings.manualYawDeg)
+            }
+            configureTrackers()
+            if autoplay {
+                spatialRenderer.play()
+                isPlaying = true
+            }
+        } else {
+            let startFrame = AVAudioFramePosition(max(0, offset) * format.sampleRate)
+            let buffer = try slice(audio.buffer, from: startFrame)
+            playerNode.scheduleBuffer(
+                buffer,
+                at: nil,
+                options: [],
+                completionCallbackType: .dataPlayedBack
+            ) { _ in advance() }
+            if autoplay {
+                playerNode.play()
+                isPlaying = true
+            }
+        }
+        updateSpatialStatusText()
+    }
+
+    private func slice(_ source: AVAudioPCMBuffer, from startFrame: AVAudioFramePosition) throws -> AVAudioPCMBuffer {
+        let totalFrames = AVAudioFramePosition(source.frameLength)
+        let start = min(totalFrames, max(0, startFrame))
+        // Playing from the top can reuse the prepared buffer directly: a full
+        // copy would double the memory held by the player node.
+        if start == 0 {
+            return source
+        }
+        guard start < totalFrames,
+              let target = AVAudioPCMBuffer(
+                pcmFormat: source.format,
+                frameCapacity: AVAudioFrameCount(totalFrames - start)
+              ),
+              let sourceData = source.floatChannelData,
+              let targetData = target.floatChannelData else {
+            throw AudioPipelineError.invalidSource
+        }
+
+        let frameCount = AVAudioFrameCount(totalFrames - start)
+        target.frameLength = frameCount
+        let bytes = Int(frameCount) * MemoryLayout<Float>.stride
+        for channel in 0..<Int(source.format.channelCount) {
+            memcpy(targetData[channel], sourceData[channel].advanced(by: Int(start)), bytes)
+        }
+        return target
+    }
+
+    private func targetOutputSampleRate(for track: Track?) -> Double {
+        guard let track, track.sampleRate > 0 else {
+            return supportedRate(AudioPipeline.targetSampleRate)
+        }
+        guard upsamplingEnabled else { return track.sampleRate }
+        // Integer-multiple, family-preserving: 44.1 → 88.2/176.4, 48 → 96/192.
+        return supportedRate(AudioPipeline.targetSampleRate(
+            forSourceRate: track.sampleRate,
+            factor: upsamplingFactor
+        ))
+    }
+
+    /// High-resolution sources (192 kHz) exceed what most endpoints can lock
+    /// to. Resampling them with our own FIR into the nearest supported rate of
+    /// the same clock family is both higher quality and predictable: the engine
+    /// never has to insert its own converter behind the filter.
+    private func supportedRate(_ target: Double) -> Double {
+        guard let deviceID = selectedOutputDevice?.id, target > 0 else { return target }
+        if OutputDeviceManager.supports(nominalSampleRate: target, deviceID: deviceID) {
+            return target
+        }
+        let is44Family = [44_100, 88_200, 176_400].contains { abs(target - $0) < 1 }
+        let candidates: [Double] = is44Family
+            ? [176_400, 88_200, 44_100]
+            : [192_000, 96_000, 48_000]
+        if let supported = candidates.first(where: {
+            OutputDeviceManager.supports(nominalSampleRate: $0, deviceID: deviceID)
+        }) {
+            return supported
+        }
+        return target
+    }
+
+    /// Rates an idle verification may legitimately find: the two 2x family
+    /// rates, plus the device's own rate when upsampling is off.
+    private var acceptableOutputRates: [Double] {
+        if currentTrack != nil, playbackSampleRate > 0 {
+            return [playbackSampleRate]
+        }
+        var rates: [Double] = [88_200, AudioPipeline.targetSampleRate]
+        // Idle, whatever the endpoint is already clocked to is fine too: the
+        // app only picks a transport rate when a track is loaded.
+        if outputDevice.sampleRate > 0 {
+            rates.append(outputDevice.sampleRate)
+        }
+        return rates
+    }
+
+    /// One preparation time per play action: decode → Float64 DSP → Float32
+    /// output. No per-block averages or cumulative totals.
+    /// What Audio MIDI Setup lists as available clocks for the selected device.
+    public var deviceMaximumRateSummary: String {
+        guard let device = selectedOutputDevice else { return "—" }
+        return OutputDeviceManager.nominalRateSummary(device.id)
+    }
+
+    public var dspStatsSummary: String {
+        guard let milliseconds = lastPreparationMs else { return "等待播放" }
+        if milliseconds < 1_000 {
+            return String(format: "本次准备 %.0f ms · 解码→FP64→输出", milliseconds)
+        }
+        return String(format: "本次准备 %.2f s · 解码→FP64→输出", milliseconds / 1_000)
+    }
+
+    /// Whether the selected device's nominal rate matches what the engine
+    /// is rendering at (88.2 kHz or 96 kHz after 2x upsampling, native rate
+    /// when bypassed).
+    /// True while a track is loaded, i.e. when the engine's render rate is
+    /// meaningful. Idle engines must not trigger a "rate mismatch" warning.
+    public var hasActiveEngineRate: Bool { currentTrack != nil }
+
+    /// Diagnostic snapshot of the render graph. A mismatch between the
+    /// prepared buffer rate, the rate the engine hands AUHAL, and the rate the
+    /// device is actually clocked at is exactly what makes playback change
+    /// pitch.
+    public var renderFormatSummary: String {
+        let bufferRate = prepared?.buffer.format.sampleRate ?? 0
+        let nodeRate = playerNode.outputFormat(forBus: 0).sampleRate
+        let engineIn = engine.outputNode.inputFormat(forBus: 0).sampleRate
+        let engineOut = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        return String(
+            format: "buffer %.0f Hz · node %.0f Hz · engine.in %.0f Hz · AUHAL.out %.0f Hz · device %.0f Hz · engine %@ · hog %@",
+            bufferRate,
+            nodeRate,
+            engineIn,
+            engineOut,
+            outputDevice.sampleRate,
+            engine.isRunning ? "running" : "stopped",
+            outputDevice.isHogOwnedByThisProcess ? "yes" : "no"
+        )
+    }
+
+    public var deviceRateMatchesEngine: Bool {
+        abs(outputDevice.sampleRate - playbackSampleRate) < 1
+    }
+
+    public var engineRateSummary: String {
+        if let track = currentTrack, track.sampleRate > 0,
+           abs(track.sampleRate - playbackSampleRate) > 1 {
+            return String(
+                format: "%.1f kHz → %.1f kHz",
+                track.sampleRate / 1000,
+                playbackSampleRate / 1000
+            )
+        }
+        return String(format: "%.1f kHz", playbackSampleRate / 1000)
+    }
+
+    /// `changeSampleRate: false` keeps the device clock where it is. It is
+    /// used for the resume path, where the engine may still be running: moving
+    /// the clock under a live AUHAL leaves it streaming at the old rate and the
+    /// playback changes speed.
+    private func configureOutputDevice(
+        requestedSampleRate: Double = AudioPipeline.targetSampleRate,
+        changeSampleRate: Bool? = nil
+    ) {
+        guard let deviceID = selectedOutputDevice?.id else {
+            outputConfigurationMessage = "未选择输出设备。"
+            return
+        }
+        // Idle, there is no meaningful transport rate: leave the clock alone
+        // instead of parking the device at 96 kHz whenever Hog or the output
+        // selection is touched.
+        let allowRateChange = changeSampleRate ?? (currentTrack != nil)
+        let result = OutputDeviceManager.configure(
+            hogEnabled: hogModeEnabled,
+            requestedSampleRate: requestedSampleRate,
+            deviceID: deviceID,
+            allowSampleRateChange: allowRateChange
+        )
+        outputDevice = result.info
+        outputConfigurationMessage = result.message
+        if result.message != nil && hogModeEnabled {
+            errorMessage = result.message
+        }
+    }
+
+    // MARK: - Output volume
+
+    /// True when the endpoint itself is doing the attenuation (the normal
+    /// case for the built-in jack); false when Jacket falls back to the node
+    /// gain because the device has no software volume control.
+    public var usesHardwareVolume: Bool { volumeState.hasVolumeControl }
+
+    /// "−13.97 dB" — the same value Audio MIDI Setup shows for the same
+    /// slider position, converted by the device's own scalar→dB curve.
+    public var volumeReadout: String {
+        guard volumeState.hasVolumeControl else {
+            guard volume > 0.0005 else { return "−∞ dB" }
+            return String(format: "-%.1f dB", abs(20 * log10(Double(volume))))
+        }
+        guard !volumeState.isSilent, let decibels = volumeState.decibels else {
+            return "−∞ dB"
+        }
+        if decibels > -0.05 { return "0.0 dB" }
+        return String(format: "-%.1f dB", abs(decibels))
+    }
+
+    public var volumeSymbol: String {
+        if volumeState.isSilent { return "speaker.slash.fill" }
+        if volume < 0.45 { return "speaker.fill" }
+        return "speaker.wave.2.fill"
+    }
+
+    /// The device's own dB range, e.g. "−63.5…0.0 dB".
+    public var volumeRangeSummary: String {
+        guard volumeState.hasVolumeControl else { return "数字音量" }
+        guard volumeState.hasDecibelRange else { return "设备音量" }
+        return String(
+            format: "%.1f…%.1f dB",
+            volumeState.minimumDecibels,
+            volumeState.maximumDecibels
+        )
+    }
+
+    private func attachVolumeMonitor() {
+        volumeMonitor.onChange = { [weak self] state in
+            DispatchQueue.main.async {
+                self?.receiveVolumeState(state)
+            }
+        }
+        volumeMonitor.observe(deviceID: selectedOutputDevice?.id ?? 0)
+    }
+
+    /// Mirrors a change made outside Jacket (Control Center, keyboard volume
+    /// keys, a MIDI controller, another player) so the slider never disagrees
+    /// with the system.
+    private func receiveVolumeState(_ state: HardwareVolumeState) {
+        guard state.deviceID == (selectedOutputDevice?.id ?? 0) else { return }
+        if volumeState != state { volumeState = state }
+        // Keep exactly one gain stage: the device when it exposes a volume
+        // control, otherwise the player node. Without this, an endpoint that
+        // gains or loses its control mid-session would either attenuate twice
+        // or play at unity.
+        setNodeGain(state.hasVolumeControl ? 1 : volume)
+        guard !isApplyingDeviceVolume, let scalar = state.scalar else { return }
+        if let lastVolumeWriteAt, Date().timeIntervalSince(lastVolumeWriteAt) < 0.25 {
+            return
+        }
+        guard abs(scalar - volume) > 0.001 else { return }
+        isApplyingDeviceVolume = true
+        volume = scalar
+        isApplyingDeviceVolume = false
+    }
+
+    private func applyVolumeToDevice() {
+        guard let deviceID = selectedOutputDevice?.id else {
+            setNodeGain(volume)
+            return
+        }
+        guard HardwareVolume.supportsVolume(deviceID: deviceID) else {
+            setNodeGain(volume)
+            volumeState = HardwareVolume.state(deviceID: deviceID)
+            return
+        }
+        isApplyingDeviceVolume = true
+        lastVolumeWriteAt = Date()
+        let applied = HardwareVolume.setScalar(volume, deviceID: deviceID)
+        if applied, volume > 0.0005 {
+            HardwareVolume.setMuted(false, deviceID: deviceID)
+        }
+        isApplyingDeviceVolume = false
+        // Unity on the node when the device attenuates: exactly one gain
+        // stage, no double scaling and no extra quantisation.
+        setNodeGain(1)
+        if !applied {
+            // Another process owns the device (Hog Mode), so Jacket cannot
+            // move this control. Follow the real value instead of showing a
+            // slider that does nothing — the playback path still plays at
+            // unity into the device's own gain.
+            if let scalar = HardwareVolume.state(deviceID: deviceID).scalar,
+               abs(scalar - volume) > 0.001 {
+                isApplyingDeviceVolume = true
+                volume = scalar
+                isApplyingDeviceVolume = false
+            }
+        }
+        volumeState = HardwareVolume.state(deviceID: deviceID)
+    }
+
+    /// macOS keeps one volume per endpoint and restores it on its own. That is
+    /// why Jacket looked like it muted the headphones on every launch: the
+    /// endpoint really was parked at 0 (-63.5 dB), so switching the default
+    /// output to it made the whole system silent. Restore the level Jacket
+    /// last used instead of leaving the device at the bottom of its scale.
+    private func adoptDeviceVolume(restoreIfSilent: Bool) {
+        guard let deviceID = selectedOutputDevice?.id else {
+            setNodeGain(volume)
+            return
+        }
+        let state = HardwareVolume.state(deviceID: deviceID)
+        volumeState = state
+        guard state.hasVolumeControl else {
+            setNodeGain(volume)
+            return
+        }
+        setNodeGain(1)
+
+        if restoreIfSilent, state.isSilent, volume > 0.01 {
+            // Never restore straight to full scale: the saved level may come
+            // from the old node-gain setting (where 1.0 was harmless) and
+            // headphones are already on the ears.
+            let restored = min(volume, 0.75)
+            isApplyingDeviceVolume = true
+            volume = restored
+            isApplyingDeviceVolume = false
+            lastVolumeWriteAt = Date()
+            _ = HardwareVolume.setScalar(restored, deviceID: deviceID)
+            _ = HardwareVolume.setMuted(false, deviceID: deviceID)
+            volumeState = HardwareVolume.state(deviceID: deviceID)
+            return
+        }
+
+        // Otherwise the system is the authority at launch: adopt its level so
+        // the slider and the dB readout match what the user already sees.
+        if let scalar = state.scalar, abs(scalar - volume) > 0.001 {
+            isApplyingDeviceVolume = true
+            volume = scalar
+            isApplyingDeviceVolume = false
+        }
+    }
+
+    private func refreshVolumeState() {
+        guard let deviceID = selectedOutputDevice?.id else { return }
+        let state = HardwareVolume.state(deviceID: deviceID)
+        // CoreAudio hands out a fresh device ID when an endpoint is
+        // re-enumerated (format change, jack replug). Re-resolve it by UID so
+        // the slider keeps tracking the real device.
+        if !HardwareVolume.isAlive(deviceID: deviceID) {
+            refreshAvailableOutputDevices()
+            if let refreshed = selectedOutputDevice?.id, refreshed != deviceID {
+                attachVolumeMonitor()
+                adoptDeviceVolume(restoreIfSilent: false)
+                return
+            }
+        }
+        receiveVolumeState(state)
+    }
+
+    private func startTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.1, repeating: 0.1)
+        timer.setEventHandler { [weak self] in
+            self?.tick()
+        }
+        self.timer = timer
+        timer.resume()
+    }
+
+    /// `JACKET_MEMLOG=1` writes one line every 10 s with the resident size and
+    /// the size of the buffer currently held for playback.
+    private func startMemoryLogTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 5, repeating: 10)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let buffer = self.prepared?.buffer
+            let bufferMB = buffer.map {
+                Double($0.frameLength) * Double($0.format.channelCount) * 4 / 1024 / 1024
+            } ?? 0
+            MemoryDiagnostics.log(String(
+                format: "tick buffer=%.0f MB playing=%@ engine=%@ hog=%d track=%@",
+                bufferMB,
+                self.isPlaying ? "yes" : "no",
+                self.engine.isRunning ? "running" : "stopped",
+                self.hogModeEnabled ? 1 : 0,
+                self.currentTrack?.title ?? "-"
+            ))
+        }
+        memoryTimer = timer
+        timer.resume()
+    }
+
+    private func tick() {
+        updateTime()
+        tickCount += 1
+        if tickCount % 5 == 0 {
+            updateSpatialStatusText()
+        }
+        if tickCount % 50 == 0 {
+            outputDevice = selectedDeviceInfo()
+            // Property listeners cover the normal case; this slow re-read is
+            // the safety net for endpoints that refuse listener registration.
+            refreshVolumeState()
+        }
+    }
+
+    // MARK: - 头追空间音频（集成）
+
+    private var currentNodeGain: Float { volumeState.hasVolumeControl ? 1 : volume }
+
+    private func setNodeGain(_ value: Float) {
+        playerNode.volume = value
+        spatialRenderer.setVolume(value)
+    }
+
+    private func pauseTransport() {
+        if connectedSpatial { spatialRenderer.pause() } else { playerNode.pause() }
+    }
+
+    private func resumeTransport() {
+        if connectedSpatial { spatialRenderer.play() } else { playerNode.play() }
+    }
+
+    private func stopTransport() {
+        playerNode.stop()
+        spatialRenderer.stop()
+    }
+
+    /// 用户参数编辑统一入口：先归一化再写入（触发持久化与必要的重载/实时更新）。
+    public func updateSpatialSettings(_ mutate: (inout SpatialSettings) -> Void) {
+        var s = spatialSettings
+        mutate(&s)
+        s.normalize()
+        guard s != spatialSettings else { return }
+        spatialSettings = s
+    }
+
+    /// 会影响离线准备（拆三路/M、高频搁架、增益）的字段变化需要重新准备当前曲目。
+    private func spatialPrepDeferred(_ a: SpatialSettings, _ b: SpatialSettings) -> Bool {
+        if !a.enabled && !b.enabled { return false }
+        return a.enabled != b.enabled
+            || a.layout != b.layout
+            || a.centerGain != b.centerGain
+            || a.sideGain != b.sideGain
+            || a.hfSoftenEnabled != b.hfSoftenEnabled
+            || a.hfSoftenFcHz != b.hfSoftenFcHz
+            || a.hfSoftenDb != b.hfSoftenDb
+    }
+
+    private func applySpatialSettingsChange(from old: SpatialSettings) {
+        let needsReload = spatialPrepDeferred(old, spatialSettings)
+        spatialRenderer.apply(spatialSettings)
+        if spatialSettings.enabled, spatialSettings.manualYawEnabled {
+            spatialRenderer.setManualListener(yawDegrees: spatialSettings.manualYawDeg)
+        } else if old.manualYawEnabled, !spatialSettings.manualYawEnabled {
+            spatialRenderer.resetListener()
+        }
+        configureTrackers()
+        if needsReload {
+            reloadPreservingTransport()
+        }
+        updateSpatialStatusText()
+    }
+
+    private func reloadPreservingTransport() {
+        guard currentTrack != nil, prepared != nil else { return }
+        if isPlaying { updateTime() }
+        let wasPlaying = isPlaying
+        let time = currentTime
+        loadCurrent(autoplay: wasPlaying, resumeAt: time)
+    }
+
+    /// 校准当前头位为正前方（yaw = 0）。
+    @discardableResult
+    public func calibrateSpatialCenter() -> Bool {
+        let ok: Bool
+        switch spatialSettings.trackerSource {
+        case .visionCamera: ok = faceTracker.calibrate()
+        case .airPodsMotion: ok = headphoneTracker.calibrateZero()
+        }
+        spatialRenderer.resetListener()
+        if ok {
+            lastPoseYaw = 0
+            lastPosePitch = 0
+            lastPoseRoll = 0
+        }
+        updateSpatialStatusText()
+        return ok
+    }
+
+    /// 重置 listener 与校准基线。
+    public func resetSpatialListener() {
+        spatialRenderer.resetListener()
+        faceTracker.resetCalibration()
+        headphoneTracker.stop()
+        lastPoseYaw = 0
+        lastPosePitch = 0
+        lastPoseRoll = 0
+        updateSpatialStatusText()
+    }
+
+    private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double) {
+        guard spatialSettings.enabled, !spatialSettings.manualYawEnabled else { return }
+        lastPoseYaw = yaw
+        lastPosePitch = pitch
+        lastPoseRoll = roll
+        spatialRenderer.ingestPose(yaw: yaw, pitch: pitch, roll: roll)
+    }
+
+    private func configureTrackers() {
+        let s = spatialSettings
+        guard s.enabled, s.trackingEnabled, !s.manualYawEnabled else {
+            stopTrackers()
+            updateSpatialStatusText()
+            return
+        }
+        switch s.trackerSource {
+        case .visionCamera:
+            headphoneTracker.stop()
+            faceTracker.configure(
+                sensitivity: s.sensitivity,
+                maxYawDeg: s.maxYawDeg,
+                minCutoff: s.oneEuroMinCutoff,
+                beta: s.oneEuroBeta,
+                derivativeCutoff: s.oneEuroDerivativeCutoff
+            )
+            // 权限与启动分开处理：即使还没载入曲目，只要开启了空间音频 + 摄像头追踪，
+            // 就主动触发系统授权弹窗；真正启动采集要等有曲目时再做。
+            let status = AVCaptureDevice.authorizationStatus(for: .video)
+            if status == .notDetermined {
+                requestSpatialCameraPermission()
+                updateSpatialStatusText()
+                return
+            }
+            guard status == .authorized else {
+                faceTracker.stop()
+                updateSpatialStatusText()
+                return
+            }
+            guard currentTrack != nil else {
+                faceTracker.stop()
+                updateSpatialStatusText()
+                return
+            }
+            if !faceTracker.isRunningNow {
+                trackerRequestToken += 1
+                let token = trackerRequestToken
+                Task { @MainActor [weak self] in
+                    guard let self, self.trackerRequestToken == token else { return }
+                    do {
+                        try self.faceTracker.start()
+                    } catch {
+                        self.errorMessage = "摄像头启动失败：\(error.localizedDescription)"
+                    }
+                    self.updateSpatialStatusText()
+                }
+            }
+        case .airPodsMotion:
+            faceTracker.stop()
+            trackerRequestToken += 1
+            headphoneTracker.configure(
+                sensitivity: s.sensitivity,
+                maxYawDeg: s.maxYawDeg,
+                minCutoff: s.oneEuroMinCutoff,
+                beta: s.oneEuroBeta,
+                derivativeCutoff: s.oneEuroDerivativeCutoff
+            )
+            headphoneTracker.start()
+        }
+        updateSpatialStatusText()
+    }
+
+    private func stopTrackers() {
+        trackerRequestToken += 1
+        faceTracker.stop()
+        headphoneTracker.stop()
+    }
+
+    /// 主动请求摄像头权限：未决定时弹系统授权框；已拒绝时提示去系统设置。
+    public func requestSpatialCameraPermission() {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        switch status {
+        case .authorized:
+            errorMessage = nil
+            configureTrackers()
+            updateSpatialStatusText()
+        case .notDetermined:
+            guard !cameraPermissionRequestInFlight else { return }
+            cameraPermissionRequestInFlight = true
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let granted = await self.faceTracker.requestAccess()
+                self.cameraPermissionRequestInFlight = false
+                if granted {
+                    self.errorMessage = nil
+                } else {
+                    self.errorMessage = "摄像头权限未授权：请点“打开摄像头设置”，在 隐私与安全性 → 摄像头 中勾选 Jacket，然后完全退出并重开 Jacket。"
+                }
+                self.configureTrackers()
+                self.updateSpatialStatusText()
+            }
+        case .denied, .restricted:
+            errorMessage = "摄像头权限被拒绝：请点“打开摄像头设置”，在 隐私与安全性 → 摄像头 中勾选 Jacket，然后完全退出并重开 Jacket。"
+            updateSpatialStatusText()
+        @unknown default:
+            break
+        }
+    }
+
+    /// 打开 系统设置 → 隐私与安全性 → 摄像头。
+    public func openCameraPrivacySettings() {
+        let candidates = [
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Camera"
+        ]
+        for item in candidates {
+            if let url = URL(string: item), NSWorkspace.shared.open(url) { return }
+        }
+    }
+
+    private func updateSpatialStatusText() {
+        let s = spatialSettings
+        let authNow = FacePoseTracker.cameraAuthorizationText
+        if spatialCameraAuthorizationText != authNow { spatialCameraAuthorizationText = authNow }
+        let text: String
+        if !s.enabled {
+            text = "空间音频未启用（立体声直出）"
+        } else if s.manualYawEnabled {
+            text = String(format: "手动 listener yaw %+.0f°（旁路追踪）", s.manualYawDeg)
+        } else if !s.trackingEnabled {
+            text = "空间音频已启用 · 头追关闭（静态声场）"
+        } else {
+            switch s.trackerSource {
+            case .visionCamera:
+                let st = faceTracker.snapshot
+                let auth = FacePoseTracker.cameraAuthorizationText
+                if faceTracker.isRunningNow {
+                    text = String(
+                        format: "摄像头%@ · 帧 %d · 脸 %d · 鼻偏移 %+.3f · 姿态 yaw %+.1f° / pitch %+.1f°",
+                        auth, st.frames, st.faces, st.noseOffset, lastPoseYaw, lastPosePitch
+                    )
+                } else if auth == "已授权" {
+                    text = currentTrack == nil ? "摄像头已授权 · 播放曲目后启动" : "摄像头已授权 · 等待启动"
+                } else if auth == "尚未授权" {
+                    text = "摄像头尚未授权 · 点“请求摄像头权限”弹系统授权框"
+                } else {
+                    text = "摄像头\(auth) · 点“打开摄像头设置”放行 Jacket"
+                }
+            case .airPodsMotion:
+                text = String(
+                    format: "%@ · 姿态 yaw %+.1f° / pitch %+.1f° / roll %+.1f°",
+                    headphoneTracker.statusText, lastPoseYaw, lastPosePitch, lastPoseRoll
+                )
+            }
+        }
+        if spatialStatusText != text { spatialStatusText = text }
+    }
+
+    /// 高级设置页/状态栏用的空间链路摘要。
+    public var spatialRenderSummary: String {
+        let s = spatialSettings
+        guard s.enabled else { return "空间音频关闭 · 立体声直出" }
+        let state = connectedSpatial ? "空间图已连接" : "待播放"
+        return String(
+            format: "%@ · %@ · %.1f kHz · 侧音箱 %.0f° · 侧增益 %.2f",
+            s.layout.title, state, playbackSampleRate / 1000, s.sideAzimuthDeg, s.sideGain
+        )
+    }
+
+    private func updateTime() {
+        guard isPlaying, prepared != nil else { return }
+        if connectedSpatial {
+            guard let elapsed = spatialRenderer.currentElapsedSeconds() else { return }
+            currentTime = min(duration, playbackOffset + elapsed)
+            return
+        }
+        guard let nodeTime = playerNode.lastRenderTime,
+              let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
+              playerTime.sampleRate > 0 else { return }
+        let elapsed = Double(playerTime.sampleTime) / playbackSampleRate
+        currentTime = min(duration, playbackOffset + elapsed)
+    }
+}

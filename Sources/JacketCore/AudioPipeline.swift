@@ -1,0 +1,642 @@
+import Accelerate
+import AVFoundation
+import Foundation
+
+public final class PreparedAudio {
+    public let buffer: AVAudioPCMBuffer
+    public let analysis: AudioAnalysis
+    public let sourceSampleRate: Double
+    public let filterInfo: FilterKernelInfo?
+    public let dspStats: DSPProcessingStats?
+    /// Wall-clock time from decode start to the finished Float32 output buffer.
+    public let preparationMs: Double
+    /// Frames advertised by the container that the decoder could not emit.
+    /// Non-zero means a short fade was applied to the tail.
+    public let truncatedFrames: Int
+    /// 空间音频分支的离线产物（M/S 三路或 L/R 两路 mono 缓冲）；非空间模式为 nil。
+    public let spatial: SpatialChannels?
+
+    public init(
+        buffer: AVAudioPCMBuffer,
+        analysis: AudioAnalysis,
+        sourceSampleRate: Double = 0,
+        filterInfo: FilterKernelInfo? = nil,
+        dspStats: DSPProcessingStats? = nil,
+        preparationMs: Double = 0,
+        truncatedFrames: Int = 0,
+        spatial: SpatialChannels? = nil
+    ) {
+        self.buffer = buffer
+        self.analysis = analysis
+        self.sourceSampleRate = sourceSampleRate
+        self.filterInfo = filterInfo
+        self.dspStats = dspStats
+        self.preparationMs = preparationMs
+        self.truncatedFrames = truncatedFrames
+        self.spatial = spatial
+    }
+
+    public var duration: Double {
+        Double(buffer.frameLength) / buffer.format.sampleRate
+    }
+}
+
+public enum AudioPipelineError: LocalizedError {
+    case invalidSource
+    case trackTooLong
+    case cancelled
+    case conversionFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidSource:
+            return "无法读取这个音频文件的 PCM 数据。"
+        case .trackTooLong:
+            return "原型版无法将这个超长音频载入内存。"
+        case .cancelled:
+            return "准备已取消。"
+        case .conversionFailed(let message):
+            return "音频转换失败：\(message)"
+        }
+    }
+}
+
+public enum AudioPipeline {
+    /// Fallback / idle engine rate before any track is loaded.
+    public static let targetSampleRate: Double = 96_000
+    public static let sampleRate: Double = targetSampleRate
+    public static let channelCount: AVAudioChannelCount = 2
+
+    /// Exact 2x family-preserving upsampling targets:
+    /// 44.1 kHz → 88.2 kHz, 48 kHz → 96 kHz. Sources already at or above
+    /// those rates (or exotic rates) pass through at their native rate.
+    public static func targetSampleRate(forSourceRate sourceRate: Double, factor: Int = 2) -> Double {
+        guard sourceRate > 0 else { return targetSampleRate }
+        // Only integer multiples of the source clock family are allowed.
+        // 44.1 → 88.2 / 176.4 and 48 → 96 / 192; other rates pass through
+        // untouched instead of being dragged onto a different clock family.
+        if abs(sourceRate - 44_100) < 1 { return 44_100 * Double(factor) }
+        if abs(sourceRate - 48_000) < 1 { return 48_000 * Double(factor) }
+        return sourceRate
+    }
+
+    public static func makeOutputFormat(targetSampleRate: Double = targetSampleRate) -> AVAudioFormat {
+        AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: targetSampleRate,
+            channels: channelCount,
+            interleaved: false
+        )!
+    }
+
+    /// A FLAC container can advertise more frames than the decoder can emit:
+    /// the final packet only carries padding, and Core Audio rejects it with
+    /// EOF (-39) or an opaque `_GenericObjCError` through the ObjC bridge.
+    /// Those mean "end of audio", not "broken file". A generic error is only
+    /// trusted inside the final block, so damage mid-file is still reported.
+    public static func isEndOfStreamRead(
+        _ error: Error,
+        remainingFrames: Int,
+        blockFrames: Int = 65_536
+    ) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSOSStatusErrorDomain, ns.code == -39 {
+            return true
+        }
+        if ns.domain == "Foundation._GenericObjCError" {
+            return remainingFrames <= blockFrames
+        }
+        return false
+    }
+
+    /// Recommended playback chain, in order:
+    /// 1 decode → Float64, 2/3 DSP + FIR resample with Float64 accumulation,
+    /// 4 peak detection on the final Float64 samples, 5 optional static gain,
+    /// 6 single Float32 conversion, 7 Core Audio output.
+    /// Peak monitoring is always on; gain management and limiting are opt-in
+    /// and never inserted into the chain by default.
+    public static func prepare(
+        url: URL,
+        targetSampleRate: Double = targetSampleRate,
+        filter: UpsamplingFilter = .polySincExt2,
+        designSpec: FilterDesignSpec? = nil,
+        peakProtection: Bool,
+        ceilingDb: Double,
+        normalizationEnabled: Bool = false,
+        targetLufs: Double = -14,
+        spatial: SpatialPrepConfig? = nil,
+        isCancelled: @escaping @Sendable () -> Bool = { false }
+    ) throws -> PreparedAudio {
+        let startedAt = Date()
+        let probe = try AVAudioFile(forReading: url)
+        let sourceRate = probe.processingFormat.sampleRate
+        let sourceChannels = Int(probe.processingFormat.channelCount)
+        guard sourceRate > 0, sourceChannels > 0, probe.length > 0 else {
+            throw AudioPipelineError.invalidSource
+        }
+
+        let needsResampling = abs(sourceRate - targetSampleRate) > 0.5
+        let kernel: FilterKernel? = needsResampling
+            ? PolyphaseResampler.makeKernel(
+                inputRate: sourceRate,
+                outputRate: targetSampleRate,
+                filter: filter,
+                designSpec: designSpec
+            )
+            : nil
+        if needsResampling, kernel == nil {
+            throw AudioPipelineError.conversionFailed("无法生成多相滤波器")
+        }
+        let up = kernel?.upFactor ?? 1
+        let down = kernel?.downFactor ?? 1
+        let totalFrames = Int(probe.length) * up / down
+        guard totalFrames > 0, totalFrames < Int(AVAudioFrameCount.max) else {
+            throw AudioPipelineError.trackTooLong
+        }
+
+        let format = makeOutputFormat(targetSampleRate: targetSampleRate)
+        guard let buffer = AVAudioPCMBuffer(
+            pcmFormat: format,
+            frameCapacity: AVAudioFrameCount(totalFrames)
+        ), buffer.floatChannelData != nil else {
+            throw AudioPipelineError.trackTooLong
+        }
+        buffer.frameLength = AVAudioFrameCount(totalFrames)
+
+        var gainDb = 0.0
+        var analysis: AudioAnalysis
+        var written = 0
+        if peakProtection || normalizationEnabled {
+            // Both optional gain stages need whole-track statistics before a
+            // single render can be written. One measurement pass serves both:
+            // loudness normalisation sets the target gain and the ceiling acts
+            // as a hard upper bound, so a quiet track is never boosted into
+            // clipping and a loud one is never made quieter than necessary.
+            let measured = try renderPass(
+                url: url,
+                targetRate: targetSampleRate,
+                kernel: kernel,
+                destination: nil,
+                gainDb: 0,
+                totalFrames: totalFrames,
+                ceilingDb: ceilingDb,
+                isCancelled: isCancelled
+            )
+            analysis = measured.analysis
+            if peakProtection {
+                gainDb = min(gainDb, analysis.preGainDb)
+            }
+            if normalizationEnabled, analysis.loudnessLufs.isFinite {
+                let loudnessGain = targetLufs - analysis.loudnessLufs
+                let ceilingHeadroom = ceilingDb - analysis.truePeakDb
+                gainDb = min(gainDb, loudnessGain, ceilingHeadroom)
+            }
+            if abs(gainDb) < 0.0001 { gainDb = 0 }
+        }
+        let rendered = try renderPass(
+            url: url,
+            targetRate: targetSampleRate,
+            kernel: kernel,
+            destination: buffer,
+            gainDb: gainDb,
+            totalFrames: totalFrames,
+            ceilingDb: ceilingDb,
+            isCancelled: isCancelled
+        )
+        analysis = rendered.analysis
+        analysis.gainAppliedDb = gainDb < -0.0001 ? gainDb : 0
+        written = rendered.writtenFrames
+        buffer.frameLength = AVAudioFrameCount(max(0, min(written, totalFrames)))
+        if rendered.truncatedFrames > 0 {
+            applyTailFade(buffer, sampleRate: targetSampleRate)
+        }
+
+        // 空间音频离线预处理：在升频后的 stereo Float32 缓冲上做 M/S 拆分 /
+        // 零相位高频侧搁架 / 增益，产出 mono Float32 缓冲（不做限幅、不预留余量）。
+        var spatialChannels: SpatialChannels?
+        if let spatial {
+            spatialChannels = SpatialPreprocessor.process(stereo: buffer, config: spatial)
+        }
+
+        let dspElapsedMs = Date().timeIntervalSince(startedAt) * 1000
+        let blockSize = 8_192
+        let blockCount = max(1, Int(ceil(Double(buffer.frameLength) / Double(blockSize))))
+        let dspStats = DSPProcessingStats(
+            durationMs: dspElapsedMs,
+            blockCount: blockCount,
+            blockSizeFrames: blockSize
+        )
+        return PreparedAudio(
+            buffer: buffer,
+            analysis: analysis,
+            sourceSampleRate: sourceRate,
+            filterInfo: kernel?.info,
+            dspStats: dspStats,
+            preparationMs: Date().timeIntervalSince(startedAt) * 1000,
+            truncatedFrames: rendered.truncatedFrames,
+            spatial: spatialChannels
+        )
+    }
+
+    /// Direct Float32 path for the built-in jack with every opt-in DSP stage
+    /// disabled. Int16/Int24 → Float32 is still done by Core Audio (dithering
+    /// explicitly off), but the intermediate Float64 block, FIR and analyser
+    /// are skipped entirely. The device is already fed as 32-bit float, so no
+    /// integer quantisation is introduced at the endpoint either.
+    public static func prepareDirect(url: URL, isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> PreparedAudio {
+        let startedAt = Date()
+        let file = try AVAudioFile(forReading: url)
+        let sourceRate = file.processingFormat.sampleRate
+        guard sourceRate > 0, file.length > 0 else { throw AudioPipelineError.invalidSource }
+        let format = makeOutputFormat(targetSampleRate: sourceRate)
+        let frames = Int(file.length)
+        guard frames > 0, frames < Int(AVAudioFrameCount.max),
+              let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let destination = output.floatChannelData else {
+            throw AudioPipelineError.trackTooLong
+        }
+        var converter: AVAudioConverter?
+        if file.processingFormat != format {
+            converter = AVAudioConverter(from: file.processingFormat, to: format)
+            converter?.downmix = true
+            converter?.dither = false
+        }
+        let source = AVAudioPCMBuffer(
+            pcmFormat: file.processingFormat,
+            frameCapacity: ChunkDecoder.blockFrames
+        )
+        guard let source else { throw AudioPipelineError.invalidSource }
+        var analyzer = DSPProcessor.StreamAnalyzer(
+            sampleRate: sourceRate,
+            totalFrames: frames,
+            channelCount: 2,
+            ceilingDb: -1
+        )
+        let scratchCapacity = Int(ChunkDecoder.blockFrames) + 64
+        var scratchLeft = [Double](repeating: 0, count: scratchCapacity)
+        var scratchRight = [Double](repeating: 0, count: scratchCapacity)
+        var written = 0
+        var truncated = 0
+        while file.framePosition < file.length {
+            if isCancelled() { throw AudioPipelineError.cancelled }
+            let remaining = file.length - file.framePosition
+            let count = AVAudioFrameCount(min(AVAudioFramePosition(ChunkDecoder.blockFrames), remaining))
+            do {
+                try file.read(into: source, frameCount: count)
+            } catch {
+                if isEndOfStreamRead(error, remainingFrames: Int(remaining)) {
+                    truncated = Int(remaining)
+                    break
+                }
+                throw AudioPipelineError.conversionFailed(ChunkDecoder.describe(error))
+            }
+            let rendered: AVAudioPCMBuffer
+            if let converter {
+                guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count + 64) else {
+                    throw AudioPipelineError.invalidSource
+                }
+                var supplied = false
+                var conversionError: NSError?
+                let status = converter.convert(to: converted, error: &conversionError) { _, outStatus in
+                    if supplied {
+                        outStatus.pointee = .noDataNow
+                        return nil
+                    }
+                    supplied = true
+                    outStatus.pointee = .haveData
+                    return source
+                }
+                if let conversionError {
+                    throw AudioPipelineError.conversionFailed(conversionError.localizedDescription)
+                }
+                guard status != .error else { throw AudioPipelineError.conversionFailed("解码 status \(status.rawValue)") }
+                rendered = converted
+            } else {
+                rendered = source
+            }
+            let count2 = Int(rendered.frameLength)
+            guard count2 > 0, let data = rendered.floatChannelData else { continue }
+            let room = frames - written
+            let take = min(count2, room)
+            guard take > 0 else { break }
+            for channel in 0..<2 {
+                let from = min(channel, Int(rendered.format.channelCount) - 1)
+                memcpy(
+                    destination[channel].advanced(by: written),
+                    data[from],
+                    take * MemoryLayout<Float>.stride
+                )
+            }
+            // Metering still runs on the Float32 samples themselves, but it
+            // never changes or round-trips them through the playback buffer.
+            // That keeps LUFS / dBTP / waveform available on the direct path.
+            let leftSource = data[min(0, Int(rendered.format.channelCount) - 1)]
+            let rightSource = data[min(1, Int(rendered.format.channelCount) - 1)]
+            scratchLeft.withUnsafeMutableBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return }
+                vDSP_vspdp(leftSource, 1, base, 1, vDSP_Length(take))
+            }
+            scratchRight.withUnsafeMutableBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return }
+                vDSP_vspdp(rightSource, 1, base, 1, vDSP_Length(take))
+            }
+            analyzer.append([
+                Array(scratchLeft[0..<take]),
+                Array(scratchRight[0..<take])
+            ])
+            written += take
+        }
+        output.frameLength = AVAudioFrameCount(written)
+        if truncated > 0 { applyTailFade(output, sampleRate: sourceRate) }
+        return PreparedAudio(
+            buffer: output,
+            analysis: analyzer.finish(),
+            sourceSampleRate: sourceRate,
+            filterInfo: nil,
+            dspStats: DSPProcessingStats(
+                durationMs: Date().timeIntervalSince(startedAt) * 1000,
+                blockCount: max(1, written / Int(ChunkDecoder.blockFrames)),
+                blockSizeFrames: Int(ChunkDecoder.blockFrames)
+            ),
+            preparationMs: Date().timeIntervalSince(startedAt) * 1000,
+            truncatedFrames: truncated
+        )
+    }
+
+    /// On-demand analysis for a track that is not currently playing. Streams
+    /// the file in blocks; no playback buffer is built and no whole-track
+    /// Float64 array is created.
+    public static func analyze(url: URL, ceilingDb: Double = -1.0) throws -> AudioAnalysis {
+        let probe = try AVAudioFile(forReading: url)
+        let sourceRate = probe.processingFormat.sampleRate
+        guard sourceRate > 0, probe.length > 0 else {
+            return AudioAnalysis()
+        }
+        let result = try renderPass(
+            url: url,
+            targetRate: sourceRate,
+            kernel: nil,
+            destination: nil,
+            gainDb: 0,
+            totalFrames: Int(probe.length),
+            ceilingDb: ceilingDb
+        )
+        return result.analysis
+    }
+
+    private struct PassResult {
+        let analysis: AudioAnalysis
+        let writtenFrames: Int
+        /// Frames the container advertised but the decoder could not emit.
+        let truncatedFrames: Int
+    }
+
+    /// One streaming pass: decode → Float64 FIR → analysis → optional static
+    /// gain → single Float32 write. Peak memory is one block plus the final
+    /// Float32 buffer, independent of how the intermediate stage is shaped.
+    private static func renderPass(
+        url: URL,
+        targetRate: Double,
+        kernel: FilterKernel?,
+        destination: AVAudioPCMBuffer?,
+        gainDb: Double,
+        totalFrames: Int,
+        ceilingDb: Double,
+        isCancelled: @escaping @Sendable () -> Bool = { false }
+    ) throws -> PassResult {
+        let decoder = try ChunkDecoder(url: url)
+        let renderer = PolyphaseResampler.PolyphaseStreamRenderer(kernel: kernel, channelCount: 2)
+        var analyzer = DSPProcessor.StreamAnalyzer(
+            sampleRate: targetRate,
+            totalFrames: totalFrames,
+            channelCount: 2,
+            ceilingDb: ceilingDb
+        )
+        let gain = gainDb < -0.0001 ? pow(10.0, gainDb / 20.0) : 1.0
+        var written = 0
+        let destinationData = destination?.floatChannelData
+        let capacity = destination.map { Int($0.frameCapacity) } ?? 0
+        var renderSeconds = 0.0
+        var analysisSeconds = 0.0
+        var writeSeconds = 0.0
+
+        func emit(_ output: [[Double]]) {
+            guard let first = output.first, !first.isEmpty else { return }
+            let analysisStart = Date()
+            analyzer.append(output)
+            analysisSeconds += Date().timeIntervalSince(analysisStart)
+            guard let destinationData else { return }
+            let writeStart = Date()
+            let frames = min(first.count, max(0, capacity - written))
+            guard frames > 0 else { return }
+            for channel in 0..<2 {
+                let source = channel < output.count ? output[channel] : output[0]
+                if gain == 1.0 {
+                    source.withUnsafeBufferPointer { pointer in
+                        guard let base = pointer.baseAddress else { return }
+                        vDSP_vdpsp(
+                            base,
+                            1,
+                            destinationData[channel].advanced(by: written),
+                            1,
+                            vDSP_Length(frames)
+                        )
+                    }
+                } else {
+                    var scaled = [Double](repeating: 0, count: frames)
+                    var factor = gain
+                    vDSP_vsmulD(source, 1, &factor, &scaled, 1, vDSP_Length(frames))
+                    scaled.withUnsafeBufferPointer { pointer in
+                        guard let base = pointer.baseAddress else { return }
+                        vDSP_vdpsp(
+                            base,
+                            1,
+                            destinationData[channel].advanced(by: written),
+                            1,
+                            vDSP_Length(frames)
+                        )
+                    }
+                }
+            }
+            written += frames
+            writeSeconds += Date().timeIntervalSince(writeStart)
+        }
+
+        while let input = try decoder.next() {
+            // A superseded track load stops here instead of holding another
+            // whole-track Float32 buffer alive until it finishes.
+            if isCancelled() { throw AudioPipelineError.cancelled }
+            let renderStart = Date()
+            let output = renderer.process(input)
+            renderSeconds += Date().timeIntervalSince(renderStart)
+            emit(output)
+        }
+        // Flush the half-window of outputs withheld at the file tail.
+        let tailStart = Date()
+        let tail = renderer.finish()
+        renderSeconds += Date().timeIntervalSince(tailStart)
+        emit(tail)
+
+        if ProcessInfo.processInfo.environment["JACKET_TIME"] == "1" {
+            print(String(
+                format: "TIME render %.1fs · analyze %.1fs · write %.1fs",
+                renderSeconds, analysisSeconds, writeSeconds
+            ))
+        }
+        return PassResult(
+            analysis: analyzer.finish(),
+            writtenFrames: written,
+            truncatedFrames: decoder.truncatedFrames
+        )
+    }
+
+    /// Some FLAC files declare a frame count that includes the decoder's
+    /// trailing padding, and Core Audio cannot emit the final partial packet
+    /// (it reports EOF). A short fade over the last few milliseconds keeps the
+    /// truncated tail from clicking.
+    private static func applyTailFade(_ buffer: AVAudioPCMBuffer, sampleRate: Double) {
+        let total = Int(buffer.frameLength)
+        let count = min(total, max(2, Int((0.010 * sampleRate).rounded())))
+        guard count > 1, let data = buffer.floatChannelData else { return }
+        var ramp = [Float](repeating: 0, count: count)
+        for index in 0..<count {
+            ramp[index] = 1 - Float(index) / Float(count - 1)
+        }
+        for channel in 0..<Int(buffer.format.channelCount) {
+            let start = data[channel].advanced(by: total - count)
+            vDSP_vmul(start, 1, ramp, 1, start, 1, vDSP_Length(count))
+        }
+    }
+}
+
+/// Reads an audio file in fixed-size blocks and hands back planar Float64.
+/// Keeps memory flat regardless of track length.
+final class ChunkDecoder {
+    static let blockFrames: AVAudioFrameCount = 65_536
+
+    private let file: AVAudioFile
+    private let converter: AVAudioConverter?
+    private let inputBuffer: AVAudioPCMBuffer
+    private let outputBuffer: AVAudioPCMBuffer
+    private var reachedEnd = false
+    /// Frames the container advertised but the decoder refused to emit.
+    private(set) var truncatedFrames = 0
+
+    init(url: URL) throws {
+        let file = try AVAudioFile(forReading: url)
+        self.file = file
+        let sourceFormat = file.processingFormat
+        guard sourceFormat.sampleRate > 0, sourceFormat.channelCount > 0 else {
+            throw AudioPipelineError.invalidSource
+        }
+        let chunk = ChunkDecoder.blockFrames
+        guard let input = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: chunk) else {
+            throw AudioPipelineError.invalidSource
+        }
+        inputBuffer = input
+
+        let isPlainStereo = sourceFormat.commonFormat == .pcmFormatFloat32
+            && !sourceFormat.isInterleaved
+            && Int(sourceFormat.channelCount) == 2
+        if isPlainStereo {
+            converter = nil
+            outputBuffer = input
+        } else {
+            guard let target = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: sourceFormat.sampleRate,
+                channels: 2,
+                interleaved: false
+            ), let conversion = AVAudioConverter(from: sourceFormat, to: target),
+                let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: chunk + 64) else {
+                throw AudioPipelineError.invalidSource
+            }
+            conversion.downmix = true
+            conversion.dither = false
+            converter = conversion
+            outputBuffer = output
+        }
+    }
+
+    func next() throws -> [[Double]]? {
+        guard !reachedEnd else { return nil }
+        let remaining = file.length - file.framePosition
+        guard remaining > 0 else {
+            reachedEnd = true
+            return nil
+        }
+        let frames = AVAudioFrameCount(min(AVAudioFramePosition(ChunkDecoder.blockFrames), remaining))
+        do {
+            try file.read(into: inputBuffer, frameCount: frames)
+        } catch {
+            // A FLAC stream can advertise more frames than the decoder can
+            // emit: the last packet only holds the padded remainder, and
+            // Core Audio refuses it with EOF (-39) or, through the Objective-C
+            // bridge, with an opaque `_GenericObjCError`. That is the end of
+            // the audio, not a broken file, so finish the stream instead of
+            // failing the whole track.
+            if ChunkDecoder.isEndOfStream(error, remaining: remaining) {
+                reachedEnd = true
+                truncatedFrames = Int(remaining)
+                return nil
+            }
+            throw AudioPipelineError.conversionFailed(ChunkDecoder.describe(error))
+        }
+        guard inputBuffer.frameLength > 0 else {
+            reachedEnd = true
+            truncatedFrames = Int(remaining)
+            return nil
+        }
+
+        if let converter {
+            var supplied = false
+            var conversionError: NSError?
+            let status = converter.convert(to: outputBuffer, error: &conversionError) { _, outStatus in
+                if supplied {
+                    outStatus.pointee = .noDataNow
+                    return nil
+                }
+                supplied = true
+                outStatus.pointee = .haveData
+                return self.inputBuffer
+            }
+            if let conversionError {
+                throw AudioPipelineError.conversionFailed(conversionError.localizedDescription)
+            }
+            guard status != .error else {
+                throw AudioPipelineError.conversionFailed("解码 status \(status.rawValue)")
+            }
+            guard outputBuffer.frameLength > 0, let data = outputBuffer.floatChannelData else {
+                return []
+            }
+            let count = Int(outputBuffer.frameLength)
+            return (0..<2).map { channel in
+                (0..<count).map { Double(data[channel][$0]) }
+            }
+        }
+
+        guard let data = inputBuffer.floatChannelData else { return nil }
+        let count = Int(inputBuffer.frameLength)
+        let channels = Int(inputBuffer.format.channelCount)
+        if channels == 1 {
+            let mono = (0..<count).map { Double(data[0][$0]) }
+            return [mono, mono]
+        }
+        return (0..<2).map { channel in
+            (0..<count).map { Double(data[min(channel, channels - 1)][$0]) }
+        }
+    }
+
+    /// True when a read failure really means "no more audio left".
+    static func isEndOfStream(_ error: Error, remaining: AVAudioFramePosition) -> Bool {
+        AudioPipeline.isEndOfStreamRead(error, remainingFrames: Int(remaining))
+    }
+
+    static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSOSStatusErrorDomain {
+            return "解码器返回错误 \(ns.code)"
+        }
+        return ns.localizedDescription
+    }
+}

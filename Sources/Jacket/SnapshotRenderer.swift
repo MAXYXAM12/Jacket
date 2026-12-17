@@ -1,0 +1,225 @@
+import AppKit
+import JacketCore
+import SwiftUI
+
+/// Offscreen renderer used to inspect the settings layout without asking for
+/// screen-recording permission. Enabled only by `JACKET_UI=snapshot`.
+enum SnapshotRenderer {
+    @MainActor
+    static func renderSettings(to path: String) {
+        let player = AudioPlayer()
+        let original = player.designSpec
+        // Lets the snapshot exercise the locked-parameter states. The original
+        // spec is restored below so diagnostics never change user settings.
+        if let raw = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_METHOD"],
+           let method = DesignMethod.allCases.first(where: { $0.shortName.lowercased() == raw.lowercased() }) {
+            player.updateDesignSpec { $0.designMethod = method }
+        }
+        if let raw = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PHASE"],
+           let phase = PhaseResponse.allCases.first(where: { $0.rawValue.lowercased().contains(raw.lowercased()) }) {
+            player.updateDesignSpec { $0.phaseResponse = phase }
+        }
+        defer { player.designSpec = original }
+        let spec = player.designSpec
+        let measurement = FilterDesign.verifiedKernel(
+            inputRate: 44_100,
+            outputRate: 88_200,
+            spec: spec
+        ).measurement
+
+        let advanced = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PAGE"] == "advanced"
+        if advanced {
+            UserDefaults.standard.set("advanced", forKey: "jacket.settings.page")
+        } else {
+            UserDefaults.standard.set("basic", forKey: "jacket.settings.page")
+        }
+        let height: CGFloat = advanced ? 1900 : 2260
+        let root = SettingsView(
+            initialResponse: measurement,
+            snapshotHeight: height
+        )
+        .environmentObject(player)
+        .preferredColorScheme(.dark)
+
+        let hosting = NSHostingView(rootView: root)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: 640, height: height)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+        writePNG(of: hosting, to: ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PATH"] ?? path)
+    }
+
+    /// Bottom bar only, so the volume readout can be reviewed at both the
+    /// default and the minimum window width.
+    @MainActor
+    static func renderNowPlaying(to path: String) {
+        let library = LibraryStore()
+        let player = AudioPlayer()
+        if let raw = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_VOLUME"],
+           let value = Double(raw) {
+            player.volume = Float(min(1, max(0, value)))
+        }
+        let width = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_WIDTH"]
+            .flatMap(Double.init) ?? 1320
+        let root = NowPlayingBar()
+            .environmentObject(library)
+            .environmentObject(player)
+            .preferredColorScheme(.dark)
+            .background(JacketTheme.background)
+
+        let hosting = NSHostingView(rootView: root)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 132)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+        writePNG(of: hosting, to: path)
+    }
+
+    /// Full-window lyrics screen, for checking the vertical layout without
+    /// screen-recording permission.
+    @MainActor
+    static func renderLyrics(to path: String) {
+        let library = LibraryStore()
+        let player = AudioPlayer()
+        let web = AppleMusicSession()
+        let width = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_WIDTH"]
+            .flatMap(Double.init) ?? 1320
+        let height = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_HEIGHT"]
+            .flatMap(Double.init) ?? 860
+        let lyrics = LyricsView(isWeb: false, onClose: {})
+            .environmentObject(player)
+            .environmentObject(web)
+            .environmentObject(library)
+        // Mirror the real app, where LyricsView is installed via `.overlay`.
+        // An overlay content that does not claim the full size gets laid out
+        // at its ideal height and centred — the exact "empty band on top"
+        // symptom. JACKET_SNAPSHOT_OVERLAY=1 reproduces that path.
+        let root: AnyView = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_OVERLAY"] == "1"
+            ? AnyView(Color.black.overlay { lyrics })
+            : AnyView(lyrics)
+        let themed = root.preferredColorScheme(.dark)
+
+        // JACKET_SNAPSHOT_SHELL=1 reproduces the real mounting path: the
+        // lyrics view is added via `.overlay` on a NavigationSplitView, not
+        // rendered as the root view. This is where the empty band appears.
+        let shelled: AnyView = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_SHELL"] == "1"
+            ? AnyView(
+                NavigationSplitView {
+                    Text("sidebar")
+                } detail: {
+                    Text("detail")
+                }
+                .navigationSplitViewStyle(.balanced)
+                .overlay { themed }
+            )
+            : AnyView(themed)
+
+        let hosting = NSHostingView(rootView: shelled)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+        writePNG(of: hosting, to: path)
+    }
+
+    /// Download panel on its own, for layout review without a window.
+    @MainActor
+    static func renderDownloader(to path: String) {
+        let library = LibraryStore()
+        let samples = [
+            CatalogTrack(
+                id: 1, title: "夜に駆ける", artist: "YOASOBI",
+                album: "THE BOOK", duration: 261, genre: "J-Pop",
+                artworkURL: nil, previewURL: URL(string: "https://example.com/a.m4a"),
+                storeURL: URL(string: "https://music.apple.com/jp/album/1")
+            ),
+            CatalogTrack(
+                id: 2, title: "何意味?", artist: "3xREV (feat. GUMI)",
+                album: "新语言", duration: 277, genre: "电子",
+                artworkURL: nil, previewURL: URL(string: "https://example.com/b.m4a"),
+                storeURL: URL(string: "https://music.apple.com/cn/album/2")
+            ),
+            CatalogTrack(
+                id: 3, title: "一 一得二", artist: "3xREV (feat. GUMI)",
+                album: "新语言", duration: 206, genre: "电子",
+                artworkURL: nil, previewURL: nil,
+                storeURL: URL(string: "https://music.apple.com/cn/album/3")
+            )
+        ]
+        let root = MusicDownloaderView(snapshotResults: samples)
+            .environmentObject(library)
+            .preferredColorScheme(.dark)
+            .background(JacketTheme.background)
+        let hosting = NSHostingView(rootView: root)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: 1000, height: 680)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+        writePNG(of: hosting, to: path)
+    }
+
+    /// Whole window shell, so the sidebar grouping can be reviewed.
+    @MainActor
+    static func renderShell(to path: String) {
+        let library = LibraryStore()
+        let playback = PlaybackFacade()
+        let root = ContentView()
+            .environmentObject(library)
+            .environmentObject(playback)
+            .environmentObject(playback.player)
+            .environmentObject(AppleMusicSession())
+            .environmentObject(AppleMusicDownloadTool())
+            .environmentObject(AppleMusicRuntime())
+            .preferredColorScheme(.dark)
+        let hosting = NSHostingView(rootView: root)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: 1320, height: 860)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+        writePNG(of: hosting, to: path)
+    }
+
+    /// Download control room on its own, for layout review without driving the
+    /// web player. `JACKET_AM_TAB=jobs` opens the other tab.
+    @MainActor
+    static func renderDownloadCenter(
+        runtime: AppleMusicRuntime? = nil,
+        downloader: AppleMusicDownloadTool? = nil,
+        tab: AppleMusicRuntime.PanelTab? = nil,
+        to path: String
+    ) {
+        let runtime = runtime ?? AppleMusicRuntime()
+        runtime.panelTab = tab
+            ?? (ProcessInfo.processInfo.environment["JACKET_AM_TAB"] == "jobs" ? .jobs : .environment)
+        let root = DownloadCenterSheet(
+            downloader: downloader ?? AppleMusicDownloadTool(),
+            runtime: runtime
+        )
+        .preferredColorScheme(.dark)
+        let hosting = NSHostingView(rootView: root)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: 486, height: 636)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+        writePNG(of: hosting, to: path)
+    }
+
+    @MainActor
+    private static func writePNG(of hosting: NSView, to path: String) {
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+            NSLog("snapshot: cannot allocate bitmap")
+            return
+        }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else {
+            NSLog("snapshot: cannot encode png")
+            return
+        }
+        do {
+            try data.write(to: URL(fileURLWithPath: path))
+            NSLog("snapshot written to \(path)")
+        } catch {
+            NSLog("snapshot write failed: \(error)")
+        }
+    }
+}
