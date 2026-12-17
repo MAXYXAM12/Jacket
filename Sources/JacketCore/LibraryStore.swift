@@ -45,7 +45,7 @@ public final class LibraryStore: ObservableObject {
     }
 
     /// Bump when the tag parser gains support for another container/key type.
-    private static let currentMetadataRevision = 2
+    private static let currentMetadataRevision = 3
     private var metadataRevision = 0
 
     public init() {
@@ -64,10 +64,7 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func refreshIncompleteMetadata() async {
-        let stale = tracks.filter { track in
-            track.album.isEmpty || track.album == "未知专辑"
-                || track.artworkID == nil || track.trackNumber == nil
-        }.map(\.url)
+        let stale = tracks.filter(metadataNeedsRefresh).map(\.url)
         guard !stale.isEmpty else {
             if metadataRevision < LibraryStore.currentMetadataRevision {
                 metadataRevision = LibraryStore.currentMetadataRevision
@@ -90,8 +87,7 @@ public final class LibraryStore: ObservableObject {
         for var incoming in refreshed where incoming.duration > 0 {
             guard let index = tracks.firstIndex(where: { $0.path == incoming.path }) else { continue }
             let existing = tracks[index]
-            guard existing.album.isEmpty || existing.album == "未知专辑"
-                || existing.artworkID == nil || existing.trackNumber == nil else { continue }
+            guard metadataNeedsRefresh(existing) else { continue }
             incoming.id = existing.id
             incoming.isFavorite = existing.isFavorite
             incoming.dateAdded = existing.dateAdded
@@ -107,6 +103,13 @@ public final class LibraryStore: ObservableObject {
         metadataRevision = LibraryStore.currentMetadataRevision
         persist()
         MemoryDiagnostics.log("metadata refresh persisted")
+    }
+
+    private func metadataNeedsRefresh(_ track: Track) -> Bool {
+        if track.album.isEmpty || track.album == "未知专辑" || track.trackNumber == nil {
+            return true
+        }
+        return !ArtworkStore.hasReadableImage(for: track.artworkID)
     }
 
     public func importFolder(_ url: URL) async {
