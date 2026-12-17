@@ -252,26 +252,37 @@ public enum LibraryScanner {
     }
 
     private static func findArtwork(in metadata: [AVMetadataItem]) -> Data? {
-        if let common = AVMetadataItem.metadataItems(
+        let commonItems = AVMetadataItem.metadataItems(
             from: metadata,
             filteredByIdentifier: AVMetadataIdentifier(rawValue: "common/artwork")
-        ).first?.dataValue, isDecodableImage(common) {
-            return optimizedArtwork(common)
+        )
+        for item in commonItems {
+            if let data = artworkPayload(item), isDecodableImage(data) {
+                return optimizedArtwork(data)
+            }
         }
         let artworkKeys = ["artwork", "apic", "covr", "picture", "coverart", "albumart"]
         for item in metadata {
             let keys = itemKeys(item)
             guard keys.contains(where: { key in
                 artworkKeys.contains(where: { key.contains($0) })
-            }), let data = item.dataValue, isDecodableImage(data) else { continue }
+            }), let data = artworkPayload(item), isDecodableImage(data) else { continue }
             return optimizedArtwork(data)
         }
         // FLAC / Vorbis often store the picture block without a recognised key.
         for item in metadata {
-            if let data = item.dataValue, data.count > 256, isDecodableImage(data) {
+            if let data = artworkPayload(item), data.count > 256, isDecodableImage(data) {
                 return optimizedArtwork(data)
             }
         }
+        return nil
+    }
+
+    /// 某些 ID3 / Vorbis 项只在 value 中暴露 NSData，dataValue 会为 nil。
+    private static func artworkPayload(_ item: AVMetadataItem) -> Data? {
+        if let data = item.dataValue { return data }
+        if let data = item.value as? Data { return data }
+        if let data = item.value as? NSData { return data as Data }
         return nil
     }
 
@@ -333,6 +344,8 @@ public enum LibraryScanner {
         ) else {
             return data
         }
-        return jpeg.count < data.count ? jpeg : data
+        // 始终统一为 JPEG：WebP / TIFF 等即使能被 ImageIO 读取，也未必能
+        // 被所有运行环境的 NSImage 解码；不要因 JPEG 更大而保留原格式。
+        return jpeg
     }
 }
