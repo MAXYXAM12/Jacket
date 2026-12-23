@@ -5,10 +5,12 @@ import Foundation
 public enum SpatialPreprocessor {
     public static func process(
         stereo: AVAudioPCMBuffer,
-        config: SpatialPrepConfig
+        config: SpatialPrepConfig,
+        isCancelled: () -> Bool = { false }
     ) -> SpatialChannels? {
         let frames = Int(stereo.frameLength)
-        guard frames > 0, let source = stereo.floatChannelData else { return nil }
+        guard frames > 0, stereo.format.channelCount == 2, !stereo.format.isInterleaved,
+              let source = stereo.floatChannelData else { return nil }
         let fs = stereo.format.sampleRate
         guard fs > 0 else { return nil }
         let monoFormat = AVAudioFormat(
@@ -36,6 +38,35 @@ public enum SpatialPreprocessor {
         }
 
         switch config.layout {
+        case .adaptive:
+            guard let (leftBuffer, primaryL) = makeMono(),
+                  let (rightBuffer, primaryR) = makeMono(),
+                  let ambient = AVAudioPCMBuffer(pcmFormat: stereo.format, frameCapacity: stereo.frameLength),
+                  let destination = ambient.floatChannelData,
+                  let processor = PrimaryAmbientProcessor(sampleRate: fs) else { return nil }
+            ambient.frameLength = stereo.frameLength
+            guard processor.process(left: source[0], right: source[1],
+                primaryLeft: primaryL, primaryRight: primaryR,
+                ambientLeft: destination[0], ambientRight: destination[1],
+                frameCount: frames, isCancelled: isCancelled) else { return nil }
+            let amount = Float(min(max(config.adaptiveAmbientBlend, 0), 1))
+            for i in 0..<frames {
+                destination[0][i] *= amount
+                destination[1][i] *= amount
+                primaryL[i] = source[0][i] - destination[0][i]
+                primaryR[i] = source[1][i] - destination[1][i]
+            }
+            return SpatialChannels(layout: .adaptive, buffers: [leftBuffer, rightBuffer],
+                                   monoFormat: monoFormat, stereoBuffer: ambient)
+        case .crossfeed:
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: stereo.format,
+                                                frameCapacity: stereo.frameLength),
+                  let destination = buffer.floatChannelData else { return nil }
+            buffer.frameLength = stereo.frameLength
+            applyNaturalCrossfeed(left: source[0], right: source[1],
+                outputLeft: destination[0], outputRight: destination[1],
+                count: frames, sampleRate: fs, config: config)
+            return SpatialChannels(layout: .crossfeed, buffers: [], monoFormat: nil, stereoBuffer: buffer)
         case .ambienceBed:
             guard config.roomEnabled,
                   let buffer = AVAudioPCMBuffer(
@@ -103,12 +134,12 @@ public enum SpatialPreprocessor {
             for i in 0..<frames { n[i] = -s[i] }
             return SpatialChannels(layout: .msThree, buffers: [mBuf, sBuf, nBuf], monoFormat: monoFormat)
 
-        case .directStereo, .speakerNatural:
+        case .directStereo, .speakerNatural, .stereoMonitor:
             guard let (lBuf, lo) = makeMono(),
                   let (rBuf, ro) = makeMono() else { return nil }
             let left = source[0]
             let right = source[1]
-            if config.layout == .directStereo {
+            if config.layout != .speakerNatural {
                 for i in 0..<frames {
                     lo[i] = left[i]
                     ro[i] = right[i]
@@ -119,8 +150,10 @@ public enum SpatialPreprocessor {
                     count: frames, sampleRate: fs, config: config
                 )
             }
-            room(lBuf, send: config.sideReverbBlend, variant: 0)
-            room(rBuf, send: config.sideReverbBlend, variant: 1)
+            if config.layout != .stereoMonitor {
+                room(lBuf, send: config.sideReverbBlend, variant: 0)
+                room(rBuf, send: config.sideReverbBlend, variant: 1)
+            }
             return SpatialChannels(layout: config.layout, buffers: [lBuf, rBuf], monoFormat: monoFormat)
         }
     }
@@ -136,33 +169,13 @@ public enum SpatialPreprocessor {
         sampleRate: Double,
         config: SpatialPrepConfig
     ) {
-        let coefficient = 1.0 - exp(-2.0 * Double.pi * min(config.naturalCutoffHz, sampleRate * 0.45) / sampleRate)
-        var lowLeft = [Double](repeating: 0, count: count)
-        var lowRight = [Double](repeating: 0, count: count)
-        var stateLeft = 0.0, stateRight = 0.0
+        var processor = CrossfeedProcessor(sampleRate: sampleRate,
+            cutoffHz: config.naturalCutoffHz, delayMs: config.naturalDelayMs,
+            gainDb: config.naturalCrossfeedDb, compensateCenter: config.layout == .crossfeed)
         for i in 0..<count {
-            stateLeft += coefficient * (Double(left[i]) - stateLeft)
-            stateRight += coefficient * (Double(right[i]) - stateRight)
-            lowLeft[i] = stateLeft
-            lowRight[i] = stateRight
-        }
-
-        let delay = max(0, config.naturalDelayMs * 0.001 * sampleRate)
-        let whole = Int(delay)
-        let fraction = delay - Double(whole)
-        let gain = pow(10.0, config.naturalCrossfeedDb / 20.0)
-
-        func delayed(_ data: [Double], _ index: Int) -> Double {
-            let position = index - whole
-            guard position > 0, position < data.count else { return 0 }
-            let a = data[position - 1]
-            let b = data[position]
-            return a + (b - a) * fraction
-        }
-
-        for i in 0..<count {
-            outputLeft[i] = Float(Double(left[i]) + gain * delayed(lowRight, i))
-            outputRight[i] = Float(Double(right[i]) + gain * delayed(lowLeft, i))
+            let result = processor.process(left: Double(left[i]), right: Double(right[i]))
+            outputLeft[i] = Float(result.left)
+            outputRight[i] = Float(result.right)
         }
     }
 

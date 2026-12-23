@@ -44,13 +44,24 @@ zsh Scripts/package.sh
 
 打包脚本当前仅进行 **ad-hoc 签名**，不进行 Apple Developer ID 签名或公证。首次打开时，macOS 可能要求你在“隐私与安全性”中确认。许可证和第三方声明会复制到 App 的 `Contents/Resources`。
 
+## 空间音频 P0/P1 开发分支
+
+本分支新增 Monitor、独立 Crossfeed、自适应 Primary–Ambient 空间增强（实验），以及独立空间 DSP 参考实现。开发状态、算法边界与后续工程验收见 [Spatial Roadmap](Docs/SpatialRoadmap.md)。默认仍使用 Apple HRTF；实验模式不是对原始三维声场的唯一恢复。
+
 ## 检查
 
 ```bash
 swift run JacketChecks
 ```
 
-默认检查覆盖 FIR 数值、流式渲染、音频链路、空间处理、输出设备检测及硬件音量等 14 项。检查会暂时写入输出设备音量并尝试获取／释放 Hog Mode，音量随后恢复，设备采样率可能按测试链路调整；运行前请确保这不会干扰你正在进行的音频工作。
+不接触系统 HRTF、真实输出设备或硬件音量的纯 DSP 检查：
+
+```bash
+swift run JacketChecks --spatial-dsp
+swift run JacketChecks --dsp-only
+```
+
+默认检查覆盖 FIR 数值、流式渲染、音频链路、空间处理、输出设备检测及硬件音量等 15 项。检查会暂时写入输出设备音量并尝试获取／释放 Hog Mode，音量随后恢复，设备采样率可能按测试链路调整；运行前请确保这不会干扰你正在进行的音频工作。
 
 以下诊断会使用真实音频硬件，不应在普通 CI 中自动运行：
 

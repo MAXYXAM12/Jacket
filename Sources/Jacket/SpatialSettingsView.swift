@@ -25,12 +25,14 @@ struct SpatialSettingsView: View {
         Form {
             statusSection
             layoutSection
-            if player.spatialSettings.layout == .speakerNatural { naturalSection }
+            if [.speakerNatural, .crossfeed].contains(player.spatialSettings.layout) { naturalSection }
             geometrySection
             if player.spatialSettings.layout == .msThree { bandsSection }
-            reverbSection
-            trackingSection
-            manualSection
+            if ![.crossfeed, .stereoMonitor, .adaptive].contains(player.spatialSettings.layout) { reverbSection }
+            if player.spatialSettings.layout.usesHeadTracking {
+                trackingSection
+                manualSection
+            }
             resetSection
         }
         .formStyle(.grouped)
@@ -42,7 +44,7 @@ struct SpatialSettingsView: View {
 
     private var statusSection: some View {
         Section {
-            Toggle("启用头追空间音频", isOn: binding(\.enabled))
+            Toggle("启用空间音频", isOn: binding(\.enabled))
 
             HStack(alignment: .top, spacing: 10) {
                 Text("实时状态")
@@ -133,7 +135,11 @@ struct SpatialSettingsView: View {
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            if player.spatialSettings.layout == .msThree || player.spatialSettings.layout == .directStereo {
+            if player.spatialSettings.layout == .adaptive {
+                numberRow("环境床分量", "0 = 保留双前方点源；1 = 最大环境分解", \.adaptiveAmbientBlend)
+                Slider(value: numberBinding(\.adaptiveAmbientBlend), in: 0...1)
+            }
+            if [.msThree, .directStereo, .stereoMonitor, .adaptive].contains(player.spatialSettings.layout) {
                 numberRow("侧声道方位角（°）", "侧音箱离正前的角度，45°–65° 为甜点", \.sideAzimuthDeg, unit: "°", digits: 1)
                 Slider(value: numberBinding(\.sideAzimuthDeg), in: 0...90)
             }
@@ -151,7 +157,7 @@ struct SpatialSettingsView: View {
 
     private var geometrySection: some View {
         Group {
-            if player.spatialSettings.layout != .ambienceBed {
+            if ![.ambienceBed, .crossfeed].contains(player.spatialSettings.layout) {
                 Section {
                     if player.spatialSettings.layout == .msThree {
                         numberRow("中置增益（M 路）", "独立中置电平", \.centerGain)
@@ -179,7 +185,7 @@ struct SpatialSettingsView: View {
         } header: {
             Label("自然音箱 Crossfeed", systemImage: "hifispeaker.2")
         } footer: {
-            Text("±32° 虚拟音箱配合延迟、低通 Crossfeed，减轻普通耳机左右完全分离的头中感。此模式不是独立 HRTF 干湿强度控制；修改后重新准备当前曲目。")
+            Text("独立 Crossfeed 不经过 HRTF，并补偿同相低频增益。旧版自然音箱保留原有 HRTF + Crossfeed 路径。参数修改后重新准备当前曲目。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
         }

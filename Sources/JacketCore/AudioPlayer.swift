@@ -148,7 +148,7 @@ public final class AudioPlayer: ObservableObject {
         return device.isBuiltInEndpoint
     }
 
-    public var canUsePeakHeadroom: Bool { !usesNativeFloatOutput }
+    public var canUsePeakHeadroom: Bool { !usesNativeFloatOutput || spatialSettings.enabled }
 
     /// True when the short Float32-only path can be used: built-in endpoint,
     /// no FIR, no analysis-dependent gain stage.
@@ -1024,6 +1024,7 @@ public final class AudioPlayer: ObservableObject {
         let reusableGraph = engine.isRunning
             && connectedFormat?.isEqual(to: format) == true
             && connectedSpatial == useSpatial
+            && (!useSpatial || spatialRenderer.connectedLayout_ == spatialSettings.layout)
         if !reusableGraph {
             // Rebuilding the node connection while the engine is running
             // leaves the render graph in a broken, silent state. Stop first.
@@ -1061,6 +1062,7 @@ public final class AudioPlayer: ObservableObject {
 
         if useSpatial {
             spatialRenderer.apply(spatialSettings)
+            spatialRenderer.setHeadroomGain(audio.spatialHeadroomGain)
             spatialRenderer.setVolume(currentNodeGain)
             spatialRenderer.schedule(
                 channels: audio.spatial,
@@ -1504,12 +1506,7 @@ public final class AudioPlayer: ObservableObject {
     private func spatialPrepDeferred(_ a: SpatialSettings, _ b: SpatialSettings) -> Bool {
         if !a.enabled && !b.enabled { return false }
         return a.enabled != b.enabled
-            || a.layout != b.layout
-            || a.centerGain != b.centerGain
-            || a.sideGain != b.sideGain
-            || a.hfSoftenEnabled != b.hfSoftenEnabled
-            || a.hfSoftenFcHz != b.hfSoftenFcHz
-            || a.hfSoftenDb != b.hfSoftenDb
+            || SpatialPrepConfig(settings: a) != SpatialPrepConfig(settings: b)
     }
 
     private func applySpatialSettingsChange(from old: SpatialSettings) {
@@ -1565,7 +1562,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double) {
-        guard spatialSettings.enabled, !spatialSettings.manualYawEnabled else { return }
+        guard spatialSettings.enabled, spatialSettings.layout.usesHeadTracking, !spatialSettings.manualYawEnabled else { return }
         lastPoseYaw = yaw
         lastPosePitch = pitch
         lastPoseRoll = roll
@@ -1574,7 +1571,7 @@ public final class AudioPlayer: ObservableObject {
 
     private func configureTrackers() {
         let s = spatialSettings
-        guard s.enabled, s.trackingEnabled, !s.manualYawEnabled else {
+        guard s.enabled, s.layout.usesHeadTracking, s.trackingEnabled, !s.manualYawEnabled else {
             stopTrackers()
             updateSpatialStatusText()
             return
@@ -1691,6 +1688,8 @@ public final class AudioPlayer: ObservableObject {
         let text: String
         if !s.enabled {
             text = "空间音频未启用（立体声直出）"
+        } else if !s.layout.usesHeadTracking {
+            text = "独立 Crossfeed · 无 HRTF 或头动追踪"
         } else if s.manualYawEnabled {
             text = String(format: "手动 listener yaw %+.0f°（旁路追踪）", s.manualYawDeg)
         } else if !s.trackingEnabled {

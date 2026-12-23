@@ -40,10 +40,9 @@ public enum DSPProcessor {
 
         private var processedFrames = 0
         private var samplePeak = 0.0
-        private var truePeak = 0.0
         private var sumSquares = 0.0
         private var bins: [Double]
-        private var previousSamples: [Double]
+        private var truePeakMeters: [TruePeakMeter]
         private var loudness: LoudnessMeter.Meter
 
         public init(
@@ -58,7 +57,7 @@ public enum DSPProcessor {
             self.binCount = max(1, waveformBins)
             self.ceilingDb = ceilingDb
             self.bins = [Double](repeating: 0, count: max(1, waveformBins))
-            self.previousSamples = [Double](repeating: 0, count: max(1, channelCount))
+            self.truePeakMeters = (0..<max(1, channelCount)).map { _ in TruePeakMeter() }
             self.loudness = LoudnessMeter.Meter(
                 channelCount: max(1, channelCount),
                 sampleRate: sampleRate,
@@ -67,15 +66,14 @@ public enum DSPProcessor {
         }
 
         public mutating func append(_ channels: [[Double]]) {
-            guard let first = channels.first, !first.isEmpty else { return }
+            guard let first = channels.first, !first.isEmpty,
+                  channels.count == truePeakMeters.count,
+                  channels.allSatisfy({ $0.count == first.count }) else { return }
             let frameCount = first.count
             let startGlobal = processedFrames
             let endGlobal = startGlobal + frameCount
             for channel in channels.indices {
                 let samples = channels[channel]
-                let previousStart = previousSamples.indices.contains(channel)
-                    ? previousSamples[channel]
-                    : (samples.first ?? 0)
                 samples.withUnsafeBufferPointer { buffer in
                     guard let base = buffer.baseAddress else { return }
 
@@ -108,19 +106,7 @@ public enum DSPProcessor {
                         bin += 1
                     }
 
-                    // 4x linear inter-sample estimate across block boundaries
-                    // (not ITU-R BS.1770 true peak).
-                    var previous = previousStart
-                    for index in 0..<frameCount {
-                        let sample = base[index]
-                        let delta = sample - previous
-                        truePeak = max(truePeak, abs(previous))
-                        truePeak = max(truePeak, abs(previous + delta * 0.25))
-                        truePeak = max(truePeak, abs(previous + delta * 0.5))
-                        truePeak = max(truePeak, abs(previous + delta * 0.75))
-                        previous = sample
-                    }
-                    previousSamples[channel] = previous
+                    truePeakMeters[channel].append(buffer)
                 }
             }
             processedFrames = endGlobal
@@ -129,9 +115,10 @@ public enum DSPProcessor {
 
         public func finish() -> AudioAnalysis {
             guard processedFrames > 0 else { return AudioAnalysis() }
-            let meanSquare = sumSquares / Double(processedFrames * max(1, previousSamples.count))
+            let meanSquare = sumSquares / Double(processedFrames * max(1, truePeakMeters.count))
             let rms = sqrt(meanSquare)
             let samplePeakDb = DSPProcessor.decibels(samplePeak)
+            let truePeak = max(samplePeak, truePeakMeters.map { $0.finishedPeak() }.max() ?? 0)
             let truePeakDb = DSPProcessor.decibels(truePeak)
             let rmsDb = DSPProcessor.decibels(rms)
             let ceiling = pow(10.0, ceilingDb / 20.0)

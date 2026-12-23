@@ -15,6 +15,8 @@ public final class PreparedAudio {
     public let truncatedFrames: Int
     /// 空间音频分支的离线产物（M/S 三路或 L/R 两路 mono 缓冲）；非空间模式为 nil。
     public let spatial: SpatialChannels?
+    /// Static post-preparation attenuation, independent of transport volume.
+    public let spatialHeadroomGain: Float
 
     public init(
         buffer: AVAudioPCMBuffer,
@@ -24,7 +26,8 @@ public final class PreparedAudio {
         dspStats: DSPProcessingStats? = nil,
         preparationMs: Double = 0,
         truncatedFrames: Int = 0,
-        spatial: SpatialChannels? = nil
+        spatial: SpatialChannels? = nil,
+        spatialHeadroomGain: Float = 1
     ) {
         self.buffer = buffer
         self.analysis = analysis
@@ -34,6 +37,7 @@ public final class PreparedAudio {
         self.preparationMs = preparationMs
         self.truncatedFrames = truncatedFrames
         self.spatial = spatial
+        self.spatialHeadroomGain = spatialHeadroomGain
     }
 
     public var duration: Double {
@@ -212,10 +216,18 @@ public enum AudioPipeline {
         }
 
         // 空间音频离线预处理：在升频后的 stereo Float32 缓冲上做 M/S 拆分 /
-        // 零相位高频侧搁架 / 增益，产出 mono Float32 缓冲（不做限幅、不预留余量）。
+        // 增益等空间预处理；如启用峰值保护，随后检查生成的声源并预留 HRTF 余量。
         var spatialChannels: SpatialChannels?
+        var spatialHeadroomGain: Float = 1
         if let spatial {
-            spatialChannels = SpatialPreprocessor.process(stereo: buffer, config: spatial)
+            spatialChannels = SpatialPreprocessor.process(stereo: buffer, config: spatial, isCancelled: isCancelled)
+            if isCancelled() { throw AudioPipelineError.cancelled }
+            guard let spatialChannels else { throw AudioPipelineError.conversionFailed("空间预处理失败") }
+            if peakProtection {
+                spatialHeadroomGain = SpatialHeadroom.gain(channels: spatialChannels, original: buffer,
+                    ceilingDb: ceilingDb, isCancelled: isCancelled)
+            }
+            if isCancelled() { throw AudioPipelineError.cancelled }
         }
 
         let dspElapsedMs = Date().timeIntervalSince(startedAt) * 1000
@@ -234,7 +246,8 @@ public enum AudioPipeline {
             dspStats: dspStats,
             preparationMs: Date().timeIntervalSince(startedAt) * 1000,
             truncatedFrames: rendered.truncatedFrames,
-            spatial: spatialChannels
+            spatial: spatialChannels,
+            spatialHeadroomGain: spatialHeadroomGain
         )
     }
 
