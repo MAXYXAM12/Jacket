@@ -3,7 +3,8 @@ set -e
 ROOT="${0:A:h:h}"
 DIST="$ROOT/dist"
 APP="$DIST/Jacket.app"
-DMG="$DIST/Jacket-Prototype.dmg"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/Resources/Info.plist")"
+DMG="$DIST/Jacket-$VERSION-Demo.dmg"
 
 swift build --disable-sandbox --package-path "$ROOT" -c release --arch arm64
 BIN_DIR="$(swift build --disable-sandbox --package-path "$ROOT" -c release --arch arm64 --show-bin-path)"

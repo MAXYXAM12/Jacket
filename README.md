@@ -2,13 +2,13 @@
 
 Jacket 是一款面向 Apple Silicon Mac 的原生音乐播放器，重点提供可定制的 2 倍升频 FIR 滤波、头动追踪空间音频，以及本地音乐库和 Apple Music 相关功能。
 
-当前源码版本：**0.9.5 Demo（build 40）**。
+当前源码版本：**0.9.6 Demo（build 41）**。
 
 ## 主要功能
 
 - **可定制的 2 倍升频**：Kaiser、Gaussian、Blackman-Harris、Halfband 与 Equiripple 设计，支持线性、最小和混合相位选项。
 - **实际系数验证**：显示通带偏差、阻带响应、群延迟和脉冲响应；流式渲染与整曲参考渲染设有数值一致性检查。
-- **空间音频**：基于 `AVAudioEnvironmentNode` 的 Apple HRTF 渲染，支持四段侧声道 M/S、双声道直放、自然音箱 Crossfeed 和环境床布局；包含独立早期反射、Late RT60 与瞬态保护。
+- **空间音频**：基于 `AVAudioEnvironmentNode` 的 Apple HRTF 渲染，支持四段侧声道 M/S、双声道直放、独立 Crossfeed、Monitor/Room 虚拟音箱和环境床布局；包含独立早期反射、Late RT60 与瞬态保护。
 - **头动追踪**：可使用前置摄像头的 Vision 人脸姿态，或兼容头戴耳机的运动数据；包含校准、灵敏度与平滑设置。
 - **音频输出**：Core Audio 输出设备管理、可选 Hog Mode、物理格式检测、硬件音量与响度分析。
 - **音乐库与歌词**：本地曲库、专辑与艺术家视图、收藏、播放统计和歌词显示。
@@ -18,7 +18,7 @@ Jacket 是一款面向 Apple Silicon Mac 的原生音乐播放器，重点提供
 
 - Apple Silicon（arm64）Mac
 - macOS 14.2 或更高版本
-- Swift 5.9 工具链与 Xcode Command Line Tools
+- 支持 macOS 26 SDK 的 Swift/Xcode Command Line Tools（项目清单的 tools-version 为 5.9）
 
 仅构建核心程序不需要第三方 Swift Package。部分 Apple Music 功能会另行使用 Homebrew、Go、GPAC、Apple `container`、wrapper 和 apple-music-downloader；这些外部组件**不包含在本仓库中**。
 
@@ -40,13 +40,13 @@ zsh Scripts/package.sh
 输出位于：
 
 - `dist/Jacket.app`
-- `dist/Jacket-Prototype.dmg`
+- `dist/Jacket-0.9.6-Demo.dmg`
 
 打包脚本当前仅进行 **ad-hoc 签名**，不进行 Apple Developer ID 签名或公证。首次打开时，macOS 可能要求你在“隐私与安全性”中确认。许可证和第三方声明会复制到 App 的 `Contents/Resources`。
 
-## 空间音频 P0/P1 开发分支
+## 空间音频 P0/P1（0.9.6 Demo）
 
-本分支新增 Monitor、独立 Crossfeed、自适应 Primary–Ambient 空间增强（实验），以及独立空间 DSP 参考实现。开发状态、算法边界与后续工程验收见 [Spatial Roadmap](Docs/SpatialRoadmap.md)。默认仍使用 Apple HRTF；实验模式不是对原始三维声场的唯一恢复。
+本版本新增 Monitor、独立 Crossfeed、自适应 Primary–Ambient 空间增强（实验），以及独立空间 DSP 参考实现。开发状态、算法边界与后续工程验收见 [Spatial Roadmap](Docs/SpatialRoadmap.md)。默认仍使用 Apple HRTF；实验模式不是对原始三维声场的唯一恢复。
 
 ## 检查
 

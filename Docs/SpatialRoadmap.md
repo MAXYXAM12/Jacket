@@ -1,6 +1,6 @@
 # Jacket P0/P1: spatial DSP foundation
 
-This is a development checkpoint, not a release. P2/P3 (headphone EQ/personalized HRTF and multichannel upmix) are intentionally excluded.
+This is the 0.9.6 Demo development pre-release, not a production-ready release. P2/P3 (headphone EQ/personalized HRTF and multichannel upmix) are intentionally excluded.
 
 ## Integrated changes
 
@@ -44,6 +44,6 @@ Run on macOS:
     swift run JacketChecks --spatial-dsp
     swift run JacketChecks --dsp-only
 
-The local development checkpoint compiled, and the spatial DSP and broader DSP-only checks passed before the execution environment disconnected. The GitHub snapshot was reconstructed from the same changes; rerun these checks on this exact branch before merge. System AVAudioEnvironmentNode could not be initialized in the restricted environment, so actual Apple HRTF output, camera, motion sensors and hardware playback remain unverified.
+The GitHub P0/P1 snapshot was reconstructed locally with matching Git blob hashes for all build inputs. The arm64 Release build and both --spatial-dsp and --dsp-only checks passed, using Swift 6.4.4 with debug-info generation disabled in the restricted build environment. System AVAudioEnvironmentNode could not be initialized in the restricted environment, so actual Apple HRTF output, camera, motion sensors and hardware playback remain unverified.
 
 The standard checks and --spatial-live exercise system audio and hardware. Run only in an appropriate environment; avoid disrupting other playback.
