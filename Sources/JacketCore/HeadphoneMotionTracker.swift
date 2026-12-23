@@ -113,7 +113,7 @@ public final class HeadphoneMotionTracker: NSObject {
         let maxYaw = maxYawDeg
         lock.unlock()
 
-        let timestamp = CACurrentMediaTime()
+        let timestamp = motion.timestamp.isFinite ? motion.timestamp : CACurrentMediaTime()
         let clampedYaw = min(max(yawDeg * sens, -maxYaw), maxYaw)
         let yaw = min(max(yawFilter.filter(clampedYaw, timestamp: timestamp), -maxYaw), maxYaw)
         let pitch = min(max(pitchFilter.filter(pitchDeg, timestamp: timestamp), -45), 45)

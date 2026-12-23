@@ -115,10 +115,12 @@ func checkPeakProtection() throws {
         for frame in 0..<1024 { channels[channel][frame] = 1.0 }
     }
     let analysis = DSPProcessor.process(buffer: buffer, peakProtection: true, ceilingDb: -1)
-    try expect(abs(analysis.truePeakDb) < 0.001, "满幅峰值应为 0 dBTP")
-    try expect(abs(analysis.preGainDb - (-1)) < 0.001, "预衰减应为 -1 dB")
+    try expect(analysis.truePeakDb >= 0, "满幅矩形信号的真峰值不应低于样本峰值")
+    try expect(abs(analysis.preGainDb - (-1 - analysis.truePeakDb)) < 0.001, "预衰减应依据真峰值")
     let processed = DSPProcessor.decibels(Double(abs(channels[0][0])))
-    try expect(abs(processed - (-1)) < 0.001, "处理后峰值应不超过 -1 dBFS")
+    try expect(processed <= -0.999, "处理后样本峰值应不超过 -1 dBFS")
+    let post = DSPProcessor.process(buffer: buffer, peakProtection: false)
+    try expect(abs(post.truePeakDb + 1) < 0.001, "处理后真峰值应约 −1 dBTP")
 }
 
 func checkPipelineConversion() throws {
@@ -752,7 +754,7 @@ func checkPlaybackChainOrder() throws {
     analysis.gainAppliedDb = analysis.preGainDb
     try expect(gained[0][frames] < before, "静态增益未应用")
     try expect(
-        abs(DSPProcessor.decibels(gained[0].reduce(0.0) { max($0, abs($1)) }) - (-1)) < 0.01,
+        abs(DSPProcessor.analyze(channels: gained, sampleRate: 88_200).truePeakDb - (-1)) < 0.01,
         "增益后峰值未到达天花板"
     )
 
@@ -1006,6 +1008,19 @@ if CommandLine.arguments.contains("--amstatus")
     }
 }
 
+if CommandLine.arguments.contains("--spatial-dsp") {
+    do {
+        try checkSineAnalysis()
+        try checkPeakProtection()
+        try checkSpatialAudio(includeHRTF: false)
+        try checkSpatialUpgrade()
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("FAIL  \(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+}
+
 if CommandLine.arguments.contains("--spatial-live") {
     do {
         try runSpatialLiveProbe()
@@ -1037,11 +1052,17 @@ do {
     try checkLoudness()
     try checkCompilationAlbumGrouping()
     print("PASS  合辑按专辑名归组，不按曲目艺术家拆分")
-    try checkSpatialAudio()
+    let dspOnly = CommandLine.arguments.contains("--dsp-only")
+    try checkSpatialAudio(includeHRTF: !dspOnly)
+    try checkSpatialUpgrade()
+    if dspOnly {
+        print("PASS  DSP-only checks (不访问 HRTF 组件、硬件音量或 Hog Mode)")
+        exit(0)
+    }
     let outputInfo = try checkOutputDetection()
     print("PASS  输出设备与物理格式检测 · \(outputInfo.name) · \(String(format: "%.1f kHz", outputInfo.sampleRate / 1000)) · \(outputInfo.physicalFormatName)")
     try checkHardwareVolume()
-    var total = 14
+    var total = 15
     if CommandLine.arguments.contains("--hog") {
         try checkHogAcquireAndRelease()
         total += 1

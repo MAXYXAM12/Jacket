@@ -3,14 +3,14 @@ import Foundation
 import JacketCore
 
 /// 空间音频核心链路的客观检查：M/S、分频段、房间处理、HRTF 与设置迁移。
-func checkSpatialAudio() throws {
+func checkSpatialAudio(includeHRTF: Bool = true) throws {
     try checkSpatialSplitAndShelf()
     try checkSpatialDirectAndBed()
     try checkSpatialBandsAndNatural()
     try checkSpatialRoomAndTransient()
-    try checkSpatialRendererHeadTurn()
+    if includeHRTF { try checkSpatialRendererHeadTurn() }
     try checkSpatialSettingsCodable()
-    print("PASS  空间音频：M/S 拆分 · 零相位高频侧搁架 · 三路 HRTF 离线渲染转头摆幅 · 参数归一化")
+    print("PASS  空间音频：M/S 拆分 · 零相位高频侧搁架 · 房间处理 · 参数归一化" + (includeHRTF ? " · HRTF 转头" : " (不含系统 HRTF)"))
 }
 
 private func makeStereoBuffer(rate: Double, frames: Int, left: (Int) -> Float, right: (Int) -> Float) -> AVAudioPCMBuffer {
@@ -228,14 +228,20 @@ private func runHeadTurnRender() throws {
             discarded += Int(out.frameLength)
         }
         var ll = 0.0, rr = 0.0, rendered = 0
+        var peakL = TruePeakMeter(), peakR = TruePeakMeter()
         while rendered < Int(rate * 0.3) {
             let count = AVAudioFrameCount(min(4096, Int(rate * 0.3) - rendered))
             if try engine.renderOffline(count, to: out) == .error { throw CheckError(message: "renderOffline 失败") }
             let data = out.floatChannelData!
+            peakL.append((0..<Int(out.frameLength)).map { Double(data[0][$0]) })
+            peakR.append((0..<Int(out.frameLength)).map { Double(data[1][$0]) })
             for i in 0..<Int(out.frameLength) { ll += Double(data[0][i]) * Double(data[0][i]); rr += Double(data[1][i]) * Double(data[1][i]) }
             rendered += Int(out.frameLength)
         }
-        return ll + rr > 0 ? 100 * ll / (ll + rr) : 50
+        let peak = DSPProcessor.decibels(max(peakL.finishedPeak(), peakR.finishedPeak()))
+        print(String(format: "  HRTF 后真峰值估算 yaw %+.0f°: %.2f dBTP", yaw, peak))
+        try expect(ll+rr > 0, "HRTF 输出静音")
+        return 100 * ll / (ll + rr)
     }
     let leftAtZero = try measure(yaw: 0), leftAtPlus = try measure(yaw: 45), leftAtMinus = try measure(yaw: -45)
     renderer.stop(); engine.stop()

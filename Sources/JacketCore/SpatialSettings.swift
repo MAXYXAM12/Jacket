@@ -8,14 +8,20 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
     case directStereo
     case speakerNatural
     case ambienceBed
+    case stereoMonitor
+    case crossfeed
+    case adaptive
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
         case .msThree: return "M/S 三路"
-        case .directStereo: return "L/R 直放两路"
-        case .speakerNatural: return "自然音箱"
+        case .directStereo: return "虚拟音箱 Room"
+        case .stereoMonitor: return "虚拟音箱 Monitor"
+        case .crossfeed: return "独立 Crossfeed"
+        case .adaptive: return "自适应空间增强（实验）"
+        case .speakerNatural: return "自然音箱（旧版）"
         case .ambienceBed: return "立体声环境床"
         }
     }
@@ -23,17 +29,22 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
     public var detail: String {
         switch self {
         case .msThree: return "中置 M 在正前，侧声道 S 在 ±方位角；支持分频段侧声道控制"
-        case .directStereo: return "左右声道直接作为 ±方位角两个点声源，染色较少"
+        case .directStereo: return "左右声道作为双点声源，可加入房间反射与晚混响"
+        case .stereoMonitor: return "双点声源 HRTF，不添加房间混响或额外 Crossfeed"
+        case .crossfeed: return "仅低通延迟交叉混入与中央声像增益补偿，不经过 HRTF"
+        case .adaptive: return "时频域 Primary–Ambient 估计；主要成分经左右点源渲染，残余经世界坐标环境床渲染"
         case .speakerNatural: return "±32° 虚拟音箱，加入延迟、低通 Crossfeed，空间化更温和"
         case .ambienceBed: return "原立体声整体作为环境床渲染并随头旋转"
         }
     }
 
+    public var usesHeadTracking: Bool { self != .crossfeed }
+
     public var sourceCount: Int {
         switch self {
         case .msThree: return 3
-        case .directStereo, .speakerNatural: return 2
-        case .ambienceBed: return 0
+        case .directStereo, .speakerNatural, .stereoMonitor, .adaptive: return 2
+        case .ambienceBed, .crossfeed: return 0
         }
     }
 }
@@ -92,6 +103,7 @@ public enum SpatialReverbPreset: String, CaseIterable, Codable, Identifiable, Se
 public struct SpatialSettings: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var layout: SpatialLayout
+    public var adaptiveAmbientBlend: Double
 
     public var sideAzimuthDeg: Double
     public var centerElevationMeters: Double
@@ -156,6 +168,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public init() {
         enabled = false
         layout = .msThree
+        adaptiveAmbientBlend = 0.5
         sideAzimuthDeg = 55
         centerElevationMeters = 0
         sideElevationMeters = 0
@@ -212,7 +225,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, layout, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
+        case enabled, layout, adaptiveAmbientBlend, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
         case speakerRadiusMeters, centerDistanceFactor, sideDistanceFactor
         case centerGain, sideGain, hfSoftenEnabled, hfSoftenFcHz, hfSoftenDb
         case bassMonoEnabled, bassMonoHz, sideMidCrossoverHz, sideLowGainDb
@@ -232,6 +245,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
         layout = try c.decodeIfPresent(SpatialLayout.self, forKey: .layout) ?? layout
+        adaptiveAmbientBlend = try c.decodeIfPresent(Double.self, forKey: .adaptiveAmbientBlend) ?? adaptiveAmbientBlend
         sideAzimuthDeg = try c.decodeIfPresent(Double.self, forKey: .sideAzimuthDeg) ?? sideAzimuthDeg
         centerElevationMeters = try c.decodeIfPresent(Double.self, forKey: .centerElevationMeters) ?? centerElevationMeters
         sideElevationMeters = try c.decodeIfPresent(Double.self, forKey: .sideElevationMeters) ?? sideElevationMeters
@@ -294,6 +308,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     }
 
     public mutating func normalize() {
+        adaptiveAmbientBlend = clamp(adaptiveAmbientBlend, 0, 1)
         sideAzimuthDeg = clamp(sideAzimuthDeg, 0, 90)
         centerElevationMeters = clamp(centerElevationMeters, -1, 1)
         sideElevationMeters = clamp(sideElevationMeters, -1, 1)
@@ -349,6 +364,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
 public struct SpatialPrepConfig: Equatable, Sendable {
     public var layout: SpatialLayout
+    public var adaptiveAmbientBlend: Double
     public var centerGain: Double
     public var sideGain: Double
     public var hfSoftenEnabled: Bool
@@ -377,6 +393,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
 
     public init(
         layout: SpatialLayout = .msThree,
+        adaptiveAmbientBlend: Double = 0.5,
         centerGain: Double = 0.95,
         sideGain: Double = 1.35,
         hfSoftenEnabled: Bool = true,
@@ -404,6 +421,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         sideReverbBlend: Double = 0.30
     ) {
         self.layout = layout
+        self.adaptiveAmbientBlend = adaptiveAmbientBlend
         self.centerGain = centerGain
         self.sideGain = sideGain
         self.hfSoftenEnabled = hfSoftenEnabled
@@ -434,6 +452,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public init(settings: SpatialSettings) {
         self.init(
             layout: settings.layout,
+            adaptiveAmbientBlend: settings.adaptiveAmbientBlend,
             centerGain: settings.centerGain,
             sideGain: settings.sideGain,
             hfSoftenEnabled: settings.hfSoftenEnabled,
@@ -449,7 +468,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             naturalCrossfeedDb: settings.naturalCrossfeedDb,
             naturalDelayMs: settings.naturalDelayMs,
             naturalCutoffHz: settings.naturalCutoffHz,
-            roomEnabled: settings.erEnabled,
+            roomEnabled: settings.erEnabled && settings.layout != .stereoMonitor && settings.layout != .crossfeed && settings.layout != .adaptive,
             roomPreset: settings.erPreset,
             earlyDelayMs: settings.earlyDelayMs,
             earlyLevelDb: settings.earlyLevelDb,

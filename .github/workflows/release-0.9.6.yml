@@ -1,0 +1,79 @@
+name: Publish Jacket 0.9.6 Demo
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-0.9.6.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jacket-release-v0.9.6
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check version and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" = 0.9.6
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" = 41
+          if gh release view v0.9.6 >/dev/null 2>&1; then
+            echo 'Release v0.9.6 already exists; not replacing it.' >&2
+            exit 1
+          fi
+          swift --version
+          xcodebuild -version
+      - name: Build and package
+        run: zsh Scripts/package.sh
+      - name: Run DSP regression checks
+        run: |
+          set -euo pipefail
+          BIN_DIR="$(swift build --disable-sandbox -c release --arch arm64 --show-bin-path)"
+          "$BIN_DIR/JacketChecks" --spatial-dsp
+          "$BIN_DIR/JacketChecks" --dsp-only
+      - name: Verify package and checksum
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict --verbose=2 dist/Jacket.app
+          lipo -verify_arch arm64 dist/Jacket.app/Contents/MacOS/Jacket
+          plutil -lint dist/Jacket.app/Contents/Info.plist
+          hdiutil verify dist/Jacket-0.9.6-Demo.dmg
+          (cd dist; shasum -a 256 Jacket-0.9.6-Demo.dmg > Jacket-0.9.6-Demo.dmg.sha256)
+      - name: Publish Demo pre-release with DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'NOTES'
+          ## 空间音频 P0/P1 — Jacket 0.9.6 Demo (build 41)
+
+          - 独立 Crossfeed、Monitor/Room 虚拟音箱模式与实验性 Primary–Ambient 自适应增强。
+          - FIR 真峰值估计、静态空间余量、分数延迟与房间处理修正。
+          - 新增流式 M/S、HRIR FIR、镜像声源、FDN 和双耳指标参考实现；部分尚未接入生产播放链。
+          - P2/P3（耳机 EQ、个性化 HRTF、多声道上混）未纳入此版本。
+
+          **系统要求:** Apple Silicon (arm64)，macOS 14.2 或更高版本。
+
+          **验证:** arm64 Release 构建、空间 DSP 与 DSP-only 回归、App ad-hoc 签名及 DMG 完整性验证通过。未验证真实硬件播放、系统 HRTF 输出、摄像头或运动传感器。尚无最终双耳真峰值硬限制。
+
+          本版本为 Demo/Pre-release；未使用 Apple Developer ID 签名或公证。安装请下载 DMG，并将 Jacket.app 拖入“应用程序”。详细状态参见 Docs/SpatialRoadmap.md。
+          NOTES
+          gh release create v0.9.6 \
+            dist/Jacket-0.9.6-Demo.dmg dist/Jacket-0.9.6-Demo.dmg.sha256 \
+            --target "$GITHUB_SHA" --title "Jacket 0.9.6 Demo" \
+            --prerelease --notes-file release-notes.md
