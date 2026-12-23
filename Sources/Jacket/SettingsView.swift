@@ -30,7 +30,9 @@ struct BasicSettingsView: View {
             spec.interpolation.rawValue,
             String(spec.passbandEdgeHz),
             String(spec.stopbandAttenuationDb),
-            String(spec.passbandRippleDb)
+            String(spec.passbandRippleDb),
+            String(player.effectiveUpsamplingFactor),
+            String(player.upsamplingEnabled)
         ].joined(separator: "-")
     }
 
@@ -151,15 +153,17 @@ struct BasicSettingsView: View {
 
             if player.upsamplingEnabled {
                 Picker("输出采样率", selection: Binding(
-                    get: { player.upsamplingFactor },
+                    get: { player.effectiveUpsamplingFactor },
                     set: { player.upsamplingFactor = $0 }
                 )) {
                     Text("88.2 / 96 kHz（2×）").tag(2)
-                    Text("176.4 / 192 kHz（4×）").tag(4)
+                    if spec.supportsFourTimes { Text("176.4 / 192 kHz（4×）").tag(4) }
                 }
                 .pickerStyle(.menu)
 
-                Text("始终按源时钟族做整数倍升频：44.1→88.2/176.4、48→96/192 kHz；设备不支持时自动回落到可用速率。")
+                Text(spec.supportsFourTimes
+                     ? "按源时钟族整数倍升频，设备不支持目标时尝试回落到同族较低采样率。"
+                     : "当前滤波器结构仅支持 2×；更换回支持 4× 的算法后恢复所选倍率偏好。")
                     .font(.system(size: 9))
                     .foregroundStyle(JacketTheme.tertiaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -173,6 +177,7 @@ struct BasicSettingsView: View {
                 .pickerStyle(.menu)
             }
 
+            if spec.interpolation == .polyphaseSinc {
             parameterRow("设计方法", note: spec.designMethod.summary) {
                 Picker("设计方法", selection: binding(\.designMethod)) {
                     ForEach(DesignMethod.allCases) { method in
@@ -186,7 +191,7 @@ struct BasicSettingsView: View {
                 "相位类型",
                 note: spec.designMethod.locksPhase
                     ? "半带结构要求线性相位，因此固定"
-                    : "线性相位无前振铃；混合/最小相位把能量前移，代价是深阻带零点",
+                    : "线性相位保持恒定群延迟（脉冲可有前后振铃）；混合/最小相位减少前振铃，实测阻带可能变差",
                 locked: spec.designMethod.locksPhase,
                 lockedValue: "Linear Phase"
             ) {
@@ -256,11 +261,18 @@ struct BasicSettingsView: View {
 
             derivedBlock
             measurementBlock
+            } else {
+                Text("短插值用于对照实验；窗函数、相位、通带与阻带目标不参与其设计。")
+                    .font(.caption).foregroundStyle(JacketTheme.secondaryText)
+                measurementBlock
             }
+            }
+            Button("将 DSP 设置应用到当前曲目") { player.applyDSPSettingsToCurrentTrack() }
+                .disabled(player.currentTrack == nil)
         } header: {
             Label("升频滤波", systemImage: "slider.horizontal.3")
         } footer: {
-            Text("设计方法、相位、通带与阻带共同决定内核；β、抽头数与群延迟由程序求解，并用实际系数复核。带锁的项由所选方法决定，不能单独修改。选择在下一首载入时生效。")
+            Text("设计方法、相位、通带与阻带共同决定内核；β、抽头数与群延迟由程序求解，并用实际系数复核。带锁的项由所选方法决定，不能单独修改。参数默认在下一次载入时生效；也可重新准备当前曲目，保留播放位置和播放状态。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .multilineTextAlignment(.leading)
@@ -314,9 +326,7 @@ struct BasicSettingsView: View {
 
     private var derivedBlock: some View {
         let taps = response?.tapsPerPhase ?? solution.tapsPerPhase
-        let groupDelayMs = response == nil
-            ? solution.groupDelayMs
-            : (Double(taps - 1) / 2) / 44_100 * 1000
+        let groupDelayMs = response?.groupDelayMs(at: 1000) ?? solution.groupDelayMs
         let windowName = spec.designMethod == .equiripple ? "优化方式" : "Kaiser β"
         let windowValue: String
         let windowDetail: String
@@ -361,8 +371,8 @@ struct BasicSettingsView: View {
                 )
                 derivedCell(
                     "过采样倍率",
-                    spec.designMethod == .halfband ? "2×（半带）" : "2×",
-                    "多相 2 相"
+                    "\(player.effectiveUpsamplingFactor)×",
+                    "多相 \(player.effectiveUpsamplingFactor) 相"
                 )
             }
         }
@@ -388,11 +398,11 @@ struct BasicSettingsView: View {
     private var measurementBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                sectionDivider("实测 · 按实际系数 · 44.1→88.2 kHz")
+                sectionDivider("实测 · 44.1→\((44.1 * Double(player.effectiveUpsamplingFactor)).formatted(.number.precision(.fractionLength(1)))) kHz（参考设计）")
                 if isMeasuring {
                     ProgressView().controlSize(.mini).scaleEffect(0.8)
                 }
-                if let response, !isMeasuring {
+                if let response, !isMeasuring, spec.interpolation == .polyphaseSinc {
                     let outcome = verdict(for: response)
                     StatusPill(tone: outcome.tone, text: outcome.text)
                 }
@@ -404,8 +414,8 @@ struct BasicSettingsView: View {
                         title: "通带最大偏差",
                         value: formatDeviation(response.passbandMaxDeviationDb),
                         unit: "dB",
-                        target: String(format: "≤ %.3f", spec.passbandRippleDb),
-                        passed: response.passbandMaxDeviationDb <= spec.passbandRippleDb + 0.001
+                        target: spec.interpolation == .polyphaseSinc && !spec.designMethod.locksPassbandRipple ? String(format: "≤ %.3f", spec.passbandRippleDb) : "参考值",
+                        passed: spec.interpolation != .polyphaseSinc || spec.designMethod.locksPassbandRipple || response.passbandMaxDeviationDb <= spec.passbandRippleDb + 0.001
                     )
                     ResponseMetric(
                         title: "通带峰峰值",
@@ -418,14 +428,14 @@ struct BasicSettingsView: View {
                         title: "阻带最差",
                         value: String(format: "%.0f", response.worstStopbandDb),
                         unit: "dB",
-                        target: String(format: "≤ -%.0f", spec.stopbandAttenuationDb),
-                        passed: response.worstStopbandDb <= -spec.stopbandAttenuationDb + 0.001
+                        target: spec.interpolation == .polyphaseSinc ? String(format: "≤ -%.0f", spec.stopbandAttenuationDb) : "参考值",
+                        passed: spec.interpolation != .polyphaseSinc || response.worstStopbandDb <= -spec.stopbandAttenuationDb + 0.001
                     )
                     ResponseMetric(
                         title: "实测抽头",
                         value: "\(response.tapsPerPhase)",
                         unit: "/phase",
-                        target: "实际使用",
+                        target: "参考内核",
                         passed: true
                     )
                 }
@@ -443,8 +453,8 @@ struct BasicSettingsView: View {
                     }
             } else {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在用播放实际使用的系数绘制响应…")
+                    if isMeasuring { ProgressView().controlSize(.small) }
+                    Text(isMeasuring ? "正在计算参考内核响应…" : "暂无可用的参考内核响应")
                         .font(.system(size: 10))
                         .foregroundStyle(JacketTheme.secondaryText)
                 }
@@ -458,13 +468,13 @@ struct BasicSettingsView: View {
     private func verdict(for measurement: FilterResponseMeasurement) -> (tone: VerdictTone, text: String) {
         let passTarget = spec.passbandRippleDb
         let stopTarget = -spec.stopbandAttenuationDb
-        let passOK = measurement.passbandMaxDeviationDb <= passTarget + 0.001
+        let passOK = spec.designMethod.locksPassbandRipple || measurement.passbandMaxDeviationDb <= passTarget + 0.001
         let stopOK = measurement.worstStopbandDb <= stopTarget + 0.001
-        let passNear = measurement.passbandMaxDeviationDb <= passTarget + 1.0
+        let passNear = spec.designMethod.locksPassbandRipple || measurement.passbandMaxDeviationDb <= passTarget + 1.0
         let stopNear = measurement.worstStopbandDb <= stopTarget + 1.0
 
         if passOK && stopOK {
-            return (.ok, "通带与阻带均达标")
+            return (.ok, spec.designMethod.locksPassbandRipple ? "阻带达标 · 通带参考" : "通带与阻带均达标")
         }
         if passNear && stopNear {
             var gaps: [String] = []
@@ -474,10 +484,9 @@ struct BasicSettingsView: View {
             if !stopOK {
                 gaps.append(String(format: "阻带差 %.1f dB", measurement.worstStopbandDb - stopTarget))
             }
-            return (.warn, "设计容差内 · " + gaps.joined(separator: " · "))
+            return (.warn, "接近目标（未达标） · " + gaps.joined(separator: " · "))
         }
-        let reason = spec.phaseResponse == .linear ? "抽头不足" : "相位整形取舍"
-        return (.fail, "未达标 · \(reason)")
+        return (.fail, "未达到所选设计目标")
     }
 
     /// Ripple values are often far below 1e-5 dB; printing 0.00000 would look
@@ -503,7 +512,7 @@ struct BasicSettingsView: View {
 
     private var pipelineSection: some View {
         Section {
-            LabeledContent("当前路径") {
+            LabeledContent("所选 DSP 路径") {
                 Text(pipelineDescription)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(JacketTheme.accent)
@@ -520,12 +529,12 @@ struct BasicSettingsView: View {
                     .font(.system(size: 10, design: .monospaced))
             }
             LabeledContent("内存策略") {
-                Text("分块流式解码与滤波 · 只保留最终 Float32 缓冲")
+                Text(player.spatialSettings.enabled ? "分块升频 · 整曲空间预处理及缓冲" : "分块解码与滤波 · 保留最终 Float32 缓冲")
                     .font(.system(size: 10, design: .monospaced))
             }
-            if let response {
-                LabeledContent("当前内核") {
-                    Text("\(spec.designMethod.shortName) · \(spec.phaseResponse.rawValue) · \(response.tapsPerPhase) taps/phase")
+            if player.upsamplingEnabled, let response {
+                LabeledContent("参考设计内核") {
+                    Text("\(spec.interpolation == .polyphaseSinc ? spec.designMethod.shortName : spec.interpolation.rawValue) · \(response.tapsPerPhase) taps/phase")
                         .font(.system(size: 10, design: .monospaced))
                 }
             }
@@ -539,10 +548,14 @@ struct BasicSettingsView: View {
             return "解码 → Float32 → 32-bit Float 输出"
         }
         var parts = ["解码 → Float64"]
-        if player.upsamplingEnabled { parts.append("\(player.upsamplingFactor)× 多相 FIR") }
+        if player.upsamplingEnabled { parts.append("\(player.effectiveUpsamplingFactor)× \(spec.interpolation == .polyphaseSinc ? "多相 FIR" : spec.interpolation.rawValue)") }
         if player.normalizationEnabled { parts.append("响度归一化") }
         if player.peakProtection && player.canUsePeakHeadroom { parts.append("输出余量") }
-        parts.append("唯一一次 Float32 → AUHAL")
+        parts.append("Float32")
+        if player.spatialSettings.enabled {
+            parts.append(player.spatialSettings.layout == .crossfeed ? "Crossfeed" : "空间预处理 / HRTF")
+        }
+        parts.append("Core Audio")
         return parts.joined(separator: " → ")
     }
 
@@ -552,19 +565,15 @@ struct BasicSettingsView: View {
         Section {
             HStack {
                 Toggle("输出余量衰减", isOn: Binding(
-                    get: { player.peakProtection && player.canUsePeakHeadroom },
+                    get: { player.peakProtection },
                     set: { player.peakProtection = $0 }
                 ))
-                .disabled(!player.canUsePeakHeadroom)
-                if !player.canUsePeakHeadroom {
-                    Text("内置输出固定 32-bit Float，无需此项")
-                        .font(.system(size: 9))
-                        .foregroundStyle(JacketTheme.tertiaryText)
-                }
+                Text("可选静态衰减")
+                    .font(.caption).foregroundStyle(JacketTheme.tertiaryText)
             }
 
             HStack {
-                Text("输出天花板")
+                Text("估算峰值目标")
                 Spacer()
                 TextField(
                     "天花板",
@@ -576,7 +585,7 @@ struct BasicSettingsView: View {
                 )
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 62)
-                .disabled(!player.canUsePeakHeadroom || !player.peakProtection)
+                .disabled(!player.peakProtection && !player.normalizationEnabled)
                 Text("dBTP")
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
@@ -584,7 +593,7 @@ struct BasicSettingsView: View {
 
             Toggle("音量归一化", isOn: $player.normalizationEnabled)
             HStack {
-                Text("目标响度")
+                Text("目标响度（仅衰减）")
                 Spacer()
                 TextField(
                     "目标响度",
@@ -601,10 +610,12 @@ struct BasicSettingsView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
             }
-            Text("按整曲 ITU-R BS.1770-4 积分响度在 Float64 域施加一次静态增益，再作唯一的 Float32 转换；增益受输出天花板约束，不插入压缩器或 Limiter。")
+            Text("按整曲积分响度与估算峰值决定静态衰减，不提升较安静的曲目、不插入 Limiter。Float32 格式并不保证后续硬件不会过载；HRTF 最终峰值尚无硬限制。参数随下次载入生效，也可立即重新处理。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
 
+            Button("将电平设置应用到当前曲目") { player.applyDSPSettingsToCurrentTrack() }
+                .disabled(player.currentTrack == nil)
             if let analysis = player.analysis {
                 LabeledContent("Sample Peak") {
                     Text(formatDecibels(analysis.samplePeakDb) + " dBFS")
@@ -763,7 +774,7 @@ struct BasicSettingsView: View {
 
     private var aboutSection: some View {
         Section {
-            Text("启用任一 DSP 阶段时峰值监测随流运行；dBTP 为 4 倍线性插值估算，LUFS 按 ITU-R BS.1770-4 作 K 加权、400 ms 分块 75% 重叠与双门限积分。内置端点在全部 DSP 关闭时走 Float32 直通，不再做 Float64 中间转换。等波纹设计用迭代重加权最小二乘求解 Chebyshev 目标；混合/最小相位由实倒谱法生成，有限长 FIR 无法保持线性相位的深阻带零点，因此其实测阻带会低于标称值，图表如实显示。")
+            Text("启用任一 DSP 阶段时峰值监测随流运行；dBTP 为四相窗化 sinc FIR 估算，LUFS 按 ITU-R BS.1770-4 作 K 加权、400 ms 分块 75% 重叠与双门限积分。内置端点在全部 DSP 关闭时走 Float32 直通，不再做 Float64 中间转换。等波纹设计用迭代重加权最小二乘求解 Chebyshev 目标；混合/最小相位由实倒谱法生成，有限长 FIR 无法保持线性相位的深阻带零点，因此其实测阻带会低于标称值，图表如实显示。")
                 .font(.system(size: 10))
                 .foregroundStyle(JacketTheme.secondaryText)
                 .lineSpacing(3)
@@ -775,16 +786,21 @@ struct BasicSettingsView: View {
     private func measure() async {
         measureToken += 1
         let token = measureToken
+        guard player.upsamplingEnabled else { response = nil; isMeasuring = false; return }
         isMeasuring = true
         let spec = player.designSpec
+        let rate = 44_100.0 * Double(player.effectiveUpsamplingFactor)
+        // Debounce typing and selection changes before starting numerical work.
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled, token == measureToken else { return }
         let measured = await Task.detached(priority: .userInitiated) { () -> FilterResponseMeasurement? in
             FilterDesign.verifiedKernel(
                 inputRate: 44_100,
-                outputRate: 88_200,
+                outputRate: rate,
                 spec: spec
             ).measurement
         }.value
-        guard token == measureToken else { return }
+        guard !Task.isCancelled, token == measureToken else { return }
         response = measured
         isMeasuring = false
     }

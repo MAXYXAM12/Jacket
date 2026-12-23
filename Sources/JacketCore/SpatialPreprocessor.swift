@@ -42,19 +42,29 @@ public enum SpatialPreprocessor {
             guard let (leftBuffer, primaryL) = makeMono(),
                   let (rightBuffer, primaryR) = makeMono(),
                   let ambient = AVAudioPCMBuffer(pcmFormat: stereo.format, frameCapacity: stereo.frameLength),
-                  let destination = ambient.floatChannelData,
-                  let processor = PrimaryAmbientProcessor(sampleRate: fs) else { return nil }
+                  let destination = ambient.floatChannelData else { return nil }
             ambient.frameLength = stereo.frameLength
-            guard processor.process(left: source[0], right: source[1],
-                primaryLeft: primaryL, primaryRight: primaryR,
-                ambientLeft: destination[0], ambientRight: destination[1],
-                frameCount: frames, isCancelled: isCancelled) else { return nil }
             let amount = Float(min(max(config.adaptiveAmbientBlend, 0), 1))
-            for i in 0..<frames {
-                destination[0][i] *= amount
-                destination[1][i] *= amount
-                primaryL[i] = source[0][i] - destination[0][i]
-                primaryR[i] = source[1][i] - destination[1][i]
+            if amount == 0 {
+                // No decomposition at zero blend. Two direct point sources
+                // plus a silent bed, without a redundant whole-track STFT.
+                for i in 0..<frames {
+                    if i % 16384 == 0 && isCancelled() { return nil }
+                    primaryL[i] = source[0][i]; primaryR[i] = source[1][i]
+                    destination[0][i] = 0; destination[1][i] = 0
+                }
+            } else {
+                guard let processor = PrimaryAmbientProcessor(sampleRate: fs),
+                      processor.process(left: source[0], right: source[1],
+                        primaryLeft: primaryL, primaryRight: primaryR,
+                        ambientLeft: destination[0], ambientRight: destination[1],
+                        frameCount: frames, isCancelled: isCancelled) else { return nil }
+                for i in 0..<frames {
+                    destination[0][i] *= amount
+                    destination[1][i] *= amount
+                    primaryL[i] = source[0][i] - destination[0][i]
+                    primaryR[i] = source[1][i] - destination[1][i]
+                }
             }
             return SpatialChannels(layout: .adaptive, buffers: [leftBuffer, rightBuffer],
                                    monoFormat: monoFormat, stereoBuffer: ambient)

@@ -12,9 +12,9 @@
   &nbsp;|&nbsp; <a href="https://github.com/MAXYXAM12/Jacket/issues">Issues</a>
 </p>
 
-**Current version: 0.9.6 Demo (build 41)** · Apple Silicon · macOS 14.2+
+**Current version: 0.9.7 Demo (build 42)** · Apple Silicon · macOS 14.2+
 
-[Download Jacket 0.9.6 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.9.6/Jacket-0.9.6-Demo.dmg) · [Release notes and SHA-256 checksum](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.9.6)
+[Download Jacket 0.9.7 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.9.7/Jacket-0.9.7-Demo.dmg) · [Release notes and SHA-256 checksum](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.9.7)
 
 ## 1. About Jacket
 
@@ -36,7 +36,7 @@ Processing is not intended to be mandatory for all music. Upsampling, spatial en
 
 ### 2.1 Sample-rate conversion and numerical signal path
 
-Jacket aims to preserve the source sample-rate family. Common 2× upsampling paths are **44.1 → 88.2 kHz** and **48 → 96 kHz**; tracks at other sample rates can retain their native rate rather than being forced to 96 kHz.
+Jacket aims to preserve the source sample-rate family. Common upsampling paths are **44.1 → 88.2 / 176.4 kHz** and **48 → 96 / 192 kHz**; halfband, equiripple, and phase shaping are limited to 2× in the current implementation, and the UI enforces this; tracks at other sample rates can retain their native rate rather than being forced to 96 kHz.
 
 The regular local DSP path uses block-based Float64 processing and FIR accumulation, followed by peak analysis, optional static gain, and conversion to Float32 for the macOS audio engine. A direct Float32 playback path is also available when no DSP is required and its conditions are met. Float64 is an internal computational precision, not a claim about the effective resolution of the DAC or the entire physical audio system.
 
@@ -55,7 +55,7 @@ Depending on the selected design method, users can configure:
 ### 2.3 Dynamic range and peak analysis
 
 - Sample peak, FIR-based true-peak estimation, RMS, LUFS, crest factor, and waveform analysis.
-- Optional loudness normalization and static gain management based on peak estimation, rather than a compressor or limiter inserted by default.
+- Optional attenuation-only loudness normalization and static gain management based on peak estimation, rather than a compressor or limiter inserted by default.
 - Optional static headroom management after spatial preparation. This does not provide a strict true-peak ceiling at the final dynamic HRTF output.
 
 ## 3. Spatial audio: Stereo-to-Binaural Enhancement
@@ -67,13 +67,12 @@ Jacket's spatial audio is primarily designed for ordinary two-channel PCM music 
 | Mode | Approach |
 | --- | --- |
 | **Standalone Crossfeed** | Low-pass, fractional-delay cross-channel mixing with center-image gain compensation to reduce total channel isolation on headphones; no HRTF or additional room processing. |
-| **Virtual Speakers — Monitor** | Two virtual L/R point sources rendered through HRTF, without added room reverberation or Crossfeed. |
-| **Virtual Speakers — Room** | L/R virtual speakers with optional early reflections and late reverberation. |
+| **Virtual Speakers** | Two virtual L/R HRTF point sources; room off for Monitor, room on for Room. No cascaded Crossfeed. |
 | **Three-source M/S** | Splits stereo into Mid and Side components, mapped to center and lateral sources, with four-band Side gain control. |
 | **Stereo Ambience Bed** | Renders the original stereo signal as an ambience bed that responds to changes in head orientation. |
 | **Adaptive Enhancement (experimental)** | Time-frequency Primary–Ambient analysis estimates primary and residual components, rendering them through frontal point sources and an ambience bed respectively. |
 
-The legacy Natural Speaker mode remains available for compatibility.
+Legacy Natural Speaker is retained only for existing configurations. Old Monitor settings migrate to Virtual Speakers with room disabled. The settings now show only relevant controls; offline preparation requires explicit Apply, while geometry and pose controls remain live when no unapplied edits are pending. New configurations use a fixed frontal listener instead of automatically enabling the camera.
 
 ### 3.2 Adjustable spatial cues and room acoustics
 
@@ -89,9 +88,9 @@ Jacket can dynamically update listener orientation using Vision-based facial pos
 
 ### 3.4 Research and engineering status
 
-The 0.9.6 Demo also includes standalone reference implementations for block-based M/S and room processing, directional HRIR FIR convolution, image-source geometry, diffuse FDN reverberation, and binaural metrics including ITD, ILD, IACC, and DRR. Some are not yet integrated into the actual playback path; no measured HRIR dataset or SOFA importer is bundled.
+The 0.9.7 Demo also includes standalone reference implementations for block-based M/S and room processing, directional HRIR FIR convolution, image-source geometry, diffuse FDN reverberation, and binaural metrics including ITD, ILD, IACC, and DRR. Some are not yet integrated into the actual playback path; no measured HRIR dataset or SOFA importer is bundled.
 
-See the [Spatial Roadmap](Docs/SpatialRoadmap.md) for implementation status, technical limitations, numerical validation, and future milestones. Headphone EQ, personalized HRTF, and multichannel upmixing (P2/P3) are not included in the 0.9.6 Demo.
+See the [Spatial Roadmap](Docs/SpatialRoadmap.md) for implementation status, technical limitations, numerical validation, and future milestones. Headphone EQ, personalized HRTF, and multichannel upmixing (P2/P3) are not included in the 0.9.7 Demo.
 
 ## 4. Music playback and macOS integration
 
@@ -137,7 +136,7 @@ Build the app and DMG:
 zsh Scripts/package.sh
 ```
 
-The outputs are `dist/Jacket.app` and `dist/Jacket-0.9.6-Demo.dmg`. The packaging script copies the license and third-party notices into the app's `Contents/Resources`.
+The outputs are `dist/Jacket.app` and `dist/Jacket-0.9.7-Demo.dmg`. The packaging script copies the license and third-party notices into the app's `Contents/Resources`.
 
 ### DSP regression checks
 
@@ -158,7 +157,7 @@ swift run JacketChecks --output
 
 Full checks also cover output devices and hardware volume. They may temporarily change device volume, attempt to acquire/release Hog Mode, and adjust sample rates for the test path. Run these only in an environment suitable for real audio-hardware testing; do not automatically run the full checks or hardware diagnostics in ordinary CI. Apple Music environment preparation, login, and shutdown also have external side effects.
 
-**0.9.6 release verification:** the arm64 Release build, both DSP-only regression suites, app signing verification, and DMG checksum verification passed. Real-world verification of DMG mounting, system HRTF, playback hardware, the camera, and motion sensors is still pending.
+**0.9.7 release verification:** the arm64 Release build, both DSP-only regression suites, app signing verification, and DMG checksum verification passed. Real-world verification of DMG mounting, system HRTF, playback hardware, the camera, and motion sensors is still pending.
 
 ## 7. Permissions, privacy, and external components
 

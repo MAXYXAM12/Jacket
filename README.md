@@ -12,9 +12,9 @@
   &nbsp;|&nbsp; <a href="https://github.com/MAXYXAM12/Jacket/issues">Issues</a>
 </p>
 
-**当前版本：0.9.6 Demo（build 41）** · Apple Silicon · macOS 14.2+
+**当前版本：0.9.7 Demo（build 42）** · Apple Silicon · macOS 14.2+
 
-[下载 Jacket 0.9.6 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.9.6/Jacket-0.9.6-Demo.dmg) · [版本说明与 SHA-256 校验文件](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.9.6)
+[下载 Jacket 0.9.7 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.9.7/Jacket-0.9.7-Demo.dmg) · [版本说明与 SHA-256 校验文件](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.9.7)
 
 ## 1. 关于 Jacket
 
@@ -36,7 +36,7 @@ Jacket 的目标不是默认强制对所有音乐进行处理。升频、空间�
 
 ### 2.1 采样率转换与数值链路
 
-Jacket 的升频策略以保持源采样率家族为原则。常见的两倍升频为 **44.1 → 88.2 kHz** 和 **48 → 96 kHz**；其他采样率的曲目可保留原生采样率，不必一律转换为 96 kHz。
+Jacket 的升频策略以保持源采样率家族为原则。常见升频为 **44.1 → 88.2 / 176.4 kHz** 和 **48 → 96 / 192 kHz**；其中 Halfband、Equiripple 和相位整形仅支持 2×，界面会限制实际倍率；其他采样率的曲目可保留原生采样率，不必一律转换为 96 kHz。
 
 本地常规 DSP 链路以 Float64 进行分块处理和 FIR 累加，在峰值分析及可选静态增益之后转换为 Float32，交由 macOS 音频引擎输出。无需 DSP 且满足条件时，也提供直接 Float32 播放路径。Float64 是内部计算精度，并不代表 DAC 的实际解析度或整个系统具有 64 bit 的有效动态范围。
 
@@ -55,7 +55,7 @@ Jacket 提供多相 sinc FIR、Halfband、参数化滤波器及固定预设，�
 ### 2.3 动态范围与峰值分析
 
 - Sample Peak、FIR 真峰值估计、RMS、LUFS、峰均比与波形分析。
-- 可选的响度归一化和基于峰值估计的静态增益调整，而不是默认插入动态压缩或限幅器。
+- 可选的仅衰减响度归一化和基于峰值估计的静态增益调整，而不是默认插入动态压缩或限幅器。
 - 空间处理后提供可选的静态余量管理。当前并非对动态 HRTF 最终双耳输出的严格真峰值限制。
 
 ## 3. 空间音频：Stereo-to-Binaural Enhancement
@@ -67,13 +67,12 @@ Jacket 的空间音频主要面向普通双声道 PCM 音乐与耳机：通过�
 | 模式 | 工作方式 |
 | --- | --- |
 | **独立 Crossfeed** | 通过低通、分数延迟与交叉混入减弱耳机左右声道完全隔离，并补偿中央声像电平；不使用 HRTF 或额外房间处理。 |
-| **虚拟音箱 Monitor** | 将 L/R 映射为两个虚拟点声源，以 HRTF 渲染；不额外添加房间混响或 Crossfeed。 |
-| **虚拟音箱 Room** | 基于 L/R 虚拟音箱，可加入早期反射与晚混响。 |
+| **虚拟双音箱** | L/R 映射为两个 HRTF 点声源；房间关闭为 Monitor，开启为 Room；不级联 Crossfeed。 |
 | **M/S 三路** | 将立体声拆分为 Mid 与 Side 成分，映射至中间及两侧，并提供四频段 Side 增益控制。 |
 | **立体声环境床** | 将原始立体声作为随头部姿态变化而渲染的环境床。 |
 | **自适应空间增强（实验）** | 使用时频域 Primary–Ambient 分析估计主要成分和残余环境成分，分别经前方点声源与环境床渲染。 |
 
-旧版自然音箱模式仍为兼容保留。
+旧版自然音箱仅为已有配置保留；旧 Monitor 自动迁移为虚拟双音箱（房间关闭）。设置按模式显示相关参数，整曲预处理改为显式应用；几何及头动参数在无待应用编辑时可实时调节。新配置默认固定正前方，不自动开启摄像头。
 
 ### 3.2 可调空间线索与房间声学
 
@@ -89,9 +88,9 @@ Jacket 可通过 Mac 前置摄像头的 Vision 人脸姿态估计，或兼容的
 
 ### 3.4 研究与工程状态
 
-0.9.6 Demo 还提供若干独立技术参考实现：分块 M/S 与房间处理、方向性 HRIR FIR 卷积、镜像声源、FDN 扩散混响以及 ITD、ILD、IACC、DRR 等双耳指标。部分尚未接入实际播放链，未内置测量型 HRIR 数据集或 SOFA 导入器。
+0.9.7 Demo 还提供若干独立技术参考实现：分块 M/S 与房间处理、方向性 HRIR FIR 卷积、镜像声源、FDN 扩散混响以及 ITD、ILD、IACC、DRR 等双耳指标。部分尚未接入实际播放链，未内置测量型 HRIR 数据集或 SOFA 导入器。
 
-完整的已实现范围、算法边界、数值验收和后续目标见 [Spatial Roadmap](Docs/SpatialRoadmap.md)。耳机 EQ、个性化 HRTF、多声道上混（P2/P3）不包含在 0.9.6 Demo 中。
+完整的已实现范围、算法边界、数值验收和后续目标见 [Spatial Roadmap](Docs/SpatialRoadmap.md)。耳机 EQ、个性化 HRTF、多声道上混（P2/P3）不包含在 0.9.7 Demo 中。
 
 ## 4. 播放器与 macOS 集成
 
@@ -137,7 +136,7 @@ zsh Scripts/run.sh
 zsh Scripts/package.sh
 ```
 
-输出位于 `dist/Jacket.app` 和 `dist/Jacket-0.9.6-Demo.dmg`。打包时会将许可证和第三方声明复制到 App 的 `Contents/Resources`。
+输出位于 `dist/Jacket.app` 和 `dist/Jacket-0.9.7-Demo.dmg`。打包时会将许可证和第三方声明复制到 App 的 `Contents/Resources`。
 
 ### DSP 回归检查
 
@@ -158,7 +157,7 @@ swift run JacketChecks --output
 
 完整检查还覆盖输出设备及硬件音量等功能，可能暂时写入设备音量、尝试获取/释放 Hog Mode，并按测试链路调整采样率。请仅在适合进行真实音频硬件测试的环境中运行，不要在普通 CI 中自动执行上述完整检查与硬件诊断。Apple Music 环境准备、登录与停止同样具有外部副作用。
 
-**0.9.6 发布验证：**arm64 Release 构建、两组 DSP-only 回归、App 签名与 DMG 校验和已通过。实际 DMG 挂载、系统 HRTF、音频硬件、摄像头和运动传感器尚未完成真实环境验证。
+**0.9.7 发布验证：**arm64 Release 构建、两组 DSP-only 回归、App 签名与 DMG 校验和已通过。实际 DMG 挂载、系统 HRTF、音频硬件、摄像头和运动传感器尚未完成真实环境验证。
 
 ## 7. 权限、隐私和外部组件
 

@@ -17,8 +17,8 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
     public var title: String {
         switch self {
         case .msThree: return "M/S 三路"
-        case .directStereo: return "虚拟音箱 Room"
-        case .stereoMonitor: return "虚拟音箱 Monitor"
+        case .directStereo: return "虚拟双音箱"
+        case .stereoMonitor: return "虚拟音箱 Monitor（旧版）"
         case .crossfeed: return "独立 Crossfeed"
         case .adaptive: return "自适应空间增强（实验）"
         case .speakerNatural: return "自然音箱（旧版）"
@@ -29,7 +29,7 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
     public var detail: String {
         switch self {
         case .msThree: return "中置 M 在正前，侧声道 S 在 ±方位角；支持分频段侧声道控制"
-        case .directStereo: return "左右声道作为双点声源，可加入房间反射与晚混响"
+        case .directStereo: return "左右 HRTF 点声源；关闭房间为 Monitor，打开房间为 Room"
         case .stereoMonitor: return "双点声源 HRTF，不添加房间混响或额外 Crossfeed"
         case .crossfeed: return "仅低通延迟交叉混入与中央声像增益补偿，不经过 HRTF"
         case .adaptive: return "时频域 Primary–Ambient 估计；主要成分经左右点源渲染，残余经世界坐标环境床渲染"
@@ -38,7 +38,16 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
         }
     }
 
+    /// Five distinct user-facing algorithms. Keep old enum values for saved
+    /// preferences and compatibility with the original DSP paths.
+    public static let selectableModes: [SpatialLayout] = [.crossfeed, .directStereo, .msThree, .ambienceBed, .adaptive]
+    public var isLegacy: Bool { self == .speakerNatural || self == .stereoMonitor }
     public var usesHeadTracking: Bool { self != .crossfeed }
+    public var hasPointSources: Bool { sourceCount > 0 }
+    public var supportsRoom: Bool {
+        self == .directStereo || self == .msThree || self == .ambienceBed || self == .speakerNatural
+    }
+    public var usesCrossfeed: Bool { self == .crossfeed || self == .speakerNatural }
 
     public var sourceCount: Int {
         switch self {
@@ -83,6 +92,12 @@ public enum SpatialReverbPreset: String, CaseIterable, Codable, Identifiable, Se
         case .mediumHall3: return "中厅 3"
         case .largeHall2: return "大厅 2"
         }
+    }
+
+    /// The room DSP uses scale only: aliases of equal scale are identical.
+    public static let selectableScales: [SpatialReverbPreset] = [.smallRoom, .mediumRoom, .largeRoom, .mediumHall, .largeHall, .cathedral]
+    public var canonical: SpatialReverbPreset {
+        Self.selectableScales.first { $0.roomScale == roomScale } ?? self
     }
 
     /// 自定义房间处理器的尺度：同时调整反射间距、 comb 延迟与 RT60。
@@ -210,7 +225,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         distanceReferenceMeters = 1.5
         distanceRolloffFactor = 1.0
         trackerSource = .visionCamera
-        trackingEnabled = true
+        trackingEnabled = false
         sensitivity = 1.0
         maxYawDeg = 60
         smoothing = 0.20
@@ -307,7 +322,16 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         }
     }
 
+    public var effectiveRoomEnabled: Bool { layout.supportsRoom && erEnabled }
+
+    /// Monitor and Room are the same L/R topology; preserve the exact dry
+    /// path for old Monitor settings. Legacy Natural remains audible as-is.
     public mutating func normalize() {
+        if layout == .stereoMonitor {
+            layout = .directStereo
+            erEnabled = false
+        }
+        erPreset = erPreset.canonical
         adaptiveAmbientBlend = clamp(adaptiveAmbientBlend, 0, 1)
         sideAzimuthDeg = clamp(sideAzimuthDeg, 0, 90)
         centerElevationMeters = clamp(centerElevationMeters, -1, 1)
@@ -352,6 +376,11 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         oneEuroBeta = clamp(oneEuroBeta, 0, 2)
         oneEuroDerivativeCutoff = clamp(oneEuroDerivativeCutoff, 0.05, 10)
         manualYawDeg = clamp(manualYawDeg, -180, 180)
+    }
+
+    public func requiresPreparation(comparedTo old: SpatialSettings) -> Bool {
+        if !enabled && !old.enabled { return false }
+        return enabled != old.enabled || SpatialPrepConfig(settings: self) != SpatialPrepConfig(settings: old)
     }
 
     private func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double {
@@ -449,35 +478,42 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         self.sideReverbBlend = sideReverbBlend
     }
 
+    /// Canonicalize inactive parameters so GUI edits to irrelevant controls
+    /// do not unnecessarily decode/render the current track again.
     public init(settings: SpatialSettings) {
+        let defaults = SpatialSettings()
+        let ms = settings.layout == .msThree
+        let cf = settings.layout.usesCrossfeed
+        let room = settings.effectiveRoomEnabled
+        let adaptive = settings.layout == .adaptive
         self.init(
             layout: settings.layout,
-            adaptiveAmbientBlend: settings.adaptiveAmbientBlend,
-            centerGain: settings.centerGain,
-            sideGain: settings.sideGain,
-            hfSoftenEnabled: settings.hfSoftenEnabled,
-            hfSoftenFcHz: settings.hfSoftenFcHz,
-            hfSoftenDb: settings.hfSoftenDb,
-            bassMonoEnabled: settings.bassMonoEnabled,
-            bassMonoHz: settings.bassMonoHz,
-            sideMidCrossoverHz: settings.sideMidCrossoverHz,
-            sideLowGainDb: settings.sideLowGainDb,
-            sideMidGainDb: settings.sideMidGainDb,
-            sideUpperMidGainDb: settings.sideUpperMidGainDb,
-            sideHighGainDb: settings.sideHighGainDb,
-            naturalCrossfeedDb: settings.naturalCrossfeedDb,
-            naturalDelayMs: settings.naturalDelayMs,
-            naturalCutoffHz: settings.naturalCutoffHz,
-            roomEnabled: settings.erEnabled && settings.layout != .stereoMonitor && settings.layout != .crossfeed && settings.layout != .adaptive,
-            roomPreset: settings.erPreset,
-            earlyDelayMs: settings.earlyDelayMs,
-            earlyLevelDb: settings.earlyLevelDb,
-            lateRt60Seconds: settings.lateRt60Seconds,
-            lateLevelDb: settings.lateLevelDb,
-            lateDampingHz: settings.lateDampingHz,
-            transientProtection: settings.transientProtection,
-            centerReverbBlend: settings.centerReverbBlend,
-            sideReverbBlend: settings.sideReverbBlend
+            adaptiveAmbientBlend: adaptive ? settings.adaptiveAmbientBlend : defaults.adaptiveAmbientBlend,
+            centerGain: ms ? settings.centerGain : defaults.centerGain,
+            sideGain: ms ? settings.sideGain : defaults.sideGain,
+            hfSoftenEnabled: defaults.hfSoftenEnabled,
+            hfSoftenFcHz: ms ? settings.hfSoftenFcHz : defaults.hfSoftenFcHz,
+            hfSoftenDb: defaults.hfSoftenDb,
+            bassMonoEnabled: ms ? settings.bassMonoEnabled : defaults.bassMonoEnabled,
+            bassMonoHz: ms ? settings.bassMonoHz : defaults.bassMonoHz,
+            sideMidCrossoverHz: ms ? settings.sideMidCrossoverHz : defaults.sideMidCrossoverHz,
+            sideLowGainDb: ms && !settings.bassMonoEnabled ? settings.sideLowGainDb : defaults.sideLowGainDb,
+            sideMidGainDb: ms ? settings.sideMidGainDb : defaults.sideMidGainDb,
+            sideUpperMidGainDb: ms ? settings.sideUpperMidGainDb : defaults.sideUpperMidGainDb,
+            sideHighGainDb: ms ? settings.sideHighGainDb : defaults.sideHighGainDb,
+            naturalCrossfeedDb: cf ? settings.naturalCrossfeedDb : defaults.naturalCrossfeedDb,
+            naturalDelayMs: cf ? settings.naturalDelayMs : defaults.naturalDelayMs,
+            naturalCutoffHz: cf ? settings.naturalCutoffHz : defaults.naturalCutoffHz,
+            roomEnabled: room,
+            roomPreset: room ? settings.erPreset.canonical : defaults.erPreset,
+            earlyDelayMs: room ? settings.earlyDelayMs : defaults.earlyDelayMs,
+            earlyLevelDb: room ? settings.earlyLevelDb : defaults.earlyLevelDb,
+            lateRt60Seconds: room ? settings.lateRt60Seconds : defaults.lateRt60Seconds,
+            lateLevelDb: room ? settings.lateLevelDb : defaults.lateLevelDb,
+            lateDampingHz: room ? settings.lateDampingHz : defaults.lateDampingHz,
+            transientProtection: room ? settings.transientProtection : defaults.transientProtection,
+            centerReverbBlend: room && ms ? settings.centerReverbBlend : defaults.centerReverbBlend,
+            sideReverbBlend: room ? settings.sideReverbBlend : defaults.sideReverbBlend
         )
     }
 }

@@ -121,6 +121,29 @@ public struct FilterDesignSpec: Codable, Equatable, Sendable {
         return designMethod == .halfband ? .halfband : .parametricKaiser
     }
 
+    /// The current Equiripple, halfband and phase-shaping implementations are
+    /// two-phase only. Short interpolation and linear Kaiser/Gaussian support 4×.
+    public var supportsFourTimes: Bool {
+        interpolation != .polyphaseSinc || (phaseResponse == .linear &&
+            (designMethod == .kaiser || designMethod == .gaussian))
+    }
+
+    public func effectiveUpsamplingFactor(_ requested: Int) -> Int {
+        requested == 4 && supportsFourTimes ? 4 : 2
+    }
+
+    /// A hardware-imposed non-2× conversion must not silently claim an
+    /// unsupported two-phase algorithm. Use a linear Kaiser general SRC.
+    public func compatibleWithConversion(inputRate: Double, outputRate: Double) -> FilterDesignSpec {
+        var copy = normalized()
+        if copy.interpolation == .polyphaseSinc && !copy.supportsFourTimes &&
+            abs(outputRate - inputRate * 2) > 0.5 {
+            copy.designMethod = .kaiser
+            copy.phaseResponse = .linear
+        }
+        return copy
+    }
+
     /// Enforces the constraints a method imposes on its own parameters, so the
     /// stored spec can never describe a combination the design cannot build.
     public mutating func normalize() {
@@ -475,7 +498,15 @@ public enum FilterDesign {
         outputRate: Double,
         spec: FilterDesignSpec
     ) -> (kernel: FilterKernel?, measurement: FilterResponseMeasurement?) {
-        let spec = spec.normalized()
+        let spec = spec.compatibleWithConversion(inputRate: inputRate, outputRate: outputRate)
+        if spec.interpolation != .polyphaseSinc {
+            guard let kernel = makeKernel(inputRate: inputRate, outputRate: outputRate, spec: spec) else {
+                return (nil, nil)
+            }
+            var reference = FilterDesignSpec.standard
+            reference.interpolation = spec.interpolation
+            return (kernel, measure(kernel: kernel, spec: reference))
+        }
         if spec.designMethod == .halfband {
             return verifiedHalfbandKernel(
                 inputRate: inputRate,
@@ -484,7 +515,7 @@ public enum FilterDesign {
             )
         }
         var taps = solve(spec: spec, inputRate: inputRate).tapsPerPhase
-        var lastMeasurement: FilterResponseMeasurement?
+        var lastResult: (FilterKernel, FilterResponseMeasurement)?
         // Longer kernels reduce the cyclic-boundary leakage of phase-shaped
         // responses, so the same verified-lengthening loop applies to all modes.
         let attempts = 6
@@ -514,20 +545,14 @@ public enum FilterDesign {
                     best = (kernel, measurement)
                 }
             }
-            if let best { lastMeasurement = best.1 }
+            if let best { lastResult = best }
             let grown = oddTapCount(Int(Double(taps) * 1.3) + 2)
             if grown <= taps { break }
             taps = grown
         }
         // Return the longest attempt even if the numerical target was not hit;
         // the measurement is always reported so the UI never shows untested numbers.
-        let kernel = makeKernel(
-            inputRate: inputRate,
-            outputRate: outputRate,
-            spec: spec,
-            tapsOverride: taps
-        )
-        return (kernel, lastMeasurement)
+        return (lastResult?.0, lastResult?.1)
     }
 
     // MARK: - Halfband (2x structural optimisation)
@@ -627,20 +652,20 @@ public enum FilterDesign {
     ) -> (kernel: FilterKernel?, measurement: FilterResponseMeasurement?) {
         var taps = solveHalfband(spec: spec, inputRate: inputRate).tapsPerPhase
         let stopEdge = max(1, inputRate) - min(spec.passbandEdgeHz, inputRate / 2 - 500)
-        var lastMeasurement: FilterResponseMeasurement?
+        var lastResult: (FilterKernel, FilterResponseMeasurement)?
         for _ in 0..<6 {
             guard let kernel = makeHalfbandKernel(
                 inputRate: inputRate,
                 outputRate: outputRate,
                 spec: spec,
                 tapsOverride: taps
-            ) else { return (nil, lastMeasurement) }
+            ) else { break }
             let measurement = measure(
                 kernel: kernel,
                 spec: spec,
                 stopbandEdgeHz: stopEdge
             )
-            lastMeasurement = measurement
+            lastResult = (kernel, measurement)
             if measurement.meets(spec) {
                 return (kernel, measurement)
             }
@@ -648,17 +673,12 @@ public enum FilterDesign {
             if grown <= taps { break }
             taps = grown
         }
-        return (makeHalfbandKernel(
-            inputRate: inputRate,
-            outputRate: outputRate,
-            spec: spec,
-            tapsOverride: taps
-        ), lastMeasurement)
+        return (lastResult?.0, lastResult?.1)
     }
 
-    /// Measures the real polyphase coefficients. The interleaved phases form
-    /// a single interpolation kernel at the output rate:
-    /// h[2t] = phase0[t], h[2t+1] = phase1[t], H(0) = 2 (zero-stuffing gain).
+    /// Measures the real polyphase coefficients in coefficient order (the
+    /// time-reverse of the renderer impulse), normalized by the phase count.
+    /// This describes the interpolation kernel, not device/pipeline latency.
     public static func measure(
         kernel: FilterKernel,
         spec: FilterDesignSpec,
@@ -671,16 +691,13 @@ public enum FilterDesign {
         let inputRate = Double(kernel.info.inputRate)
         let length = taps * phases
         var impulse = [Double](repeating: 0, count: length)
-        // render() aligns phase p to output sample 2t+p via
-        // distance = (tap - half + 1) - p/2. Interleaving therefore needs
-        // phase 1 shifted by one tap relative to phase 0; otherwise the two
-        // phases add in the stopband instead of cancelling.
+        // The renderer advances inputIndex at each full phase cycle. For
+        // an impulse the tap index decreases by one per cycle. Reverse that
+        // sequence to retain coefficient order, including all boundary taps.
         for phase in 0..<phases {
             for tap in 0..<taps {
-                let index = tap * phases + phase
-                let coefficientTap = tap + phase
-                guard index < length, coefficientTap < taps else { continue }
-                impulse[index] = kernel.coefficients[phase * taps + coefficientTap]
+                let index = tap * phases + (phases - 1 - phase)
+                impulse[index] = kernel.coefficients[phase * taps + tap]
             }
         }
 

@@ -394,8 +394,8 @@ private struct SidebarView: View {
                     .foregroundStyle(JacketTheme.tertiaryText)
                     .padding(.leading, 22)
                     .padding(.bottom, 8)
-                settingsEntry(title: "基础", page: "basic", icon: "slider.horizontal.3")
-                settingsEntry(title: "高级", page: "advanced", icon: "headphones")
+                settingsEntry(title: "播放与 DSP", page: "basic", icon: "slider.horizontal.3")
+                settingsEntry(title: "空间音频", page: "advanced", icon: "headphones")
             }
             .padding(.bottom, 14)
 

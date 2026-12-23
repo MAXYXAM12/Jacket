@@ -4,6 +4,80 @@ import JacketCore
 import simd
 
 func checkSpatialUpgrade() throws {
+    // One topology for Monitor/Room, old serialized presets still decode.
+    try expect(SpatialLayout.selectableModes.count == 5
+        && Set(SpatialLayout.selectableModes).count == 5
+        && SpatialLayout.selectableModes.allSatisfy { !$0.isLegacy }, "渲染模式清单重复")
+    var monitorMigration = try JSONDecoder().decode(SpatialSettings.self,
+        from: Data(#"{"enabled":true,"layout":"stereoMonitor","erEnabled":true,"sideAzimuthDeg":32,"trackingEnabled":true}"#.utf8))
+    monitorMigration.normalize()
+    try expect(monitorMigration.layout == .directStereo && !monitorMigration.erEnabled
+        && monitorMigration.enabled && monitorMigration.trackingEnabled
+        && monitorMigration.sideAzimuthDeg == 32, "Monitor 迁移须保留干声、几何与追踪")
+    var legacy = try JSONDecoder().decode(SpatialSettings.self,
+        from: Data(#"{"layout":"speakerNatural","erPreset":"plate","erEnabled":true}"#.utf8))
+    legacy.normalize()
+    try expect(legacy.layout == .speakerNatural && legacy.erPreset == .mediumRoom
+        && legacy.effectiveRoomEnabled, "旧自然音箱/房间别名兼容失败")
+    try expect(SpatialReverbPreset.selectableScales.count == 6
+        && Set(SpatialReverbPreset.selectableScales.map { $0.roomScale }).count == 6
+        && SpatialReverbPreset.allCases.allSatisfy { $0.canonical.roomScale == $0.roomScale },
+        "房间预设尺度去重不正确")
+    var clean = SpatialSettings()
+    try expect(!clean.trackingEnabled, "新设置不应默认启用摄像头")
+    clean.enabled = true; clean.layout = .directStereo; clean.erEnabled = false
+    var irrelevant = clean
+    irrelevant.sideAzimuthDeg = 30
+    irrelevant.naturalCrossfeedDb = -20
+    irrelevant.centerGain = 2
+    irrelevant.lateRt60Seconds = 3
+    irrelevant.trackingEnabled = true
+    try expect(!irrelevant.requiresPreparation(comparedTo: clean), "无效或实时参数不应重载整曲")
+    irrelevant.erEnabled = true
+    try expect(irrelevant.requiresPreparation(comparedTo: clean), "开启房间须重新准备")
+    var crossfeed = clean; crossfeed.layout = .crossfeed
+    var change = crossfeed; change.naturalDelayMs = 0.5
+    try expect(change.requiresPreparation(comparedTo: crossfeed), "有效 Crossfeed 参数须重新准备")
+    change = crossfeed; change.erEnabled = true; change.sideHighGainDb = -4
+    try expect(!change.requiresPreparation(comparedTo: crossfeed), "Crossfeed 不受 HRTF/房间/M-S 参数影响")
+    clean.enabled = false; irrelevant.enabled = false
+    try expect(!irrelevant.requiresPreparation(comparedTo: clean), "关闭时不应重载空间音频")
+    var design = FilterDesignSpec.standard
+    try expect(design.effectiveUpsamplingFactor(4) == 4, "Kaiser 线性相位应支持 4x")
+    for method in [DesignMethod.halfband, .equiripple] {
+        design.designMethod = method
+        try expect(design.effectiveUpsamplingFactor(4) == 2, "双相结构不应静默使用 4x")
+        let adapted = design.compatibleWithConversion(inputRate: 96_000, outputRate: 48_000)
+        try expect(adapted.designMethod == .kaiser && adapted.phaseResponse == .linear, "非 2x 转换后备算法错误")
+    }
+    design = .standard; design.phaseResponse = .minimum
+    try expect(design.effectiveUpsamplingFactor(4) == 2, "非线性相位仅支持 2x")
+    design.interpolation = .linear; design.designMethod = .halfband
+    let short = try require(FilterDesign.verifiedKernel(inputRate: 44_100, outputRate: 176_400, spec: design).kernel,
+                            "短插值不应被残留的 Halfband 设置锁死")
+    try expect(short.info.phaseCount == 4 && short.info.tapsPerPhase < 10, "4x 短插值内核错误")
+    // Cross-check the measured 4x response against the exact renderer
+    // indexing, rather than assuming the two-phase interleave also fits 4x.
+    let four = FilterDesign.verifiedKernel(inputRate: 44_100, outputRate: 176_400, spec: .standard)
+    let fourKernel = try require(four.kernel, "4x Kaiser 内核缺失")
+    let fourMeasurement = try require(four.measurement, "4x Kaiser 响应缺失")
+    try expect(fourKernel.info.tapsPerPhase == fourMeasurement.tapsPerPhase, "验证结果与返回系数不一致")
+    let taps = fourKernel.info.tapsPerPhase
+    let renderedImpulse = (0..<(taps * 4)).map { n in
+        fourKernel.coefficients[(n % 4) * taps + (taps - 1 - n / 4)]
+    }
+    for k in stride(from: 0, to: fourMeasurement.frequenciesHz.count, by: 37) {
+        let omega = 2 * Double.pi * fourMeasurement.frequenciesHz[k] / 176_400
+        var re = 0.0; var im = 0.0
+        for n in renderedImpulse.indices {
+            re += renderedImpulse[n] * cos(omega * Double(n))
+            im += renderedImpulse[n] * sin(omega * Double(n))
+        }
+        let expected = pow(10, fourMeasurement.magnitudeDb[k] / 20)
+        try expect(abs(hypot(re, im) / 4 - expected) < 1e-9, "4x 响应与真实渲染系数不符")
+    }
+    print("PASS  Settings: five modes, Monitor migration, room scale aliases, relevant preparation, factor compatibility")
+
     let signal = (0..<4096).map { i -> Double in
         let fade = min(1.0, Double(min(i, 4095-i)) / 128)
         return fade * sin(.pi * Double(i) / 2 + .pi / 4)
@@ -65,11 +139,25 @@ func checkSpatialUpgrade() throws {
     settings.layout = .stereoMonitor
     let monitor = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "Monitor 失败")
     try expect(monitor.buffers[0].floatChannelData![0][1000] == l[1000], "Monitor 不应加入房间")
+    settings.layout = .directStereo; settings.erEnabled = false
+    let unified = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "虚拟双音箱干声失败")
+    for channel in 0..<2 {
+        let a = monitor.buffers[channel].floatChannelData![0]
+        let b = unified.buffers[channel].floatChannelData![0]
+        try expect((0..<n).allSatisfy { a[$0] == b[$0] }, "Monitor 与统一模式关闭房间应完全相等")
+    }
     settings.layout = .crossfeed
     let cross = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "Crossfeed 失败")
     try expect(cross.stereoBuffer != nil && cross.buffers.isEmpty, "独立 Crossfeed 不应创建 HRTF 点源")
 
-    settings.layout = .adaptive; settings.adaptiveAmbientBlend = 1
+    settings.layout = .adaptive; settings.adaptiveAmbientBlend = 0
+    let dryAdaptive = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "Adaptive 零分解失败")
+    for ch in 0..<2 {
+        let p = dryAdaptive.buffers[ch].floatChannelData![0]
+        let a = dryAdaptive.stereoBuffer!.floatChannelData![ch]
+        try expect((0..<n).allSatisfy { p[$0] == data[ch][$0] && a[$0] == 0 }, "Adaptive 0 必须保留双点源并跳过分解")
+    }
+    settings.adaptiveAmbientBlend = 1
     for i in 0..<n { data[1][i] = 0 }
     let hardPan = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "Primary/Ambient 失败")
     let pL = hardPan.buffers[0].floatChannelData![0], pR = hardPan.buffers[1].floatChannelData![0]

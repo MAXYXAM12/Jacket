@@ -11,6 +11,9 @@ struct FilterResponseView: View {
     private var passEdge: Double { measurement.passbandEdgeHz }
     private var stopEdge: Double { measurement.stopbandEdgeHz }
 
+    private var hasTargets: Bool { spec.interpolation == .polyphaseSinc }
+    private var hasPassbandTarget: Bool { hasTargets && !spec.designMethod.locksPassbandRipple }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(
@@ -25,7 +28,7 @@ struct FilterResponseView: View {
                 groupDelayPlot
                 impulsePlot
             }
-            Text("四个图都由播放器实际使用的多相系数计算；阻带指标取整个阻带的最差点，不是单个频点。")
+            Text("图表基于参考转换的真实多相系数；冲激按系数顺序绘制，群延迟不代表设备端到端延迟。阻带为采样网格内的最差点。")
                 .font(.system(size: 8))
                 .foregroundStyle(JacketTheme.tertiaryText)
         }
@@ -46,8 +49,8 @@ struct FilterResponseView: View {
         }
         return ResponsePlot(
             title: "幅频响应 · 全频段",
-            caption: String(format: "阻带最差 %.0f dB @ %.1f kHz · 目标 %.0f dB",
-                            worst, worstHz / 1000, -spec.stopbandAttenuationDb),
+            caption: hasTargets ? String(format: "阻带最差 %.0f dB @ %.1f kHz · 目标 %.0f dB",
+                            worst, worstHz / 1000, -spec.stopbandAttenuationDb) : String(format: "参考阻带最差 %.0f dB @ %.1f kHz", worst, worstHz / 1000),
             spec: PlotSpec(
                 xs: freqs,
                 ys: mags,
@@ -59,7 +62,7 @@ struct FilterResponseView: View {
                     (passEdge, JacketTheme.accent),
                     (stopEdge, JacketTheme.accentWarm)
                 ],
-                hMarks: [(-spec.stopbandAttenuationDb, JacketTheme.accentWarm.opacity(0.5))],
+                hMarks: hasTargets ? [(-spec.stopbandAttenuationDb, JacketTheme.accentWarm.opacity(0.5))] : [],
                 shading: [
                     (passEdge...max(passEdge, stopEdge), JacketTheme.accent.opacity(0.05)),
                     (max(passEdge, stopEdge)...nyquist, JacketTheme.accentWarm.opacity(0.05))
@@ -78,13 +81,13 @@ struct FilterResponseView: View {
         let indices = measurement.frequenciesHz.indices.filter {
             measurement.frequenciesHz[$0] <= limit
         }
-        let span = max(0.02, min(0.6, measurement.passbandMaxDeviationDb * 3.2))
+        let span = max(0.02, hasTargets ? min(0.6, measurement.passbandMaxDeviationDb * 3.2) : measurement.passbandMaxDeviationDb * 1.2)
         return ResponsePlot(
             title: "通带放大 · 0–\(frequencyLabel(limit))",
-            caption: String(format: "最大偏差 %.5f dB · 峰峰 %.5f dB · 目标 ≤ %.3f dB",
+            caption: hasPassbandTarget ? String(format: "最大偏差 %.5f dB · 峰峰 %.5f dB · 目标 ≤ %.3f dB",
                             measurement.passbandMaxDeviationDb,
                             measurement.passbandPeakToPeakDb,
-                            spec.passbandRippleDb),
+                            spec.passbandRippleDb) : String(format: "参考最大偏差 %.3f dB · 峰峰 %.3f dB", measurement.passbandMaxDeviationDb, measurement.passbandPeakToPeakDb),
             spec: PlotSpec(
                 xs: indices.map { measurement.frequenciesHz[$0] },
                 ys: indices.map { measurement.magnitudeDb[$0] },
@@ -93,11 +96,10 @@ struct FilterResponseView: View {
                 xTicks: tickValues(0, limit, step: 5_000),
                 yTicks: [-span, 0, span],
                 vMarks: [(passEdge, JacketTheme.accent)],
-                hMarks: [
-                    (0, Color.white.opacity(0.20)),
+                hMarks: [(0, Color.white.opacity(0.20))] + (hasPassbandTarget ? [
                     (spec.passbandRippleDb, JacketTheme.accentWarm.opacity(0.35)),
                     (-spec.passbandRippleDb, JacketTheme.accentWarm.opacity(0.35))
-                ],
+                ] : []),
                 shading: [],
                 color: JacketTheme.accentWarm,
                 xLabel: frequencyLabel,
@@ -147,7 +149,7 @@ struct FilterResponseView: View {
         let xs = impulse.indices.map(Double.init)
         return ResponsePlot(
             title: "冲激响应 · 系数本身",
-            caption: String(format: "主峰 @ %d · 前振铃能量 %.1f%%", peakIndex, ratio * 100),
+            caption: String(format: "主峰 @ %d · 峰前系数能量 %.1f%%", peakIndex, ratio * 100),
             spec: PlotSpec(
                 xs: xs,
                 ys: impulse,

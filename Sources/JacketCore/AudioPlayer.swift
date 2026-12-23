@@ -90,8 +90,8 @@ public final class AudioPlayer: ObservableObject {
             normalized.normalize()
             if normalized != spatialSettings {
                 spatialSettings = normalized
-                return
             }
+            guard spatialSettings != oldValue else { return }
             if let data = try? JSONEncoder().encode(spatialSettings) {
                 UserDefaults.standard.set(data, forKey: "spatial.settings.v1")
             }
@@ -141,24 +141,25 @@ public final class AudioPlayer: ObservableObject {
         }
     }
 
-    /// The built-in jack accepts a 32-bit float stream format and cannot host
-    /// a hardware headroom stage. Peak headroom is therefore unavailable there.
+    /// The built-in jack exposes a Float32 endpoint; that does not guarantee
+    /// that a later physical output stage can reproduce samples above full scale.
     public var usesNativeFloatOutput: Bool {
         guard let device = selectedOutputDevice else { return false }
         return device.isBuiltInEndpoint
     }
 
-    public var canUsePeakHeadroom: Bool { !usesNativeFloatOutput || spatialSettings.enabled }
+    public var canUsePeakHeadroom: Bool { true }
 
     /// True when the short Float32-only path can be used: built-in endpoint,
     /// no FIR, no analysis-dependent gain stage.
     public var usesDirectFloatPath: Bool {
-        usesNativeFloatOutput && !upsamplingEnabled && !normalizationEnabled
+        usesNativeFloatOutput && !upsamplingEnabled && !normalizationEnabled && !peakProtection && !spatialSettings.enabled
     }
 
     /// The kernel family is no longer a separate choice: it follows from the
     /// design method the user picked, so the two can never disagree.
     public var upsamplingFilter: UpsamplingFilter { designSpec.resolvedFilter }
+    public var effectiveUpsamplingFactor: Int { designSpec.effectiveUpsamplingFactor(upsamplingFactor) }
 
     @Published public var playbackMode: PlaybackMode {
         didSet {
@@ -227,6 +228,7 @@ public final class AudioPlayer: ObservableObject {
     private let headphoneTracker = HeadphoneMotionTracker()
     private var connectedSpatial = false
     private var pendingStartOffset: Double = 0
+    private var pendingAutoplay = false
     private var lastPoseYaw: Double = 0
     private var lastPosePitch: Double = 0
     private var lastPoseRoll: Double = 0
@@ -918,6 +920,7 @@ public final class AudioPlayer: ObservableObject {
         currentTime = resumeAt
         playbackOffset = resumeAt
         pendingStartOffset = resumeAt
+        pendingAutoplay = autoplay
         duration = track.duration
         errorMessage = nil
 
@@ -1132,7 +1135,7 @@ public final class AudioPlayer: ObservableObject {
         // Integer-multiple, family-preserving: 44.1 → 88.2/176.4, 48 → 96/192.
         return supportedRate(AudioPipeline.targetSampleRate(
             forSourceRate: track.sampleRate,
-            factor: upsamplingFactor
+            factor: effectiveUpsamplingFactor
         ))
     }
 
@@ -1150,7 +1153,7 @@ public final class AudioPlayer: ObservableObject {
             ? [176_400, 88_200, 44_100]
             : [192_000, 96_000, 48_000]
         if let supported = candidates.first(where: {
-            OutputDeviceManager.supports(nominalSampleRate: $0, deviceID: deviceID)
+            $0 <= target + 0.5 && OutputDeviceManager.supports(nominalSampleRate: $0, deviceID: deviceID)
         }) {
             return supported
         }
@@ -1504,44 +1507,57 @@ public final class AudioPlayer: ObservableObject {
 
     /// 会影响离线准备（拆三路/M、高频搁架、增益）的字段变化需要重新准备当前曲目。
     private func spatialPrepDeferred(_ a: SpatialSettings, _ b: SpatialSettings) -> Bool {
-        if !a.enabled && !b.enabled { return false }
-        return a.enabled != b.enabled
-            || SpatialPrepConfig(settings: a) != SpatialPrepConfig(settings: b)
+        b.requiresPreparation(comparedTo: a)
     }
 
     private func applySpatialSettingsChange(from old: SpatialSettings) {
         let needsReload = spatialPrepDeferred(old, spatialSettings)
-        spatialRenderer.apply(spatialSettings)
-        if spatialSettings.enabled, spatialSettings.manualYawEnabled {
-            spatialRenderer.setManualListener(yawDegrees: spatialSettings.manualYawDeg)
-        } else if old.manualYawEnabled, !spatialSettings.manualYawEnabled {
+        let s = spatialSettings
+        spatialRenderer.apply(s)
+        if s.enabled, s.layout.usesHeadTracking, s.manualYawEnabled {
+            spatialRenderer.setManualListener(yawDegrees: s.manualYawDeg)
+        } else if !s.enabled || !s.layout.usesHeadTracking || !s.trackingEnabled
+            || old.manualYawEnabled || old.trackerSource != s.trackerSource
+            || old.trackingEnabled != s.trackingEnabled {
+            // Turning tracking off returns to straight ahead rather than
+            // freezing the scene at the last (possibly stale) head angle.
             spatialRenderer.resetListener()
+            lastPoseYaw = 0; lastPosePitch = 0; lastPoseRoll = 0
         }
         configureTrackers()
-        if needsReload {
-            reloadPreservingTransport()
-        }
+        if needsReload { reloadPreservingTransport() }
         updateSpatialStatusText()
     }
 
+    public func applyDSPSettingsToCurrentTrack() {
+        reloadPreservingTransport()
+    }
+
     private func reloadPreservingTransport() {
-        guard currentTrack != nil, prepared != nil else { return }
+        guard currentTrack != nil else { return }
+        if isLoading {
+            // Supersede an in-flight preparation with its intended play/pause
+            // state and offset; never schedule stale spatial buffers.
+            loadCurrent(autoplay: pendingAutoplay, resumeAt: pendingStartOffset)
+            return
+        }
+        guard prepared != nil else { return }
         if isPlaying { updateTime() }
-        let wasPlaying = isPlaying
-        let time = currentTime
-        loadCurrent(autoplay: wasPlaying, resumeAt: time)
+        loadCurrent(autoplay: isPlaying, resumeAt: currentTime)
     }
 
     /// 校准当前头位为正前方（yaw = 0）。
     @discardableResult
     public func calibrateSpatialCenter() -> Bool {
+        guard spatialSettings.enabled, spatialSettings.layout.usesHeadTracking,
+              spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return false }
         let ok: Bool
         switch spatialSettings.trackerSource {
         case .visionCamera: ok = faceTracker.calibrate()
         case .airPodsMotion: ok = headphoneTracker.calibrateZero()
         }
-        spatialRenderer.resetListener()
         if ok {
+            spatialRenderer.resetListener()
             lastPoseYaw = 0
             lastPosePitch = 0
             lastPoseRoll = 0
@@ -1558,11 +1574,15 @@ public final class AudioPlayer: ObservableObject {
         lastPoseYaw = 0
         lastPosePitch = 0
         lastPoseRoll = 0
+        if spatialSettings.manualYawEnabled {
+            updateSpatialSettings { $0.manualYawDeg = 0 }
+        }
+        configureTrackers()
         updateSpatialStatusText()
     }
 
     private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double) {
-        guard spatialSettings.enabled, spatialSettings.layout.usesHeadTracking, !spatialSettings.manualYawEnabled else { return }
+        guard spatialSettings.enabled, spatialSettings.layout.usesHeadTracking, spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return }
         lastPoseYaw = yaw
         lastPosePitch = pitch
         lastPoseRoll = roll
@@ -1620,6 +1640,11 @@ public final class AudioPlayer: ObservableObject {
         case .airPodsMotion:
             faceTracker.stop()
             trackerRequestToken += 1
+            guard currentTrack != nil else {
+                headphoneTracker.stop()
+                updateSpatialStatusText()
+                return
+            }
             headphoneTracker.configure(
                 sensitivity: s.sensitivity,
                 maxYawDeg: s.maxYawDeg,
@@ -1725,11 +1750,16 @@ public final class AudioPlayer: ObservableObject {
     public var spatialRenderSummary: String {
         let s = spatialSettings
         guard s.enabled else { return "空间音频关闭 · 立体声直出" }
-        let state = connectedSpatial ? "空间图已连接" : "待播放"
-        return String(
-            format: "%@ · %@ · %.1f kHz · 侧音箱 %.0f° · 侧增益 %.2f",
-            s.layout.title, state, playbackSampleRate / 1000, s.sideAzimuthDeg, s.sideGain
-        )
+        let state = isLoading ? "正在准备" : (connectedSpatial ? "空间图已连接" : "待播放")
+        var parts = [s.layout.title, state, String(format: "%.1f kHz", playbackSampleRate / 1000)]
+        if s.layout == .crossfeed {
+            parts.append("无 HRTF")
+        } else {
+            if s.layout.hasPointSources { parts.append(String(format: "±%.0f°", s.layout == .speakerNatural ? 32 : s.sideAzimuthDeg)) }
+            if s.layout.supportsRoom { parts.append(s.erEnabled ? "房间开启" : "无附加房间") }
+            if s.layout == .msThree { parts.append(String(format: "S ×%.2f", s.sideGain)) }
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func updateTime() {

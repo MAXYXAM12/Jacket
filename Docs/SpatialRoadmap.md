@@ -1,6 +1,10 @@
 # Jacket P0/P1: spatial DSP foundation
 
-This is the 0.9.6 Demo development pre-release, not a production-ready release. P2/P3 (headphone EQ/personalized HRTF and multichannel upmix) are intentionally excluded.
+The P0/P1 foundation was introduced with 0.9.6 Demo; 0.9.7 remains a development pre-release, not a production-ready release. P2/P3 (headphone EQ/personalized HRTF and multichannel upmix) are intentionally excluded.
+
+## 0.9.7 settings consolidation
+
+Five selectable modes: Crossfeed, Virtual Speakers (room off = former Monitor, room on = former Room), M/S Three Sources, Ambience Bed, and Adaptive Enhancement (experimental). Legacy Natural Speakers remains readable for existing users. Room aliases map to the same six effective scale values. Offline DSP edits are applied explicitly and only relevant changes invalidate preparation; live pose and geometry remain adjustable. Hardware HRTF, transport, head-tracking, and final rendered peak behavior still require live verification. P2/P3 remain excluded.
 
 ## Integrated changes
 
