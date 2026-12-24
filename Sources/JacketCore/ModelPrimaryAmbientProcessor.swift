@@ -19,6 +19,7 @@ public final class ModelPrimaryAmbientProcessor {
     private let bassProtection: Double
     private let ambientLearning: Double
     private let imagePreservation: Double
+    private let stabilizeCenter: Bool
     private let statisticalShrinkage: Double
     private let longEffectiveCount: Double
     private let shortEffectiveCount: Double
@@ -31,7 +32,8 @@ public final class ModelPrimaryAmbientProcessor {
     }
 
     public init?(sampleRate: Double, transientProtection: Double = 0.65,
-                 bassProtection: Double = 0.6, ambientLearning: Double = 0.9, imagePreservation: Double = 0.35, statisticalShrinkage: Double = 0.65) {
+                 bassProtection: Double = 0.6, ambientLearning: Double = 0.9, imagePreservation: Double = 0.35, statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = false) {
+        self.stabilizeCenter = stabilizeCenter
         guard sampleRate.isFinite, sampleRate > 0 else { return nil }
         rate = sampleRate
         let n = Self.analysisSize(sampleRate: sampleRate)
@@ -206,7 +208,7 @@ public final class ModelPrimaryAmbientProcessor {
             let worker = ModelPrimaryAmbientProcessor(sampleRate:self.rate,
                 transientProtection:self.transientProtection,bassProtection:self.bassProtection,
                 ambientLearning:self.ambientLearning,imagePreservation:self.imagePreservation,
-                statisticalShrinkage:self.statisticalShrinkage)
+                statisticalShrinkage:self.statisticalShrinkage,stabilizeCenter:self.stabilizeCenter)
             guard let worker, worker.render(left:left,right:right,primaryLeft:primaryLeft,
                 primaryRight:primaryRight,ambientLeft:ambientLeft,ambientRight:ambientRight,
                 frameCount:frameCount, shapes:shapes, span:start..<end,
@@ -304,7 +306,7 @@ public final class ModelPrimaryAmbientProcessor {
                 let current = sqrt(max(0, frame.a[k]+frame.b[k]))
                 let localFlux = current > 1e-15 ? max(0, 1-past[k]/current) : 0
                 let attack = transientProtection*onset*smoothstep((localFlux-0.15)/0.65)
-                let keep = 1-(1-bass)*(1-attack)
+                let keep = 1-(1-bass)*(1-attack)*(1-(stabilizeCenter ? mix.centerWeight : 0))
                 let effective = (1-locality)*longEffectiveCount + locality*shortEffectiveCount
                 let confidence = filter.foregroundConfidence(effectiveSamples:effective,strength:statisticalShrinkage)
                 let values = filter.apply(lr:frame.lr[k],li:frame.li[k],rr:frame.rr[k],ri:frame.ri[k],preserve:keep,confidence:confidence)

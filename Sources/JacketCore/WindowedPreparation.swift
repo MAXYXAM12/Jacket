@@ -30,14 +30,14 @@ final class WindowedPreparation {
             guard !cancelled(), let model = ModelPrimaryAmbientProcessor(sampleRate:rate,
                 transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
                 ambientLearning:config.primaryAmbientLearning, imagePreservation:config.primaryImagePreservation,
-                statisticalShrinkage:config.primaryStatisticalShrinkage) else { return }
+                statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter) else { return }
             let n = left.count
             var l = [Float](repeating:0,count:n), r = l
             let a = data[0]+start, b = data[1]+start
             guard model.process(left:a,right:b,primaryLeft:&l,primaryRight:&r,
                 ambientLeft:&left,ambientRight:&right,frameCount:n,parallel:false,
                 isCancelled:cancelled), !cancelled() else { return }
-            good = !config.refine || jacketRefineWindow(a,b,&l,&r,&left,&right,Int32(n),rate) != 0
+            good = !config.refine || jacketRefineWindow(a,b,&l,&r,&left,&right,Int32(n),rate,config.stabilizeCenter ? 1 : 0) != 0
         }
     }
     let output: SpatialChannels

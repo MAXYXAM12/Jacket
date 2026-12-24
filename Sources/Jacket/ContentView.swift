@@ -45,6 +45,7 @@ struct ContentView: View {
     // publishes web playback progress; observing either at this level made
     // every scroll view and button in the window re-evaluate continuously.
     @EnvironmentObject private var library: LibraryStore
+    @ViewState private var droppingMusic = false
     @ViewState private var appleMusicMounted = false
     @ViewState private var selection: LibrarySection = ContentView.initialSection
     @ViewState private var searchText = ""
@@ -75,9 +76,7 @@ struct ContentView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(
                 selection: $selection,
-                searchText: $searchText,
-                importFolder: importFolder,
-                importFiles: importFiles
+                searchText: $searchText
             )
         } detail: {
             VStack(spacing: 0) {
@@ -168,6 +167,21 @@ struct ContentView: View {
                 RuntimeAttachmentObserver()
             }
         }
+        .overlay {
+            if droppingMusic {
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(JacketTheme.accent, style: StrokeStyle(lineWidth: 3, dash: [9, 5]))
+                    .background(JacketTheme.accent.opacity(0.08))
+                    .overlay { Label("松开以添加到曲库", systemImage: "plus.circle.fill").padding().background(.regularMaterial, in: Capsule()) }
+                    .padding(10).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return false }
+            Task { await library.importFiles(files) }
+            return true
+        } isTargeted: { droppingMusic = $0 }
         .navigationSplitViewStyle(.balanced)
         .navigationTitle("")
         .animation(.spring(response: 0.34, dampingFraction: 0.84), value: columnVisibility)
@@ -224,47 +238,52 @@ struct ContentView: View {
 
     @ViewBuilder
     private func page(for section: LibrarySection) -> some View {
-        switch section {
-        case .home:
-            HomeView(
-                tracks: filteredTracks,
-                importFolder: importFolder,
-                openAlbum: openAlbumFromLibrary,
-                openArtist: openArtistFromLibrary,
-                navigate: { selection = $0 },
-                showTrack: { selectedTrack = $0 }
-            )
-        case .albums:
-            AlbumsView(
-                tracks: filteredTracks,
-                openAlbum: openAlbumFromLibrary
-            )
-        case .artists:
-            ArtistsView(tracks: filteredTracks, openArtist: openArtistFromLibrary)
-        case .tracks:
-            TrackCollectionView(
-                title: "全部曲目",
-                subtitle: "\(filteredTracks.count) 首曲目",
-                tracks: filteredTracks,
-                importFolder: importFolder,
-                showTrack: { selectedTrack = $0 }
-            )
-        case .folders:
-            FoldersView(tracks: filteredTracks, showTrack: { selectedTrack = $0 })
-        case .favorites:
-            TrackCollectionView(
-                title: "我的收藏",
-                subtitle: "值得反复聆听的曲目",
-                tracks: filteredTracks.filter(\.isFavorite),
-                importFolder: importFolder,
-                showTrack: { selectedTrack = $0 }
-            )
-        case .appleMusic:
-            // The Apple Music pane is mounted outside this switch so its web
-            // view (and whatever it is playing) survives section changes.
-            Color.clear
-        case .download:
-            MusicDownloaderView()
+        if section.group == .library, !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, filteredTracks.isEmpty {
+            ContentUnavailableView.search(text: searchText)
+        } else {
+            switch section {
+            case .home:
+                HomeView(
+                    tracks: filteredTracks,
+                    importFolder: importFolder,
+                    openAlbum: openAlbumFromLibrary,
+                    openArtist: openArtistFromLibrary,
+                    navigate: { selection = $0 },
+                    showTrack: { selectedTrack = $0 }
+                )
+            case .albums:
+                AlbumsView(
+                    tracks: filteredTracks,
+                    importFolder: importFolder,
+                    openAlbum: openAlbumFromLibrary
+                )
+            case .artists:
+                ArtistsView(tracks: filteredTracks, openArtist: openArtistFromLibrary)
+            case .tracks:
+                TrackCollectionView(
+                    title: "全部曲目",
+                    subtitle: "\(filteredTracks.count) 首曲目",
+                    tracks: filteredTracks,
+                    importFolder: importFolder,
+                    showTrack: { selectedTrack = $0 }
+                )
+            case .folders:
+                FoldersView(tracks: filteredTracks, showTrack: { selectedTrack = $0 })
+            case .favorites:
+                TrackCollectionView(
+                    title: "我的收藏",
+                    subtitle: "值得反复聆听的曲目",
+                    tracks: filteredTracks.filter(\.isFavorite),
+                    importFolder: importFolder,
+                    showTrack: { selectedTrack = $0 }
+                )
+            case .appleMusic:
+                // The Apple Music pane is mounted outside this switch so its web
+                // view (and whatever it is playing) survives section changes.
+                Color.clear
+            case .download:
+                MusicDownloaderView()
+            }
         }
     }
 
@@ -312,12 +331,7 @@ struct ContentView: View {
     }
 
     private func importFolder() {
-        guard let url = FilePicker.chooseFolder() else { return }
-        Task { await library.importFolder(url) }
-    }
-
-    private func importFiles() {
-        let urls = FilePicker.chooseFiles()
+        let urls = FilePicker.chooseSources()
         guard !urls.isEmpty else { return }
         Task { await library.importFiles(urls) }
     }
@@ -326,11 +340,8 @@ struct ContentView: View {
 private struct SidebarView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.openSettings) private var openSettings
-    @AppStorage(jacketSettingsPageKey) private var settingsPage = "basic"
     @Binding var selection: LibrarySection
     @Binding var searchText: String
-    let importFolder: () -> Void
-    let importFiles: () -> Void
     @ViewState private var hoveredSection: LibrarySection?
 
     var body: some View {
@@ -387,17 +398,19 @@ private struct SidebarView: View {
 
             Spacer()
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text("设置")
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(JacketTheme.tertiaryText)
-                    .padding(.leading, 22)
-                    .padding(.bottom, 8)
-                settingsEntry(title: "播放与 DSP", page: "basic", icon: "slider.horizontal.3")
-                settingsEntry(title: "空间音频", page: "advanced", icon: "headphones")
+            Button { openSettings() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "gearshape").frame(width: 20)
+                    Text("设置")
+                    Spacer()
+                    Text("⌘,").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 13, weight: .medium))
+                .frame(height: 40).padding(.horizontal, 21)
+                .contentShape(Rectangle())
             }
-            .padding(.bottom, 14)
+            .buttonStyle(.plain).handCursor()
+            .padding(.bottom, 8)
 
             if let status = library.statusMessage {
                 Text(status)
@@ -437,42 +450,6 @@ private extension SidebarView {
                 row(for: section)
             }
         }
-    }
-
-    @ViewBuilder
-    func settingsEntry(title: String, page: String, icon: String) -> some View {
-        let active = settingsPage == page
-        Button {
-            settingsPage = page
-            openSettings()
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(JacketTheme.accent)
-                    .frame(width: 20)
-                Text(title)
-                    .font(.system(size: 13, weight: active ? .semibold : .regular))
-                Spacer()
-                if active {
-                    Circle()
-                        .fill(JacketTheme.accent)
-                        .frame(width: 5, height: 5)
-                }
-            }
-            .foregroundStyle(active ? Color.primary : JacketTheme.secondaryText)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-            .contentShape(Rectangle())
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(active ? Color.primary.opacity(0.075) : Color.clear)
-            }
-        }
-        .buttonStyle(.plain)
-        .handCursor()
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 9)
     }
 
     @ViewBuilder
@@ -526,7 +503,7 @@ private extension SidebarView {
     }
 }
 
-private struct AppIconBadge: View {
+struct AppIconBadge: View {
     /// Uses the real bundled app icon (same artwork as the Dock / Finder),
     /// cropped out of the transparent macOS icon margin so it fills the badge.
     private var icon: NSImage {
@@ -599,6 +576,7 @@ private struct DetailHeader: View {
     let trackCount: Int
     let importFolder: () -> Void
     let rescanLibrary: () -> Void
+    @ViewState private var managingSources = false
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
@@ -611,6 +589,11 @@ private struct DetailHeader: View {
                     .foregroundStyle(JacketTheme.secondaryText)
             }
             Spacer()
+            if section == .folders {
+                Button("管理来源") { managingSources = true }
+                    .buttonStyle(JacketGlassButtonStyle())
+                    .sheet(isPresented: $managingSources) { LibrarySourcesView(add: importFolder) }
+            }
             Button(action: rescanLibrary) {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 14, weight: .semibold))
@@ -619,7 +602,7 @@ private struct DetailHeader: View {
             .buttonStyle(.plain)
             .handCursor()
             .help("重新扫描已添加路径中的新增或删除文件")
-            .disabled(library.isImporting)
+            .disabled(library.isImporting || library.folders.isEmpty)
             Button(action: importFolder) {
                 Label("添加音乐", systemImage: "plus")
                     .font(.system(size: 12, weight: .semibold))

@@ -39,7 +39,7 @@ enum ResidualRouting {
     static func refine(_ x: UnsafePointer<UnsafeMutablePointer<Float>>,
                        _ l: UnsafePointer<Float>, _ r: UnsafePointer<Float>,
                        _ y: UnsafePointer<UnsafeMutablePointer<Float>>,
-                       frames: Int, rate: Double, commit: (Range<Int>) -> Bool = { _ in true }, cancelled: () -> Bool) -> Bool {
+                       frames: Int, rate: Double, stabilizeCenter: Bool, commit: (Range<Int>) -> Bool = { _ in true }, cancelled: () -> Bool) -> Bool {
         let hop = rate > 65000 ? 1024 : 512
         let length = 384 * hop, overlap = 40 * hop
         // A window needs several complex arrays and temporary LAPACK state.
@@ -64,7 +64,7 @@ enum ResidualRouting {
                     let offset = base+index*step, n = min(length,frames-offset)
                     let slot = slots[index]
                     slot.ok = jacketRefineWindow(x[0]+offset,x[1]+offset,l+offset,r+offset,
-                        &slot.left,&slot.right,Int32(n),rate) != 0
+                        &slot.left,&slot.right,Int32(n),rate,stabilizeCenter ? 1 : 0) != 0
                 }
             }
             // Preserve the serial overlap-add order. Do not publish the trailing

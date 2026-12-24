@@ -69,13 +69,13 @@ public enum SpatialPreprocessor {
                         bassProtection: config.primaryBassProtection,
                         ambientLearning: config.primaryAmbientLearning,
                         imagePreservation: config.primaryImagePreservation,
-                        statisticalShrinkage: config.primaryStatisticalShrinkage) else { return nil }
+                        statisticalShrinkage: config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter) else { return nil }
                     completed = processor.process(left: source[0], right: source[1],
                         primaryLeft: primaryL, primaryRight: primaryR,
                         ambientLeft: destination[0], ambientRight: destination[1],
                         frameCount: frames, isCancelled: isCancelled)
                 case .classic:
-                    guard let processor = PrimaryAmbientProcessor(sampleRate: fs) else { return nil }
+                    guard let processor = PrimaryAmbientProcessor(sampleRate: fs, stabilizeCenter:config.stabilizeCenter) else { return nil }
                     completed = processor.process(left: source[0], right: source[1],
                         primaryLeft: primaryL, primaryRight: primaryR,
                         ambientLeft: destination[0], ambientRight: destination[1],
@@ -84,7 +84,7 @@ public enum SpatialPreprocessor {
                     guard let processor = EnhancedPrimaryAmbientProcessor(sampleRate: fs,
                         transientProtection: config.primaryTransientProtection,
                         bassProtection: config.primaryBassProtection,
-                        imbalanceConstraint: config.primaryImbalanceConstraint) else { return nil }
+                        imbalanceConstraint: config.primaryImbalanceConstraint, stabilizeCenter:config.stabilizeCenter) else { return nil }
                     completed = processor.process(left: source[0], right: source[1],
                         primaryLeft: primaryL, primaryRight: primaryR,
                         ambientLeft: destination[0], ambientRight: destination[1],
@@ -119,7 +119,7 @@ public enum SpatialPreprocessor {
                 if config.refine {
                     work?.stage("NMF + WPE 精修")
                     guard ResidualRouting.refine(source,primaryL,primaryR,destination,
-                            frames:frames,rate:fs,commit:commit,cancelled:isCancelled) else { return nil }
+                            frames:frames,rate:fs,stabilizeCenter:config.stabilizeCenter,commit:commit,cancelled:isCancelled) else { return nil }
                 } else if !commit(0..<frames) { return nil }
                 return result
             }

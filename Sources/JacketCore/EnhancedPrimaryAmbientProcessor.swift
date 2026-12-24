@@ -19,6 +19,7 @@ public final class EnhancedPrimaryAmbientProcessor {
     private let temporalWeights: [Double]
     private let transientProtection: Double
     private let bassProtection: Double
+    private let stabilizeCenter: Bool
     private let imbalanceConstraint: Double
 
     /// Choose a power of two closest to 42.67 ms, capped at 32768.
@@ -29,7 +30,8 @@ public final class EnhancedPrimaryAmbientProcessor {
     }
 
     public init?(sampleRate: Double, transientProtection: Double = 0.65,
-                 bassProtection: Double = 0.6, imbalanceConstraint: Double = 0.85) {
+                 bassProtection: Double = 0.6, imbalanceConstraint: Double = 0.85, stabilizeCenter: Bool = false) {
+        self.stabilizeCenter = stabilizeCenter
         guard sampleRate.isFinite, sampleRate > 0 else { return nil }
         rate = sampleRate
         let n = Self.analysisSize(sampleRate: sampleRate)
@@ -217,7 +219,8 @@ public final class EnhancedPrimaryAmbientProcessor {
                 let attack = transientProtection*onset*smoothstep((localFlux-0.15)/0.65)
                 // Blend identity to retain transients/bass in front sources;
                 // this is not a mono bass filter and introduces no added energy.
-                let protect = 1-(1-bass)*(1-attack)
+                let center = stabilizeCenter ? StereoCovariance(ll:a[k],rr:b[k],crossReal:cr[k]).centerWeight : 0
+                let protect = 1-(1-bass)*(1-attack)*(1-center)
                 let scale = g*(1-protect)
                 let pp = protect + scale*p[k], qq = protect + scale*q[k]
                 let cc = scale*c[k], dd = scale*d[k]

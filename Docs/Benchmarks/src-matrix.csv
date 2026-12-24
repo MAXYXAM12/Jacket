@@ -12,6 +12,7 @@ fs,mode,peakOffset,pre60ms,post60ms,overshootPct,undershootPct,g20dB,image20dB
 44100,Gaussian-18k-Linear Phase,0,0.884,0.884,12.980,12.980,-5.5581,-154.73
 44100,Gaussian-18k-Intermediate (Mixed),5,0.397,1.247,25.250,0.278,-11.3900,-158.24
 44100,Gaussian-18k-Minimum Phase,8,0.079,1.871,26.239,-0.000,-5.5581,-149.07
+44100,Apodizing-18k-Linear Phase,0,0.612,0.612,12.960,12.960,-5.7158,-153.66
 44100,Halfband-18k-Linear Phase,0,0.397,0.397,13.539,13.539,-0.0709,-41.84
 44100,Kaiser-20k-Linear Phase,0,1.179,1.179,13.482,13.482,0.0000,-153.85
 44100,Kaiser-20k-Intermediate (Mixed),4,0.454,1.757,23.251,0.160,-0.0030,-150.46
@@ -22,6 +23,7 @@ fs,mode,peakOffset,pre60ms,post60ms,overshootPct,undershootPct,g20dB,image20dB
 44100,Gaussian-20k-Linear Phase,0,1.508,1.508,13.487,13.487,-0.0000,-151.82
 44100,Gaussian-20k-Intermediate (Mixed),4,0.465,2.211,23.644,0.127,-0.0017,-155.13
 44100,Gaussian-20k-Minimum Phase,7,0.068,3.481,26.170,-0.000,0.0000,-147.49
+44100,Apodizing-20k-Linear Phase,0,1.054,1.054,13.482,13.482,0.0000,-148.68
 44100,Halfband-20k-Linear Phase,0,0.805,0.805,13.637,13.637,-0.0000,-149.17
 44100,线性插值,0,0.011,0.011,0.000,-0.000,-4.8407,-7.39
 44100,三次插值 (Catmull–Rom),0,0.034,0.034,6.250,6.250,-4.3169,-8.14
@@ -38,6 +40,7 @@ fs,mode,peakOffset,pre60ms,post60ms,overshootPct,undershootPct,g20dB,image20dB
 48000,Gaussian-18k-Linear Phase,0,0.656,0.656,12.403,12.403,-0.2383,-151.28
 48000,Gaussian-18k-Intermediate (Mixed),5,0.375,1.146,25.386,0.281,-0.6603,-149.99
 48000,Gaussian-18k-Minimum Phase,8,0.073,1.292,25.166,-0.000,-0.2383,-147.47
+48000,Apodizing-18k-Linear Phase,0,0.417,0.417,12.365,12.365,-0.8646,-151.64
 48000,Halfband-18k-Linear Phase,0,0.365,0.365,13.539,13.539,0.0000,-152.39
 48000,Kaiser-20k-Linear Phase,0,0.667,0.667,13.087,13.087,0.0000,-152.01
 48000,Kaiser-20k-Intermediate (Mixed),5,0.292,0.979,24.557,0.293,0.0007,-155.63
@@ -48,6 +51,7 @@ fs,mode,peakOffset,pre60ms,post60ms,overshootPct,undershootPct,g20dB,image20dB
 48000,Gaussian-20k-Linear Phase,0,0.896,0.896,13.100,13.100,-0.0000,-158.90
 48000,Gaussian-20k-Intermediate (Mixed),5,0.375,1.302,25.144,0.209,-0.0004,-151.71
 48000,Gaussian-20k-Minimum Phase,8,0.073,1.885,26.334,-0.000,0.0000,-146.17
+48000,Apodizing-20k-Linear Phase,0,0.625,0.625,13.084,13.084,0.0000,-155.34
 48000,Halfband-20k-Linear Phase,0,0.365,0.365,13.539,13.539,0.0000,-152.39
 48000,线性插值,0,0.010,0.010,0.000,-0.000,-4.0211,-8.62
 48000,三次插值 (Catmull–Rom),0,0.031,0.031,6.250,6.250,-3.2255,-10.17

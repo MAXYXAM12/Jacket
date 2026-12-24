@@ -23,22 +23,35 @@ public enum LibraryScanner {
     ]
 
     public static func audioFiles(in folder: URL) -> [URL] {
+        inventory(in: folder).files
+    }
+
+    /// A failed walk is not evidence of deletion (offline volumes, permissions).
+    static func inventory(in folder: URL) -> (files: [URL], complete: Bool) {
+        guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else {
+            return ([], false)
+        }
+        var complete = true
         guard let enumerator = FileManager.default.enumerator(
             at: folder,
             includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            options: [.skipsHiddenFiles, .skipsPackageDescendants],
+            errorHandler: { _, _ in complete = false; return true }
         ) else {
-            return []
+            return ([], false)
         }
 
         var files: [URL] = []
         for case let fileURL as URL in enumerator {
             guard supportedExtensions.contains(fileURL.pathExtension.lowercased()) else { continue }
-            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey]),
-                  values.isRegularFile == true else { continue }
+            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey]) else {
+                complete = false
+                continue
+            }
+            guard values.isRegularFile == true else { continue }
             files.append(fileURL)
         }
-        return files
+        return (files, complete)
     }
 
     public static func signature(for url: URL) -> FileSignature? {

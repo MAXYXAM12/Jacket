@@ -209,7 +209,7 @@ Track subtractLate(const Track&X,const Track&P,const Track&W,double strength){
 }
 
 int process(const float *l,const float *r,const float *pl,const float *pr,
-            float *al,float *ar,int n) {
+            float *al,float *ar,int n,int stabilizeCenter) {
  Analysis fft(n);
  Track input(n),seed(n);
  for(int i=0;i<n;i++){ input[i]={l[i],r[i]}; seed[i]={pl[i],pr[i]}; }
@@ -219,7 +219,23 @@ int process(const float *l,const float *r,const float *pl,const float *pr,
  em(x,p,true,[&](int step,const Track& y,double){
    if(step==5)combo=blend(p,y,0.5);
  });
- auto result=fft.istft(subtractLate(x,combo,w,0.4));
+ auto direct=subtractLate(x,combo,w,0.4);
+ if(stabilizeCenter) {
+   // Use local covariance, not a single sample or a track-wide balance.
+   auto ramp=[](double t) { t=min(1.,max(0.,t)); return t*t*(3-2*t); };
+   for(int i=0;i<int(x.size());i++){
+     double ll=0,rr=0,cr=0;
+     for(int j=-3;j<=3;j++){
+       int k=i+j*F;
+       if(k<0 || k>=int(x.size()))continue;
+       ll+=norm(x[k].l);rr+=norm(x[k].r);cr+=real(x[k].l*conj(x[k].r));
+     }
+     if(ll+rr<=1e-20)continue;
+     double keep=ramp((2*cr/(ll+rr)-0.78)/0.19)*ramp((0.22-abs(ll-rr)/(ll+rr))/0.16);
+     direct[i]=direct[i]+(x[i]-direct[i])*keep;
+   }
+ }
+ auto result=fft.istft(direct);
  for(int i=0;i<n;i++){
    al[i]=l[i]-result[i].l.real(); ar[i]=r[i]-result[i].r.real();
    if(!isfinite(al[i]) || !isfinite(ar[i]))return 0;

@@ -148,6 +148,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var outputLimiter = false
     public var enabled: Bool
     public var layout: SpatialLayout
+    public var stabilizeCenter: Bool = true
     public var adaptiveAmbientBlend: Double
     public var primaryAmbientAlgorithm: PrimaryAmbientAlgorithm
     public var primaryTransientProtection: Double
@@ -284,7 +285,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case next, progressiveStart, streamingAnalysis, outputLimiter, enabled, layout, adaptiveAmbientBlend, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
+        case next, stabilizeCenter, progressiveStart, streamingAnalysis, outputLimiter, enabled, layout, adaptiveAmbientBlend, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
         case primaryAmbientAlgorithm, primaryTransientProtection, primaryBassProtection, primaryImbalanceConstraint
         case primaryAmbientLearning, primaryImagePreservation, primaryStatisticalShrinkage
         case speakerRadiusMeters, centerDistanceFactor, sideDistanceFactor
@@ -310,6 +311,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         outputLimiter = try c.decodeIfPresent(Bool.self, forKey:.outputLimiter) ?? false
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
         layout = try c.decodeIfPresent(SpatialLayout.self, forKey: .layout) ?? layout
+        stabilizeCenter = try c.decodeIfPresent(Bool.self, forKey: .stabilizeCenter) ?? true
         adaptiveAmbientBlend = try c.decodeIfPresent(Double.self, forKey: .adaptiveAmbientBlend) ?? adaptiveAmbientBlend
         primaryAmbientAlgorithm = try c.decodeIfPresent(PrimaryAmbientAlgorithm.self, forKey: .primaryAmbientAlgorithm) ?? primaryAmbientAlgorithm
         primaryTransientProtection = try c.decodeIfPresent(Double.self, forKey: .primaryTransientProtection) ?? primaryTransientProtection
@@ -477,6 +479,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public var understand = false
     public var ambient: AmbientRoute = .bed
     public var layout: SpatialLayout
+    public var stabilizeCenter: Bool = true
     public var adaptiveAmbientBlend: Double
     public var primaryAmbientAlgorithm: PrimaryAmbientAlgorithm
     public var primaryTransientProtection: Double
@@ -631,6 +634,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             centerReverbBlend: room && ms ? settings.centerReverbBlend : defaults.centerReverbBlend,
             sideReverbBlend: room ? settings.sideReverbBlend : defaults.sideReverbBlend
         )
+        stabilizeCenter = !decomposing || settings.stabilizeCenter
         midSend = decomposing ? settings.next.midSend : 1
         sideSend = decomposing ? settings.next.sideSend : 1
         streaming = model && settings.streamingAnalysis && !settings.usesPhase

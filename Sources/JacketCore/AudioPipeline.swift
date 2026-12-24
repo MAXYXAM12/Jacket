@@ -84,6 +84,11 @@ public enum AudioPipeline {
         return sourceRate
     }
 
+    /// Limit cross-family conversion to common, bounded rational ratios.
+    public static func canUseFixed96(_ sourceRate: Double) -> Bool {
+        [44_100.0, 48_000, 88_200, 96_000, 176_400, 192_000].contains { abs(sourceRate - $0) < 0.5 }
+    }
+
     public static func makeOutputFormat(targetSampleRate: Double = targetSampleRate) -> AVAudioFormat {
         AVAudioFormat(
             commonFormat: .pcmFormatFloat32,

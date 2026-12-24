@@ -11,6 +11,18 @@ public struct StereoCovariance: Sendable {
         self.ll = ll; self.rr = rr; self.crossReal = crossReal; self.crossImag = crossImag
     }
     public var trace: Double { ll + rr }
+    /// Protect centered, in-phase bins by retaining their original stereo
+    /// vector in front. Swap invariant, no modification of the source pan.
+    public var centerWeight: Double {
+        guard trace > 1e-20 else { return 0 }
+        func ramp(_ x: Double) -> Double {
+            let t = min(1,max(0,x))
+            return t*t*(3-2*t)
+        }
+        let common = ramp((2 * crossReal / trace - 0.78) / 0.19)
+        let centered = ramp((0.22 - abs(ll - rr) / trace) / 0.16)
+        return common * centered
+    }
     public var coherence: Double {
         let denom = sqrt(max(0, ll * rr))
         return denom > 1e-30 ? min(1, hypot(crossReal, crossImag) / denom) : 0

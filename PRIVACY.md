@@ -27,6 +27,7 @@ Apple Music 网页播放增强功能需要系统音频采集权限。采集到�
 
 根据你使用的功能，Jacket 或外部组件可能访问：
 
+- 在“关于”中手动检查软件更新时，Jacket 会向 `api.github.com` 请求本仓库的最新正式版信息，请求头包含当前版本号。此操作不会发送曲目、曲库路径或头动数据。
 - Apple MusicKit 可在获得授权后向 Apple 请求目录搜索结果和封面信息。
 - `itunes.apple.com`：目录搜索与元数据查询，请求可能包含搜索词、曲目或专辑标识；
 - `music.apple.com`：Apple Music 网页会话、搜索与播放；

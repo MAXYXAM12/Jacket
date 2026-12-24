@@ -35,6 +35,20 @@ struct HomeView: View {
         makeAlbums(from: tracks)
     }
 
+    private func recentAlbums(from albums: [AlbumGroup]) -> [AlbumGroup] {
+        var byTrack: [UUID: AlbumGroup] = [:]
+        for album in albums {
+            for item in album.tracks { byTrack[item.id] = album }
+        }
+        var seen = Set<String>()
+        var result = [AlbumGroup]()
+        for event in library.playEvents.sorted(by: { $0.at > $1.at }) {
+            if let album = byTrack[event.trackID], seen.insert(album.id).inserted { result.append(album) }
+            if result.count == 10 { break }
+        }
+        return result
+    }
+
     var body: some View {
         if tracks.isEmpty {
             EmptyLibraryView(importFolder: importFolder)
@@ -55,13 +69,15 @@ struct HomeView: View {
                         .handCursor()
                     }
 
-                    if !listening.topAlbums.isEmpty {
+                    let all = albums
+                    let recent = recentAlbums(from: all)
+                    if !recent.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("最近播放")
                                 .font(.system(size: 21, weight: .bold))
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 24)], spacing: 26) {
-                                ForEach(albums.prefix(10)) { album in
-                                    HomeAlbumCard(album: album) { openAlbum(album) }
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 24, alignment: .topLeading)], spacing: 26) {
+                                ForEach(recent) { album in
+                                    AlbumCard(album: album) { openAlbum(album) }
                                 }
                             }
                         }
@@ -70,12 +86,12 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("资料库")
                             .font(.system(size: 21, weight: .bold))
-                        Text("\(albums.count) 张专辑 · \(library.tracks.count) 首歌曲")
+                        Text("\(all.count) 张专辑 · \(tracks.count) 首歌曲")
                             .font(.system(size: 12))
                             .foregroundStyle(JacketTheme.secondaryText)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 24)], spacing: 26) {
-                            ForEach(albums) { album in
-                                HomeAlbumCard(album: album) { openAlbum(album) }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 24, alignment: .topLeading)], spacing: 26) {
+                            ForEach(all) { album in
+                                AlbumCard(album: album) { openAlbum(album) }
                             }
                         }
                     }
@@ -350,44 +366,17 @@ private struct HomeStat: View {
     }
 }
 
-private struct HomeAlbumCard: View {
-    let album: AlbumGroup
-    let action: () -> Void
-    @ViewState private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 7) {
-                ArtworkView(data: album.artworkData, title: album.title, cornerRadius: 7)
-                    .aspectRatio(1, contentMode: .fit)
-                    .shadow(color: .black.opacity(hovering ? 0.20 : 0.10), radius: hovering ? 12 : 6, y: 3)
-                Text(album.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                Text(album.artist)
-                    .font(.system(size: 12))
-                    .foregroundStyle(JacketTheme.secondaryText)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.plain)
-        .handCursor()
-        .onHover { hovering = $0 }
-    }
-}
-
 struct AlbumsView: View {
     let tracks: [Track]
+    let importFolder: () -> Void
     let openAlbum: (AlbumGroup) -> Void
 
     var body: some View {
         if tracks.isEmpty {
-            EmptyLibraryView(importFolder: {})
+            EmptyLibraryView(importFolder: importFolder)
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 22)], spacing: 24) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 22, alignment: .topLeading)], spacing: 24) {
                     ForEach(makeAlbums(from: tracks)) { album in
                         AlbumCard(album: album) { openAlbum(album) }
                     }
@@ -407,26 +396,40 @@ private struct AlbumCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                ArtworkView(data: album.artworkData, title: album.title, cornerRadius: 7)
-                    .aspectRatio(1, contentMode: .fit)
-                    .shadow(color: .black.opacity(hovering ? 0.35 : 0.20), radius: hovering ? 20 : 12, y: 9)
-                Text(album.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text("\(album.artist) · \(album.tracks.count) 首")
-                    .font(.system(size: 10))
-                    .foregroundStyle(JacketTheme.secondaryText)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .scaleEffect(hovering ? 1.02 : 1)
-            .animation(.easeOut(duration: 0.18), value: hovering)
+            AlbumTile(title: album.title, artist: album.artist, trackCount: album.tracks.count,
+                      artwork: album.artworkData, hovering: hovering)
+                .animation(.easeOut(duration: 0.18), value: hovering)
         }
         .buttonStyle(.plain)
+        .help(album.title + " · " + album.artist)
         .handCursor()
         .onHover { hovering = $0 }
+    }
+}
+
+struct AlbumTile: View {
+    let title: String
+    let artist: String
+    let trackCount: Int
+    let artwork: Data?
+    let hovering: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ArtworkView(data: artwork, title: title, cornerRadius: 7)
+                .aspectRatio(1, contentMode: .fit)
+                .shadow(color: .black.opacity(hovering ? 0.21 : 0.11), radius: hovering ? 10 : 6, y: 3)
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2, reservesSpace: true)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            Text("\(artist) · \(trackCount) 首")
+                .font(.system(size: 12))
+                .foregroundStyle(JacketTheme.secondaryText)
+                .lineLimit(1, reservesSpace: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -475,8 +478,10 @@ struct FoldersView: View {
     /// nil = imported roots; otherwise an absolute directory being browsed.
     @ViewState private var currentPath: String?
 
+    @ViewState private var removal: String?
+
     private var roots: [String] {
-        var imported = library.folders.filter { FileManager.default.fileExists(atPath: $0) }
+        var imported = library.folders
         // Imported paths often overlap (a home folder plus a folder below it).
         // Show only the outermost root; nested imports remain reachable by
         // drilling down, where they still expose their own remove button.
@@ -485,9 +490,8 @@ struct FoldersView: View {
             allImported.contains { other in other != path && path.hasPrefix(other + "/") }
         }
         var result = imported
-        let known = result.map { $0 + "/" }
         let stray = Set(tracks.map(\.folderPath).filter { path in
-            !known.contains(where: { path.hasPrefix($0) })
+            !imported.contains(where: { LibraryStore.contains(path, in: $0) })
         })
         result.append(contentsOf: stray.sorted())
         return result
@@ -550,7 +554,7 @@ struct FoldersView: View {
                         showsRemove: library.folders.contains(child.path),
                         play: nil,
                         open: { currentPath = child.path },
-                        remove: { library.removeFolder(child.path) }
+                        remove: { removal = child.path }
                     )
                 }
 
@@ -572,15 +576,15 @@ struct FoldersView: View {
                         FolderRow(
                             icon: "folder.fill",
                             name: URL(fileURLWithPath: path).lastPathComponent,
-                            detail: path,
-                            count: tracks.filter { $0.folderPath.hasPrefix(path) }.count,
+                            detail: library.incompleteFolders.contains(path) ? "未完整读取 · " + path : path,
+                            count: tracks.filter { LibraryStore.contains($0.folderPath, in: path) }.count,
                             showsRemove: library.folders.contains(path),
                             play: {
-                                let queue = tracks.filter { $0.folderPath.hasPrefix(path) }
+                                let queue = tracks.filter { LibraryStore.contains($0.folderPath, in: path) }
                                 if let first = queue.first { playback.play(first, queue: queue) }
                             },
                             open: { currentPath = path },
-                            remove: { library.removeFolder(path) }
+                            remove: { removal = path }
                         )
                     }
                 }
@@ -588,6 +592,13 @@ struct FoldersView: View {
             .padding(.horizontal, 28)
             .padding(.top, 8)
                 .padding(.bottom, 160)
+        }
+        .alert("从曲库移除文件夹？", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }), presenting: removal) { path in
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive) { library.removeFolder(path) }
+                .disabled(library.isImporting)
+        } message: { path in
+            Text("\(path)\n只移除该来源独有的曲目、收藏和播放记录。磁盘上的文件不受影响。")
         }
         .onChange(of: library.folders) { _, _ in
             if let path = currentPath, !FileManager.default.fileExists(atPath: path) {
@@ -662,6 +673,7 @@ private struct FolderRow: View {
 }
 
 struct TrackCollectionView: View {
+    @EnvironmentObject private var library: LibraryStore
     let title: String
     let subtitle: String
     let tracks: [Track]
@@ -669,7 +681,9 @@ struct TrackCollectionView: View {
     let showTrack: (Track) -> Void
 
     var body: some View {
-        if tracks.isEmpty {
+        if tracks.isEmpty && !library.tracks.isEmpty {
+            ContentUnavailableView("暂无收藏", systemImage: "heart", description: Text("点击曲目旁的爱心即可收藏。"))
+        } else if tracks.isEmpty {
             EmptyLibraryView(importFolder: importFolder)
         } else {
             ScrollView {
@@ -883,14 +897,14 @@ struct EmptyLibraryView: View {
             VStack(spacing: 7) {
                 Text("从这里开始聆听")
                     .font(.system(size: 21, weight: .bold, design: .rounded))
-                Text("选择一个音乐文件夹，Jacket 会读取元数据并建立本地曲库。\n不会移动、重命名或修改你的原始文件。")
+                Text("从访达拖入文件或文件夹，也可以点击下方按钮多选。\n不会移动、重命名或修改你的原始文件。")
                     .font(.system(size: 12))
                     .foregroundStyle(JacketTheme.secondaryText)
                     .multilineTextAlignment(.center)
                     .lineSpacing(4)
             }
             Button(action: importFolder) {
-                Label("选择音乐文件夹", systemImage: "folder")
+                Label("添加音乐…", systemImage: "plus.circle")
                     .padding(.horizontal, 12)
             }
             .buttonStyle(JacketGlassButtonStyle(prominent: true))

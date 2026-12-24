@@ -405,10 +405,31 @@ public enum OutputDeviceManager {
         return status == noErr ? streamIDs : []
     }
 
+    /// HAL visibility ends at the driver. Matching clocks cannot prove DAC internals.
+    public static func clockAudit(_ deviceID: AudioDeviceID, expected: Double) -> (detail: String, matches: Bool) {
+        let nominal = nominalSampleRate(deviceID)
+        let streams = outputStreamIDs(deviceID)
+        var matches = !streams.isEmpty && expected > 0 && abs(nominal - expected) < 0.5
+        var lines = ["标称 \(Int(nominal)) Hz"]
+        for stream in streams {
+            let virtual = streamFormat(stream, selector: kAudioStreamPropertyVirtualFormat)
+            let physical = physicalFormat(stream)
+            let v = virtual.mSampleRate, p = physical.mSampleRate
+            matches = matches && abs(v - expected) < 0.5 && abs(p - expected) < 0.5
+            lines.append("流 \(stream) 虚拟 \(Int(v)) / 物理 \(Int(p)) Hz")
+        }
+        if streams.isEmpty { lines.append("未读取到输出流") }
+        return (lines.joined(separator: " · "), matches)
+    }
+
     private static func physicalFormat(_ streamID: AudioStreamID) -> AudioStreamBasicDescription {
+        streamFormat(streamID, selector: kAudioStreamPropertyPhysicalFormat)
+    }
+
+    private static func streamFormat(_ streamID: AudioStreamID, selector: AudioObjectPropertySelector) -> AudioStreamBasicDescription {
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioStreamPropertyPhysicalFormat,
-            mScope: kAudioDevicePropertyScopeOutput,
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
         var format = AudioStreamBasicDescription()

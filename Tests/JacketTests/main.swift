@@ -1031,6 +1031,29 @@ if CommandLine.arguments.contains("--profile-playback") {
     }
     dispatchMain()
 }
+if CommandLine.arguments.contains("--release-101") {
+    do { try checkRelease101(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--library-clock") {
+    Task { @MainActor in
+        do {
+            try await checkLibrarySources()
+            try checkClockConversion()
+            try checkSpatialOrder()
+            exit(0)
+        } catch { print("FAIL", error); exit(1) }
+    }
+    dispatchMain()
+}
+if CommandLine.arguments.contains("--output-audit") {
+    let devices = OutputDeviceManager.availableOutputDevices()
+    if devices.isEmpty { print("No Core Audio output visible"); exit(2) }
+    for device in devices {
+        print(device.name,OutputDeviceManager.nominalRateSummary(device.id),
+              OutputDeviceManager.clockAudit(device.id,expected:device.sampleRate).detail)
+    }
+    exit(0)
+}
 if CommandLine.arguments.contains("--sweep-src") {
     do { try sweepSRC(); exit(0) } catch { print("FAIL", error); exit(1) }
 }

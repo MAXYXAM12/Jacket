@@ -12,9 +12,21 @@
   &nbsp;|&nbsp; <a href="https://github.com/MAXYXAM12/Jacket/issues">Issues</a>
 </p>
 
-**已发布版本 0.10.0 · build 47**　Apple Silicon · macOS 14.2+
+**已发布版本 0.10.1 · build 48**　Apple Silicon · macOS 14.2+
 
-[下载 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.10.0/Jacket-0.10.0.dmg) · [发布说明与 SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.10.0) · [试听指南](Docs/Listening.md) · [升频与性能实测](Docs/Performance.md)
+[下载 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.10.1/Jacket-0.10.1.dmg) · [发布说明与 SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.10.1) · [试听指南](Docs/Listening.md) · [升频与性能实测](Docs/Performance.md)
+
+## 0.10.1 更新
+
+按 **⌘O** 或把本地音乐从访达拖入窗口，可一次添加多个文件及文件夹。在“文件夹 → 管理来源”中查看、搜索和移除来源。文件夹每分钟自动更新，单独加入的曲目保持独立索引。离线或未能完整扫描的目录保留原索引。移除最后一个来源会清除相应曲目的收藏及播放记录，磁盘文件不变。
+
+**设置 → 升频** 可为当前输出设备单独开启“优先使用 96 kHz”。默认沿用同族策略。新增 Apodizing 线性相位滤波器、输出流时钟核对及[处理顺序测试](Docs/SRC.md)。
+
+侧栏只保留一个“设置”入口。“关于”显示安装版本和构建号，点击“检查软件更新”后才会访问 GitHub 查询最新正式版。加载进度显示在波形下方。播放键可切换就绪后自动播放或暂停。
+
+**摄像头追踪** 使用鼻部相对双眼的位置估计偏航，Vision 角度作为备用。重新校准时也会重置侧倾基准。启用追踪后，面向屏幕校准一次，建议先关闭位移。
+
+**自适应空间增强** 默认开启“稳定中央声像”，让接近居中的同相成分更多留在前方。四向扩散在同一角度的左右声源上使用匹配延迟。可在“空间音频 → 分解”中关掉保护进行对照。详见[声像与头动试听方法](Docs/Listening.md)。
 
 ## 从 MacBook 耳机口出发
 
@@ -24,7 +36,7 @@ Jacket 支持本地曲库、专辑与艺术家浏览、播放队列、歌词和�
 
 ## 从哪里开始
 
-1. 打开 DMG，将 **Jacket.app** 拖入“应用程序”。本版为 arm64 临时签名，未进行 Developer ID 签名及 Apple 公证。更新时沿用 0.9.7 的曲库和偏好设置。
+1. 打开 DMG，将 **Jacket.app** 拖入“应用程序”。本版为 arm64 临时签名，未进行 Developer ID 签名及 Apple 公证。更新时沿用现有曲库和偏好设置。
 2. 导入本地音乐，在「输出与性能」确认设备、音量和采样率。选择设备或启动播放可能改变系统默认输出。第一次比较时可先关闭空间处理，听熟原始立体声。
 3. 想模拟桌面音箱，选择「空间音频 → 虚拟双音箱」，先关房间和头动。想保留前方结像、增加环境包围感，选择「自适应空间增强 → 方案」，从「基础分解」开始。
 4. 一次改变一个选项，点击「应用更改」。观察「输出与性能」里的首批就绪和整曲完成时间。前者不含实际设备出声延迟。
@@ -84,8 +96,6 @@ Apple Music Understanding 在支持此框架的 macOS 27 及相应构建上可�
 
 在 **设置 → 升频 → 本地升频转换器** 中选择处理方式。设置适用于本地立体声和空间播放，在下次载入时生效。要从当前位置试听，点击“将升频设置应用到当前曲目”。44.1 和 48 kHz 音源可按设备能力升至 2× 或 4×，采样率相同时直接跳过转换。
 
-> 以下为 main 分支的功能。上方 v0.10.0 安装包只提供一种 Apple 配置，尚未包含相位与校验修复。
-
 | 转换器 | 适用场景 |
 |---|---|
 | Jacket FIR | 自定义通带和阻带，查看实际脉冲、前后振铃与群延迟 |
@@ -96,7 +106,7 @@ Apple Music Understanding 在支持此框架的 macOS 27 及相应构建上可�
 
 **Jacket FIR** 默认使用 Kaiser 18 kHz 线性相位。想保留 20 kHz 带宽，可将通带边缘设为 20 kHz。Equiripple 用加权最小二乘法控制通带与阻带误差，Gaussian 采用高斯窗，Halfband 保留原样本并只计算中间点。Halfband 的过渡带跨越原奈奎斯特频率。线性与三次插值仅供比较。
 
-Kaiser 和 Gaussian 在线性相位下支持 4×。Equiripple、Halfband、混合与最小相位限 2×，Halfband 固定为线性相位。前后振铃时长、阶跃过冲和镜像抑制的取舍见[升频实测与复测方法](Docs/SRC.md)。
+Kaiser、Gaussian 和 Apodizing 在线性相位下支持 4×。Equiripple、Halfband、混合与最小相位限 2×，Halfband 固定为线性相位。前后振铃时长、阶跃过冲和镜像抑制的取舍见[升频实测与复测方法](Docs/SRC.md)。
 
 **电平** 提供波形、响度和峰值估计、静态增益控制及可选的输出限幅。渲染前的估计无法保证最终双耳真峰值上限。
 

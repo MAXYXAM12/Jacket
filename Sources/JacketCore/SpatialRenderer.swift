@@ -37,6 +37,10 @@ public final class SpatialRenderer {
     private var smoothedRoll: Float = 0
     private var hasListenerState = false
     private var lastPoseTime: Double?
+    private var poseTimer: Timer?
+    private var cameraTarget = SIMD3<Float>.zero
+    private var cameraPosition = SIMD3<Float>.zero
+    private var lastCameraUpdate = 0.0
 
     public private(set) var isConnected = false
     public var connectedLayout_: SpatialLayout? { connectedLayout }
@@ -159,6 +163,7 @@ public final class SpatialRenderer {
 
     /// 断开所有空间节点的输出连接（不影响其它节点）。
     public func disconnect() {
+        endCameraInterpolation()
         phase?.stop(); phase = nil
         transportWantsPlay = false
         for node in extraNodes {
@@ -445,36 +450,73 @@ public final class SpatialRenderer {
     // MARK: - 姿态 / listener
 
     /// 写入追踪到的姿态（度）。按设置做符号、限幅与指数平滑。
-    public func ingestPose(yaw: Double, pitch: Double, roll: Double) {
+    public func ingestPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero) {
         guard !currentSettings.nativeTracking else { return }
         let s = currentSettings
-        let targetYaw = clamp(Float(yaw) * Float(s.yawSign), Float(s.maxYawDeg))
-        let targetPitch = clamp(Float(pitch) * Float(s.pitchSign), 45)
-        let targetRoll = clamp(Float(roll) * Float(s.rollSign), 45)
+        let target = SIMD3(clamp(Float(yaw)*Float(s.yawSign), Float(s.maxYawDeg)),
+                           clamp(Float(pitch)*Float(s.pitchSign), 45),
+                           clamp(Float(roll)*Float(s.rollSign), 45))
         let now = CACurrentMediaTime()
-        let delta = min(max(lastPoseTime.map { now - $0 } ?? 1 / 60, 0.001), 0.25)
-        lastPoseTime = now
-        // Interpret legacy smoothing as a coefficient at 60 Hz.
-        let coefficient = min(max(s.smoothing, 0), 1)
-        let a = Float(1 - pow(1 - coefficient, delta * 60))
-        if !hasListenerState {
-            smoothedYaw = targetYaw
-            smoothedPitch = targetPitch
-            smoothedRoll = targetRoll
-            hasListenerState = true
+        if s.trackerSource == .visionCamera && s.trackingEnabled && !s.manualYawEnabled {
+            cameraTarget = target
+            cameraPosition = position
+            lastCameraUpdate = now
+            if poseTimer == nil {
+                advance(target, now:now, position:position)
+                let timer = Timer(timeInterval:1.0/60, repeats:true) { [weak self] timer in
+                    MainActor.assumeIsolated {
+                        guard let self else { timer.invalidate(); return }
+                        self.cameraTick()
+                    }
+                }
+                poseTimer = timer
+                RunLoop.main.add(timer, forMode:.common)
+            }
         } else {
-            smoothedYaw += a * (targetYaw - smoothedYaw)
-            smoothedPitch += a * (targetPitch - smoothedPitch)
-            smoothedRoll += a * (targetRoll - smoothedRoll)
+            advance(target, now:now, position:.zero)
         }
-        environment.listenerAngularOrientation = AVAudio3DAngularOrientation(
-            yaw: smoothedYaw, pitch: smoothedPitch, roll: smoothedRoll
-        )
+    }
+
+    private func cameraTick() {
+        let now = CACurrentMediaTime()
+        let age = now - lastCameraUpdate
+        guard currentSettings.trackingEnabled, !currentSettings.manualYawEnabled,
+              currentSettings.trackerSource == .visionCamera, age < 0.5 else {
+            endCameraInterpolation()
+            return
+        }
+        advance(cameraTarget, now:now, position:currentSettings.next.translation ? cameraPosition : .zero)
+    }
+
+    private func endCameraInterpolation() {
+        poseTimer?.invalidate()
+        poseTimer = nil
+        lastPoseTime = nil
+    }
+
+    private func advance(_ target: SIMD3<Float>, now: Double, position: SIMD3<Float>) {
+        let dt = lastPoseTime.map { now - $0 } ?? 1/60
+        lastPoseTime = now
+        let factor = hasListenerState ? Self.response(currentSettings.smoothing, dt:dt) : 1
+        hasListenerState = true
+        smoothedYaw += factor * (target.x-smoothedYaw)
+        smoothedPitch += factor * (target.y-smoothedPitch)
+        smoothedRoll += factor * (target.z-smoothedRoll)
+        let old = environment.listenerPosition
+        let p = SIMD3(old.x,old.y,old.z)
+        let updated = p + (position-p)*factor
+        if updated != p { environment.listenerPosition = AVAudio3DPoint(x:updated.x,y:updated.y,z:updated.z) }
+        environment.listenerAngularOrientation = listenerOrientation
         phase?.pose(listenerOrientation,environment.listenerPosition)
+    }
+
+    public nonisolated static func response(_ coefficient: Double, dt: Double) -> Float {
+        Float(1 - pow(1 - min(1,max(0,coefficient)), 60*min(0.05,max(0.001,dt))))
     }
 
     /// 手动 listener yaw（度，直接写环境角度，不做符号翻转），用于无摄像头测试。
     public func setManualListener(yawDegrees: Double) {
+        endCameraInterpolation()
         let y = clamp(Float(yawDegrees), 180)
         smoothedYaw = y
         smoothedPitch = 0
@@ -490,6 +532,7 @@ public final class SpatialRenderer {
     }
 
     public func resetListener() {
+        endCameraInterpolation()
         smoothedYaw = 0
         smoothedPitch = 0
         smoothedRoll = 0

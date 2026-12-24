@@ -54,7 +54,9 @@ public enum SpatialScene {
                 let out = (0..<4).compactMap { _ in make(mono) }
                 guard out.count == 4 else { return nil }
                 buffers = out
-                for (ch, delay) in [0.0031,0.0043,0.0067,0.0089].enumerated() {
+                // Decorrelate the two angles, keeping each mirror pair identical.
+                // Previously both left allpasses used the shorter delay.
+                for (ch, delay) in [0.0037,0.0037,0.0078,0.0078].enumerated() {
                     filters.append(Diffuser(history:[Float](repeating:0,count:max(1,Int((rate*delay).rounded()))),
                                             gain:ch<2 ? 0.53 : -0.47))
                 }

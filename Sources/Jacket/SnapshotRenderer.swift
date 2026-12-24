@@ -228,3 +228,33 @@ enum SnapshotRenderer {
         }
     }
 }
+
+extension SnapshotRenderer {
+    // Deterministic fixture without the audio engine or user library.
+    @MainActor static func renderAlbumGrid(to path: String) -> Bool {
+        func art(_ w: Int, _ h: Int) -> Data? {
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+            for x in 0..<w {
+                for y in 0..<h { rep.setColor(NSColor(deviceRed: 0.2, green: 0.59, blue: 0.7, alpha: 1), atX: x, y: y) }
+            }
+            return rep.representation(using: .png, properties: [:])
+        }
+        let titles = ["短标题", "A much longer album title that continues to the second line", "没有封面", "中文与 English 混排 · 第二卷"]
+        let images = [art(50,100),art(120,55),nil,art(90,90)]
+        let grid = LazyVGrid(columns: [GridItem(.adaptive(minimum:175, maximum:220),
+            spacing:22, alignment:.topLeading)], spacing:24) {
+            ForEach(0..<4, id:\.self) { i in
+                AlbumTile(title:titles[i],artist:"Jacket",trackCount:12,artwork:images[i],hovering:i == 3)
+            }
+        }
+        .frame(width: 838).padding(24).background(Color.white).preferredColorScheme(.light)
+        let renderer = ImageRenderer(content:grid)
+        guard let cg = renderer.cgImage,
+              let data = NSBitmapImageRep(cgImage:cg).representation(using:.png, properties:[:])
+        else { return false }
+        do { try data.write(to:URL(fileURLWithPath:path), options:.withoutOverwriting); return true }
+        catch { print(error); return false }
+    }
+}

@@ -76,15 +76,19 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
     private let queue = DispatchQueue(label: "Jacket.FacePose", qos: .userInitiated)
     private let faceRequest = VNDetectFaceLandmarksRequest()
 
-    private var sequence = VNSequenceRequestHandler()
-    private var tracking: VNTrackObjectRequest?
     private var lastBox: CGRect?
     private var lastFaceTime = -Double.infinity
     private var displacement = SIMD3<Float>.zero
     private var baselineWidth = 0.0
     private var latestWidth = 0.0
-    public var onTranslation: ((SIMD3<Float>) -> Void)?
-    public var onPose: ((Double, Double, Double) -> Void)?
+    public var onFrame: (@MainActor (Double, Double, Double, SIMD3<Float>) -> Void)?
+    private var frameSerial: UInt64 = 0
+    private var baselineRoll = 0.0
+    private var latestRoll = 0.0
+    private var rollFilter = OneEuroFilter()
+    private var previousYaw: Double?
+    private var previousTime: Double?
+
     public var imageOrientation: CGImagePropertyOrientation = .up
 
     // 可调参数（由 AudioPlayer 写入）
@@ -177,6 +181,9 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
             self.pitchFilter.minCutoff = self.minCutoff
             self.pitchFilter.beta = self.beta
             self.pitchFilter.derivativeCutoff = self.derivativeCutoff
+            self.rollFilter.minCutoff = self.minCutoff
+            self.rollFilter.beta = self.beta
+            self.rollFilter.derivativeCutoff = self.derivativeCutoff
         }
     }
 
@@ -233,13 +240,17 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         guard isRunning || session.isRunning else { return }
         session.stopRunning()
         queue.async { [weak self] in
-            self?.tracking = nil
             self?.lastBox = nil
-            self?.sequence = VNSequenceRequestHandler()
+            self?.lastFaceTime = -.infinity
+            self?.yawFilter.reset()
+            self?.pitchFilter.reset()
+            self?.rollFilter.reset()
+            self?.previousYaw = nil
+            self?.previousTime = nil
             self?.displacement = .zero
         }
         statsLock.lock(); isRunning = false; statsLock.unlock()
-        stateLock.lock(); latestValid = false; stateLock.unlock()
+        stateLock.lock(); frameSerial &+= 1; latestValid = false; stateLock.unlock()
     }
 
     /// 把当前头位设为零点。返回 false 表示当前没检测到脸。
@@ -248,6 +259,8 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         let ok = latestValid
         let cx = latestCX, cy = latestCY, nose = latestNose
         if ok {
+            frameSerial &+= 1
+            baselineRoll = latestRoll
             baselineWidth = latestWidth
             baselineCX = cx; baselineCY = cy; baselineNose = nose; hasBaseline = true
             baselineVisionYaw = latestVisionYaw
@@ -258,6 +271,9 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         queue.async { [weak self] in
             self?.yawFilter.reset()
             self?.pitchFilter.reset()
+            self?.rollFilter.reset()
+            self?.previousYaw = nil
+            self?.previousTime = nil
             self?.displacement = .zero
         }
         return true
@@ -265,6 +281,7 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
 
     public func resetCalibration() {
         stateLock.lock()
+        frameSerial &+= 1
         hasBaseline = false
         baselineCX = 0.5; baselineCY = 0.5; baselineNose = 0
         baselineVisionYaw = nil; baselineVisionPitch = nil
@@ -272,6 +289,9 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         queue.async { [weak self] in
             self?.yawFilter.reset()
             self?.pitchFilter.reset()
+            self?.rollFilter.reset()
+            self?.previousYaw = nil
+            self?.previousTime = nil
             self?.displacement = .zero
         }
     }
@@ -287,18 +307,9 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         let timestamp = pts.isFinite ? pts : CACurrentMediaTime()
         statsLock.lock(); frames += 1; statsLock.unlock()
 
-        var target = lastBox
-        if timestamp - lastFaceTime > 0.8 {
-            target = nil
-            if tracking != nil { sequence = VNSequenceRequestHandler(); tracking = nil }
-        } else if let tracking {
-            do {
-                try sequence.perform([tracking], on:sampleBuffer, orientation:imageOrientation)
-                if let prediction = tracking.results?.first as? VNDetectedObjectObservation, prediction.confidence > 0.55 {
-                    target = prediction.boundingBox
-                }
-            } catch { self.tracking = nil }
-        }
+        // Landmarks already supply a fresh face box. Reuse IoU association
+        // instead of running a second Vision object tracker on the same frame.
+        let target = timestamp - lastFaceTime > 0.8 ? nil : lastBox
         let handler = VNImageRequestHandler(
             cmSampleBuffer: sampleBuffer,
             orientation: imageOrientation,
@@ -316,21 +327,19 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         let selected = Self.choose(boxes:facesFound.map(\.boundingBox), target:target)
         guard let selected else {
             if timestamp - lastFaceTime < 0.35 { return }
-            stateLock.lock(); latestValid = false; stateLock.unlock()
+            stateLock.lock(); frameSerial &+= 1; latestValid = false; stateLock.unlock()
             if lastDetected {
                 lastDetected = false
                 yawFilter.reset()
                 pitchFilter.reset()
+                rollFilter.reset()
+                previousYaw = nil
+                previousTime = nil
             }
             return
         }
         let face = facesFound[selected]
         lastBox = face.boundingBox; lastFaceTime = timestamp
-        if let tracking { tracking.inputObservation = face }
-        else {
-            tracking = VNTrackObjectRequest(detectedObjectObservation:face)
-            tracking?.trackingLevel = .fast
-        }
         statsLock.lock(); faces += 1; statsLock.unlock()
         lastDetected = true
 
@@ -342,12 +351,16 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         let visionPitch = face.pitch.map { $0.doubleValue * 180 / Double.pi }
 
         stateLock.lock()
+        frameSerial &+= 1
+        let serial = frameSerial
         latestValid = true
+        latestRoll = (face.roll?.doubleValue ?? 0) * 180.0 / Double.pi
+        let rollDeg = latestRoll - (hasBaseline ? baselineRoll : 0)
         latestCX = cx; latestCY = cy
         latestWidth = Double(box.width)
         let referenceWidth = hasBaseline ? baselineWidth : 0
         let referenceX = baselineCX
-        if let nose { latestNose = nose }
+        latestNose = nose ?? 0
         latestVisionYaw = visionYaw; latestVisionPitch = visionPitch
         let baseVisionYaw = hasBaseline ? baselineVisionYaw : 0
         let baseVisionPitch = hasBaseline ? baselineVisionPitch : 0
@@ -361,17 +374,18 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         configLock.unlock()
 
         // 鼻尖偏移 ∝ sin(yaw)。基准未校准时以 0（正脸）为基准。
-        let rel = (nose ?? baseNose) - baseNose
-        let rawYawDeg = visionYaw.flatMap { value in baseVisionYaw.map { value - $0 } }
-            ?? asin(min(max(rel * 1.6, -0.95), 0.95)) * 180.0 / Double.pi
+        let fallback = visionYaw.flatMap { value in baseVisionYaw.map { value - $0 } }
+        let dt = min(0.1, max(0.001, timestamp - (previousTime ?? timestamp - 1.0/30)))
+        let rawYawDeg = Self.continuousYaw(nose: nose, baseline: baseNose, fallback: fallback,
+                                           previous: previousYaw, dt: dt)
+        previousYaw = rawYawDeg
+        previousTime = timestamp
         let rawPitchDeg = visionPitch.flatMap { value in baseVisionPitch.map { value - $0 } }
             ?? (baseCY - cy) * 2.0 * 40.0
-        let rollDeg = (face.roll?.doubleValue ?? 0) * 180.0 / Double.pi
-
         let scaledYaw = min(max(rawYawDeg * sens, -maxYaw), maxYaw)
         let filteredYaw = min(max(yawFilter.filter(scaledYaw, timestamp: timestamp), -maxYaw), maxYaw)
         let filteredPitch = min(max(pitchFilter.filter(rawPitchDeg, timestamp: timestamp), -40), 40)
-        let filteredRoll = min(max(rollDeg, -45), 45)
+        let filteredRoll = min(max(rollFilter.filter(rollDeg, timestamp:timestamp), -45), 45)
 
         stateLock.lock(); latestRawYaw = filteredYaw; stateLock.unlock()
 
@@ -384,14 +398,27 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
             let z = (referenceWidth/Double(box.width)-1)*0.6*max(0,1-abs(filteredYaw)/25)
             targetPosition = SIMD3(Float(min(0.12,max(-0.12,x))),Float(min(0.10,max(-0.10,y))),Float(min(0.15,max(-0.15,z))))
         }
-        displacement += (targetPosition-displacement)*0.14
+        displacement += (targetPosition-displacement)*Float(1 - pow(0.86, dt*30))
         let position = displacement
-        let translation = onTranslation
-        let callback = onPose
-        DispatchQueue.main.async {
-            translation?(position)
-            callback?(filteredYaw, filteredPitch, filteredRoll)
+        let delivery = CACurrentMediaTime()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isRunningNow, CACurrentMediaTime()-delivery < 0.15 else { return }
+            self.stateLock.lock()
+            let valid = self.frameSerial == serial && self.latestValid
+            self.stateLock.unlock()
+            if valid { self.onFrame?(filteredYaw, filteredPitch, filteredRoll, position) }
         }
+    }
+
+    /// Retain the continuous landmark cue used in 0.9.5. Rate limit abrupt
+    /// changes of estimator when the eyes or nose disappear at large yaw.
+    public static func continuousYaw(nose: Double?, baseline: Double, fallback: Double?,
+                                     previous: Double?, dt: Double) -> Double {
+        let estimate = nose.map { asin(min(0.95,max(-0.95,($0-baseline)*1.6))) * 180 / .pi }
+            ?? fallback ?? previous ?? 0
+        guard let previous else { return estimate }
+        let step = (nose == nil ? 120.0 : 420.0) * min(0.1,max(0.001,dt))
+        return previous + min(step,max(-step,estimate-previous))
     }
 
     /// Reject abrupt jumps to a face that does not overlap the tracked box.

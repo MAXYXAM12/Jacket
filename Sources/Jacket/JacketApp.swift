@@ -337,6 +337,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum JacketLauncher {
     @MainActor static func main() {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--album-fixture" {
+            _ = NSApplication.shared
+            exit(SnapshotRenderer.renderAlbumGrid(to: CommandLine.arguments[2]) ? 0 : 1)
+        }
         if CommandLine.arguments.dropFirst().first == "--spatial-report" {
             Task {
                 let report = await AppleWorker.measure()
@@ -404,9 +408,10 @@ struct JacketApp: App {
         .defaultSize(width: 1320, height: 860)
         .commands {
             CommandGroup(after: .newItem) {
-                Button("导入音乐文件夹…") {
-                    if let url = FilePicker.chooseFolder() {
-                        Task { await library.importFolder(url) }
+                Button("添加音乐…") {
+                    let urls = FilePicker.chooseSources()
+                    if !urls.isEmpty {
+                        Task { await library.importFiles(urls) }
                     }
                 }
                 .keyboardShortcut("o", modifiers: [.command])

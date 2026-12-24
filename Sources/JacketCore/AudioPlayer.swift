@@ -121,6 +121,24 @@ public final class AudioPlayer: ObservableObject {
         }
     }
 
+    @Published private var fixed96ByDevice = UserDefaults.standard.dictionary(forKey: "dsp.fixed96ByDevice") as? [String: Bool] ?? [:]
+
+    public var prefersFixed96: Bool {
+        get { selectedOutputDevice.map { fixed96ByDevice[$0.uid] == true } ?? false }
+        set {
+            guard let uid = selectedOutputDevice?.uid, !uid.isEmpty else { return }
+            fixed96ByDevice[uid] = newValue
+            UserDefaults.standard.set(fixed96ByDevice, forKey: "dsp.fixed96ByDevice")
+        }
+    }
+
+    public var fixed96Available: Bool {
+        guard let device = selectedOutputDevice else { return false }
+        return OutputDeviceManager.supports(nominalSampleRate: 96_000, deviceID: device.id)
+    }
+
+    public var fixed96Active: Bool { upsamplingEnabled && prefersFixed96 && fixed96Available }
+
     @Published public var upsamplingEnabled: Bool {
         didSet {
             UserDefaults.standard.set(upsamplingEnabled, forKey: "dsp.upsampling")
@@ -376,20 +394,10 @@ public final class AudioPlayer: ObservableObject {
         spatialRenderer.apply(spatialSettings)
         spatialRenderer.setVolume(volume)
         spatialRenderer.onNote = { [weak self] in self?.rendererNote = $0 }
-        faceTracker.onTranslation = { [weak self] position in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let s = self.spatialSettings
-                guard s.enabled, s.layout.hasPointSources, s.next.translation, s.trackingEnabled,
-                    !s.manualYawEnabled, s.trackerSource == .visionCamera else { return }
-                self.spatialRenderer.setTranslation(position)
-            }
-        }
-        faceTracker.onPose = { [weak self] yaw, pitch, roll in
-            Task { @MainActor [weak self] in
-                guard self?.spatialSettings.trackerSource == .visionCamera else { return }
-                self?.handleTrackedPose(yaw: yaw, pitch: pitch, roll: roll)
-            }
+        faceTracker.onFrame = { [weak self] yaw, pitch, roll, position in
+            guard let self, self.spatialSettings.trackerSource == .visionCamera else { return }
+            self.handleTrackedPose(yaw: yaw, pitch: pitch, roll: roll,
+                                   position: self.spatialSettings.next.translation ? position : .zero)
         }
         headphoneTracker.onPose = { [weak self] yaw, pitch, roll in
             Task { @MainActor [weak self] in
@@ -697,6 +705,9 @@ public final class AudioPlayer: ObservableObject {
         ))
 
         let info = OutputDeviceManager.deviceInfo(device.id)
+        let audit = OutputDeviceManager.clockAudit(device.id, expected: verifyRate)
+        items.append(OutputVerificationItem(id: "stream-rates", label: "HAL 采样率核对",
+            detail: audit.detail, passed: audit.matches))
         items.append(OutputVerificationItem(
             id: "physical-format",
             label: "设备物理流",
@@ -741,6 +752,10 @@ public final class AudioPlayer: ObservableObject {
                 detail: filterInfo.summary,
                 passed: abs(Double(filterInfo.outputRate) - playbackSampleRate) < 1
             ))
+        } else if sourceSampleRate > 0, abs(sourceSampleRate - playbackSampleRate) > 0.5 {
+            items.append(OutputVerificationItem(id: "filter", label: "采样率转换",
+                detail: "系统转换器 · " + String(format: "%.1f → %.1f kHz", sourceSampleRate/1000, playbackSampleRate/1000),
+                passed: !isLoading))
         } else if upsamplingEnabled {
             items.append(OutputVerificationItem(
                 id: "filter",
@@ -968,7 +983,8 @@ public final class AudioPlayer: ObservableObject {
         let useApple = mode != .jacket && abs(targetRate - track.sampleRate) > 0.5
         // A failed Apple conversion must not activate a hidden comparison
         // interpolator or a two-phase preference when the device is at 4×.
-        let spec = useApple ? FilterDesignSpec.standard : designSpec
+        let spec = useApple ? FilterDesignSpec.standard : designSpec.compatibleWithConversion(
+            inputRate: track.sampleRate, outputRate: targetRate)
         let filter = spec.resolvedFilter
         let plan = PlaybackPlan(spatialSettings,peakProtection:protection,normalization:normalization)
         let spatialConfig = plan.spatial
@@ -1230,6 +1246,7 @@ public final class AudioPlayer: ObservableObject {
             return supportedRate(AudioPipeline.targetSampleRate)
         }
         guard upsamplingEnabled else { return track.sampleRate }
+        if fixed96Active, AudioPipeline.canUseFixed96(track.sampleRate) { return 96_000 }
         // Integer-multiple, family-preserving: 44.1 → 88.2/176.4, 48 → 96/192.
         return supportedRate(AudioPipeline.targetSampleRate(
             forSourceRate: track.sampleRate,
@@ -1677,12 +1694,12 @@ public final class AudioPlayer: ObservableObject {
         updateSpatialStatusText()
     }
 
-    private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double) {
+    private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero) {
         guard spatialSettings.enabled, spatialSettings.layout.usesHeadTracking, spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return }
         lastPoseYaw = yaw
         lastPosePitch = pitch
         lastPoseRoll = roll
-        spatialRenderer.ingestPose(yaw: yaw, pitch: pitch, roll: roll)
+        spatialRenderer.ingestPose(yaw: yaw, pitch: pitch, roll: roll, position: position)
     }
 
     private func configureTrackers() {

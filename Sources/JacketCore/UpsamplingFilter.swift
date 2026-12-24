@@ -130,13 +130,15 @@ public struct FilterKernelInfo: Sendable {
     public let tapsPerPhase: Int
     public let coefficientCount: Int
     public let apodizing: Bool
+    public internal(set) var designLabel: String? = nil
+    public var displayName: String { designLabel ?? filter.displayName }
 
     public var summary: String {
-        "\(filter.displayName) · \(phaseCount) phases × \(tapsPerPhase) taps\(apodizing ? " · apod" : "")"
+        "\(displayName) · \(phaseCount) phases × \(tapsPerPhase) taps\(apodizing && designLabel == nil ? " · apod" : "")"
     }
 }
 
-public struct FilterKernel {
+public struct FilterKernel: Sendable {
     public let info: FilterKernelInfo
     public let coefficients: [Double]
     public let upFactor: Int

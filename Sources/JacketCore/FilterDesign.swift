@@ -124,7 +124,7 @@ public struct FilterDesignSpec: Codable, Equatable, Sendable {
     /// two-phase only. Short interpolation and linear Kaiser/Gaussian support 4×.
     public var supportsFourTimes: Bool {
         interpolation != .polyphaseSinc || (phaseResponse == .linear &&
-            (designMethod == .kaiser || designMethod == .gaussian))
+            (designMethod == .kaiser || designMethod == .gaussian || designMethod == .apodizing))
     }
 
     public func effectiveUpsamplingFactor(_ requested: Int) -> Int {
@@ -381,7 +381,14 @@ public enum FilterDesign {
                     ? exp(-0.5 * pow(distance / sigma, 2))
                     : besselI0(beta * sqrt(max(0, 1 - ratio * ratio))) / denominator
                 let sinc = j == 0 ? 2 * cutoff : sin(2 * .pi * cutoff * distance) / (.pi * distance)
-                h[center + j] = sinc * window
+                // Raised-cosine bandwidth B = half the available transition.
+                // The remaining guard on each side absorbs Kaiser broadening.
+                var taper = 1.0
+                if spec.designMethod == .apodizing {
+                    let x = solution.transitionWidthHz * 0.5 * distance / Double(inRate)
+                    taper = abs(x - 0.5) < 1e-8 ? .pi / 4 : cos(.pi * x) / (1 - 4*x*x)
+                }
+                h[center + j] = sinc * window * taper
                 h[center - j] = h[center + j]
             }
         }
@@ -399,7 +406,8 @@ public enum FilterDesign {
             for index in range { table[index] /= sum }
         }
         let info = FilterKernelInfo(filter: .parametricKaiser, inputRate: inRate, outputRate: outRate,
-            phaseCount: up, tapsPerPhase: stride, coefficientCount: table.count, apodizing: false)
+            phaseCount: up, tapsPerPhase: stride, coefficientCount: table.count, apodizing: spec.designMethod == .apodizing,
+            designLabel: spec.designMethod.shortName + " · " + spec.phaseResponse.rawValue)
         return FilterKernel(info: info, coefficients: table, upFactor: up, downFactor: down,
                             lookahead: spec.phaseResponse == .minimum ? 0 : half)
     }
@@ -458,19 +466,54 @@ public enum FilterDesign {
             phaseCount: up,
             tapsPerPhase: taps,
             coefficientCount: table.count,
-            apodizing: false
+            apodizing: false, designLabel: algorithm.rawValue
         )
         return FilterKernel(info: info, coefficients: table, upFactor: up, downFactor: down)
     }
 
-    /// Solves the filter length, then verifies the *actual* coefficients and
-    /// lengthens the kernel until the measured passband ripple and worst-case
-    /// stopband response both satisfy the spec.
+    private struct Entry: Sendable {
+        let input: Double
+        let output: Double
+        let spec: FilterDesignSpec
+        let kernel: FilterKernel
+        let measurement: FilterResponseMeasurement
+    }
+    // Four immutable FIRs shared across Settings and track loads. Design and
+    // FFT work run outside the lock. Invalid or unverified designs never enter.
+    private final class Cache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [Entry] = []
+        func find(_ input: Double, _ output: Double, _ spec: FilterDesignSpec) -> Entry? {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries.first { $0.input == input && $0.output == output && $0.spec == spec }
+        }
+        func insert(_ entry: Entry) {
+            lock.lock()
+            defer { lock.unlock() }
+            entries.removeAll { $0.input == entry.input && $0.output == entry.output && $0.spec == entry.spec }
+            if entries.count >= 4 { entries.removeFirst() }
+            entries.append(entry)
+        }
+    }
+    private static let cache = Cache()
+
+    /// Increase the prototype length until the measured passband and stopband meet the spec.
     public static func verifiedKernel(
         inputRate: Double,
         outputRate: Double,
         spec: FilterDesignSpec
     ) -> (kernel: FilterKernel?, measurement: FilterResponseMeasurement?) {
+        if let hit = cache.find(inputRate, outputRate, spec) { return (hit.kernel, hit.measurement) }
+        let result = designAndVerify(inputRate: inputRate, outputRate: outputRate, spec: spec)
+        if let kernel = result.kernel, let measurement = result.measurement {
+            cache.insert(Entry(input: inputRate, output: outputRate, spec: spec, kernel: kernel, measurement: measurement))
+        }
+        return result
+    }
+
+    private static func designAndVerify(inputRate: Double, outputRate: Double, spec: FilterDesignSpec)
+        -> (kernel: FilterKernel?, measurement: FilterResponseMeasurement?) {
         guard inputRate.isFinite, outputRate.isFinite,
               (1000...1_536_000).contains(inputRate), (1000...1_536_000).contains(outputRate) else { return (nil, nil) }
         var spec = spec.compatibleWithConversion(inputRate: inputRate, outputRate: outputRate)
@@ -496,7 +539,7 @@ public enum FilterDesign {
         // Over-fitting a wide transition gives the unconstrained cosine basis
         // room to oscillate. Start at the estimated order, even below 65 taps.
         let minimum = spec.designMethod == .equiripple ? 9 : 65
-        let scale = spec.designMethod == .gaussian ? 1.99 : (spec.designMethod == .kaiser ? 1.055 : 1)
+        let scale = spec.designMethod == .apodizing ? 2.12 : (spec.designMethod == .gaussian ? 1.99 : (spec.designMethod == .kaiser ? 1.055 : 1))
         var taps = oddTapCount(Int(ceil(Double(initial) * scale * inputRate / clock)), minimum: minimum)
         var last: FilterResponseMeasurement?
         for _ in 0..<8 {
@@ -599,7 +642,7 @@ public enum FilterDesign {
             phaseCount: 2,
             tapsPerPhase: taps,
             coefficientCount: table.count,
-            apodizing: apodizing
+            apodizing: apodizing, designLabel: "Halfband"
         )
         return FilterKernel(info: info, coefficients: table, upFactor: 2, downFactor: 1, lookahead: half)
     }
@@ -698,10 +741,16 @@ public enum FilterDesign {
         let peakToPeak = maximumDb - minimumDb
         let maxDeviation = max(abs(minimumDb), abs(maximumDb))
         var frequencies = [Double](), magnitudes = [Double](), groupDelay = [Double]()
+        // Verify the full prototype above, display only the output band.
+        let nyquist = Double(kernel.info.outputRate) / 2
         for j in 0..<count {
-            let k = j * (fft.size / 2) / (count - 1)
-            frequencies.append(Double(k) * step)
-            magnitudes.append(db(r[k], i[k]))
+            let f = Double(j) * nyquist / Double(count - 1)
+            let k = min(fft.size / 2, Int((f / step).rounded()))
+            // Label every sampled FFT bin with its actual frequency. The
+            // rational output Nyquist may fall between bins, evaluate it directly.
+            let atEdge = j == count - 1
+            frequencies.append(atEdge ? nyquist : Double(k) * step)
+            magnitudes.append(atEdge && kernel.downFactor > 1 ? response(nyquist) : db(r[k], i[k]))
             // Adjacent dense bins avoid phase wrapping on long prototypes.
             let l = max(0, k - 1), u = min(fft.size / 2, k + 1)
             let phase = atan2(i[u] * r[l] - r[u] * i[l], r[u] * r[l] + i[u] * i[l])
@@ -709,8 +758,12 @@ public enum FilterDesign {
             groupDelay.append(Double(k) * step <= passEdge * 1.05 ? delay : 0)
         }
 
-        let peak = impulse.reduce(0.0) { max($0, abs($1)) }
-        let normalizedImpulse = peak > 0 ? impulse.map { $0 / peak } : impulse
+        // Choose the phase for an input impulse aligned with the output clock.
+        let down = kernel.downFactor
+        let offset = (kernel.lookahead * phases) % down
+        let displayed = down == 1 ? impulse : stride(from: offset, to: impulse.count, by: down).map { impulse[$0] }
+        let peak = displayed.reduce(0.0) { max($0, abs($1)) }
+        let normalizedImpulse = peak > 0 ? displayed.map { $0 / peak } : displayed
 
         return FilterResponseMeasurement(
             frequenciesHz: frequencies,

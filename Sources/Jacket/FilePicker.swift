@@ -3,15 +3,16 @@ import Foundation
 
 @MainActor
 enum FilePicker {
-    static func chooseFolder() -> URL? {
+    static func chooseSources() -> [URL] {
         let panel = NSOpenPanel()
-        panel.title = "选择音乐文件夹"
-        panel.message = "Jacket 只会读取你选择的文件夹中的音频文件。"
-        panel.canChooseFiles = false
+        panel.title = "添加音乐"
+        panel.message = "可同时选择多个文件和文件夹。文件夹自动更新，单曲仅单独索引。"
+        panel.canChooseFiles = true
+        panel.prompt = "添加到曲库"
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.canCreateDirectories = false
-        return panel.runModal() == .OK ? panel.url : nil
+        return panel.runModal() == .OK ? panel.urls : []
     }
 
     /// Purchased / downloaded files already in the macOS Music library are

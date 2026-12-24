@@ -31,11 +31,17 @@ public final class LibraryStore: ObservableObject {
     @Published public var errorMessage: String?
 
     private let storageURL: URL
+    private let managesArtworkCache: Bool
+    @Published public private(set) var individualFiles: Set<String> = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    @Published public private(set) var incompleteFolders: Set<String> = []
+
     private var rescanTimer: Timer?
 
     private struct Snapshot: Codable {
         var tracks: [Track]
         var folders: [String]
+        var individualFiles: [String]?
         var fileSignatures: [String: FileSignature]?
         var playCounts: [String: Int]?
         var playEvents: [PlayEvent]?
@@ -48,9 +54,10 @@ public final class LibraryStore: ObservableObject {
     private static let currentMetadataRevision = 3
     private var metadataRevision = 0
 
-    public init() {
+    public init(storageURL customURL: URL? = nil) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        storageURL = base
+        managesArtworkCache = customURL == nil
+        storageURL = customURL ?? base
             .appendingPathComponent("Jacket", isDirectory: true)
             .appendingPathComponent("Library.json")
         load()
@@ -112,42 +119,122 @@ public final class LibraryStore: ObservableObject {
         return !ArtworkStore.hasReadableImage(for: track.artworkID)
     }
 
-    public func importFolder(_ url: URL) async {
-        guard !isImporting else { return }
-        isImporting = true
-        statusMessage = "正在扫描 \(url.lastPathComponent)…"
-        let accessing = url.startAccessingSecurityScopedResource()
-        let scanned = await Task.detached(priority: .userInitiated) {
-            LibraryScanner.scan(folder: url)
-        }.value
-        if accessing {
-            url.stopAccessingSecurityScopedResource()
-        }
-        if !folders.contains(url.path) {
-            folders.append(url.path)
-            folders.sort()
-        }
-        merge(scanned)
-        statusMessage = scanned.isEmpty ? "未发现支持的音频文件" : "已索引 \(scanned.count) 首曲目"
-        isImporting = false
-        persist()
+    public static nonisolated func contains(_ path: String, in root: String) -> Bool {
+        path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
-    public func importFiles(_ urls: [URL]) async {
-        guard !isImporting, !urls.isEmpty else { return }
-        isImporting = true
-        statusMessage = "正在读取音频元数据…"
-        let access = urls.map { $0.startAccessingSecurityScopedResource() }
-        let scanned = await Task.detached(priority: .userInitiated) {
-            LibraryScanner.scan(files: urls)
-        }.value
-        for (index, url) in urls.enumerated() where access[index] {
-            url.stopAccessingSecurityScopedResource()
+    // Imports from downloads, the Finder and the picker may arrive during a timer scan.
+    private func acquireScan() async {
+        if isImporting {
+            await withCheckedContinuation { waiting.append($0) }
+        } else {
+            isImporting = true
         }
-        merge(scanned)
-        statusMessage = "已添加 \(scanned.count) 首曲目"
-        isImporting = false
-        persist()
+    }
+
+    private func releaseScan() {
+        if waiting.isEmpty { isImporting = false }
+        else { waiting.removeFirst().resume() }
+    }
+
+    public func importFolder(_ url: URL) async { await importFiles([url]) }
+
+    public func importFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        await acquireScan()
+        defer { releaseScan() }
+        statusMessage = "正在扫描 \(urls.count) 个来源…"
+        await update(urls, refreshing: false, silent: false)
+    }
+
+    private struct Batch: Sendable {
+        var roots = Set<String>()
+        var incomplete = Set<String>()
+        var singles = Set<String>()
+        var signatures: [String: FileSignature] = [:]
+        var decoded: [Track] = []
+        var skipped = 0
+        var unreadable = Set<String>()
+    }
+
+    private nonisolated static func scan(_ urls: [URL], known: [String: FileSignature], refreshing: Bool) -> Batch {
+        let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+        defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+        var batch = Batch()
+        for original in urls {
+            guard original.isFileURL else { batch.skipped += 1; continue }
+            let url = original.standardizedFileURL
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+            if refreshing || values?.isDirectory == true {
+                guard batch.roots.insert(url.path).inserted else { continue }
+                let walk = LibraryScanner.inventory(in: url)
+                if !walk.complete { batch.incomplete.insert(url.path) }
+                for file in walk.files {
+                    if let signature = LibraryScanner.signature(for: file) {
+                        batch.signatures[file.standardizedFileURL.path] = signature
+                    } else { batch.incomplete.insert(url.path) }
+                }
+            } else if values?.isRegularFile == true,
+                      LibraryScanner.supportedExtensions.contains(url.pathExtension.lowercased()),
+                      let signature = LibraryScanner.signature(for: url) {
+                batch.singles.insert(url.path)
+                batch.signatures[url.path] = signature
+            } else { batch.skipped += 1 }
+        }
+        let changed = batch.signatures.compactMap { path, signature in
+            known[path] == signature ? nil : URL(fileURLWithPath: path)
+        }
+        for track in LibraryScanner.scan(files: changed) {
+            if track.sampleRate > 0 && track.duration > 0 {
+                batch.decoded.append(track)
+            } else {
+                // Retry an unfinished download next time. Never let a failed
+                // parse wipe out an existing track's metadata or history.
+                batch.skipped += 1
+                batch.signatures.removeValue(forKey: track.path)
+                batch.unreadable.insert(track.path)
+                batch.singles.remove(track.path)
+            }
+        }
+        return batch
+    }
+
+    private func update(_ urls: [URL], refreshing: Bool, silent: Bool) async {
+        let known = fileSignatures
+        let batch = await Task.detached(priority: silent ? .utility : .userInitiated) {
+            Self.scan(urls, known: known, refreshing: refreshing)
+        }.value
+        let previous = Set(folders)
+        let previousSingles = individualFiles
+        if !batch.singles.isEmpty { individualFiles.formUnion(batch.singles) }
+        let roots = previous.union(batch.roots)
+        if previous != roots { folders = roots.sorted() }
+        let previousMissing = incompleteFolders
+        let missing = incompleteFolders.subtracting(batch.roots).union(batch.incomplete)
+        if missing != incompleteFolders { incompleteFolders = missing }
+
+        let vanished = refreshing ? tracks.filter { item in
+            batch.signatures[item.path] == nil && !individualFiles.contains(item.path) && !batch.unreadable.contains(item.path)
+                && batch.roots.contains { Self.contains(item.path, in: $0) }
+                && !batch.incomplete.contains { Self.contains(item.path, in: $0) }
+        } : []
+        let added = batch.decoded.filter { known[$0.path] == nil }.count
+        let updated = batch.decoded.count - added
+        let unchanged = batch.signatures.count - batch.decoded.count
+        let changes = !batch.decoded.isEmpty || !vanished.isEmpty || previous != roots || previousSingles != individualFiles
+        if changes {
+            if !batch.decoded.isEmpty { merge(batch.decoded) }
+            fileSignatures = known.merging(batch.signatures) { _, new in new }
+            forget(vanished)
+            persist()
+        }
+        if !silent || changes || previousMissing != missing {
+            var parts = ["新增 \(added)", "更新 \(updated)", "未变 \(unchanged)"]
+            if !vanished.isEmpty { parts.append("已移除 \(vanished.count)") }
+            if batch.skipped > 0 { parts.append("跳过 \(batch.skipped)") }
+            if !batch.incomplete.isEmpty { parts.insert("\(batch.incomplete.count) 个目录未完整读取，保留索引", at: 0) }
+            statusMessage = parts.joined(separator: " · ")
+        }
     }
 
     /// Idempotent: call once when the UI appears. The timer fires on the main
@@ -169,56 +256,10 @@ public final class LibraryStore: ObservableObject {
     /// A no-op keeps the previous status message so the 60 s tick is invisible.
     public func rescanFolders(silent: Bool = false) async {
         guard !isImporting, !folders.isEmpty else { return }
-        isImporting = true
-        defer { isImporting = false }
+        await acquireScan()
+        defer { releaseScan() }
         if !silent { statusMessage = "正在更新曲库…" }
-
-        let roots = folders.map { URL(fileURLWithPath: $0).standardizedFileURL.path + "/" }
-        let outsideSignatures = fileSignatures.filter { path, _ in
-            !roots.contains(where: { path.hasPrefix($0) })
-        }
-        let folderPaths = folders
-        let current = await Task.detached(priority: .utility) { () -> [String: FileSignature] in
-            var result: [String: FileSignature] = [:]
-            for path in folderPaths {
-                let url = URL(fileURLWithPath: path)
-                let accessing = url.startAccessingSecurityScopedResource()
-                for file in LibraryScanner.audioFiles(in: url) {
-                    guard let signature = LibraryScanner.signature(for: file) else { continue }
-                    result[file.path] = signature
-                }
-                if accessing { url.stopAccessingSecurityScopedResource() }
-            }
-            return result
-        }.value
-
-        let changed = current.filter { path, signature in
-            fileSignatures[path] != signature
-        }.keys
-        let changedURLs = changed.map(URL.init(fileURLWithPath:))
-        let vanished = tracks.filter { track in
-            roots.contains(where: { track.path.hasPrefix($0) }) && current[track.path] == nil
-        }
-        guard !changedURLs.isEmpty || !vanished.isEmpty else {
-            if !silent { statusMessage = "曲库已是最新 · \(tracks.count) 首曲目" }
-            return
-        }
-
-        if !changedURLs.isEmpty {
-            let scanned = await Task.detached(priority: .utility) {
-                LibraryScanner.scan(files: changedURLs)
-            }.value
-            merge(scanned)
-        }
-        if !vanished.isEmpty {
-            let removedIDs = Set(vanished.map(\.id.uuidString))
-            tracks.removeAll { removedIDs.contains($0.id.uuidString) }
-            playCounts = playCounts.filter { !removedIDs.contains($0.key) }
-            playEvents.removeAll { removedIDs.contains($0.trackID.uuidString) }
-        }
-        fileSignatures = outsideSignatures.merging(current) { _, new in new }
-        statusMessage = "曲库已更新 · \(tracks.count) 首曲目"
-        persist()
+        await update(folders.map { URL(fileURLWithPath: $0) }, refreshing: true, silent: silent)
     }
 
     public func toggleFavorite(_ track: Track) {
@@ -255,19 +296,39 @@ public final class LibraryStore: ObservableObject {
         persist()
     }
 
-    public func removeFolder(_ path: String) {
-        folders.removeAll { $0 == path }
-        let removedIDs = tracks
-            .filter { $0.folderPath.hasPrefix(path) }
-            .map { $0.id.uuidString }
-        fileSignatures = fileSignatures.filter { !$0.key.hasPrefix(path) }
-        tracks.removeAll { $0.folderPath.hasPrefix(path) }
-        for id in removedIDs {
-            playCounts.removeValue(forKey: id)
+    public func removeSingle(_ path: String) {
+        guard !isImporting, individualFiles.remove(path) != nil else { return }
+        if folders.contains(where: { Self.contains(path, in: $0) }) {
+            statusMessage = "已取消单独索引，所在文件夹仍自动更新该曲目"
+        } else {
+            forget(tracks.filter { $0.path == path })
+            statusMessage = "已从曲库移除单曲 · 原文件未改动"
         }
-        playEvents.removeAll { removedIDs.contains($0.trackID.uuidString) }
-        statusMessage = "已从 Jacket 曲库移除；原始文件未改动"
         persist()
+    }
+
+    public func removeFolder(_ path: String) {
+        guard !isImporting, folders.contains(path) else { return }
+        folders.removeAll { $0 == path }
+        incompleteFolders.remove(path)
+        let removed = tracks.filter { item in
+            Self.contains(item.path, in: path) && !individualFiles.contains(item.path)
+                && !folders.contains { Self.contains(item.path, in: $0) }
+        }
+        forget(removed)
+        statusMessage = "已移除来源，减少 \(removed.count) 首 · 原文件未改动"
+        persist()
+    }
+
+    private func forget(_ removed: [Track]) {
+        guard !removed.isEmpty else { return }
+        let ids = Set(removed.map(\.id))
+        let paths = Set(removed.map(\.path))
+        tracks.removeAll { ids.contains($0.id) }
+        fileSignatures = fileSignatures.filter { !paths.contains($0.key) }
+        let keys = Set(ids.map(\.uuidString))
+        playCounts = playCounts.filter { !keys.contains($0.key) }
+        playEvents.removeAll { ids.contains($0.trackID) }
     }
 
     private func merge(_ scanned: [Track]) {
@@ -279,9 +340,6 @@ public final class LibraryStore: ObservableObject {
                 incoming.dateAdded = existing.dateAdded
             }
             byPath[incoming.path] = incoming
-            if let signature = LibraryScanner.signature(for: incoming.url) {
-                fileSignatures[incoming.path] = signature
-            }
         }
         tracks = byPath.values.sorted(by: LibraryStore.albumTrackOrder)
     }
@@ -313,6 +371,9 @@ public final class LibraryStore: ObservableObject {
             let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
             tracks = snapshot.tracks.sorted(by: LibraryStore.albumTrackOrder)
             folders = snapshot.folders
+            individualFiles = Set(snapshot.individualFiles ?? tracks.map(\.path).filter { path in
+                !folders.contains { Self.contains(path, in: $0) }
+            })
             fileSignatures = snapshot.fileSignatures ?? [:]
             if fileSignatures.isEmpty {
                 // Old snapshots have no fingerprints. Seed them by stat-ing
@@ -348,6 +409,7 @@ public final class LibraryStore: ObservableObject {
             let snapshot = Snapshot(
                 tracks: tracks,
                 folders: folders,
+                individualFiles: individualFiles.sorted(),
                 fileSignatures: fileSignatures,
                 playCounts: playCounts,
                 playEvents: playEvents,
@@ -356,6 +418,7 @@ public final class LibraryStore: ObservableObject {
             let data = try encoder.encode(snapshot)
             try data.write(to: storageURL, options: .atomic)
             MemoryDiagnostics.log("persist wrote \(data.count) bytes → \(storageURL.path) rev=\(metadataRevision)")
+            guard managesArtworkCache else { return }
             let identifiers = Set(tracks.compactMap(\.artworkID))
             Task.detached(priority: .utility) {
                 ArtworkStore.prune(keeping: identifiers)

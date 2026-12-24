@@ -15,10 +15,12 @@ public final class PrimaryAmbientProcessor {
     private let setup: FFTSetupD
     private let window: [Double]
     private let normalization: [Double]
+    private let stabilizeCenter: Bool
     private let smoothing: Double
 
     public init?(sampleRate: Double, fftSize: Int = 1024, hopSize: Int = 256,
-                 covarianceSeconds: Double = 0.04) {
+                 covarianceSeconds: Double = 0.04, stabilizeCenter: Bool = false) {
+        self.stabilizeCenter = stabilizeCenter
         guard sampleRate.isFinite, sampleRate > 0, covarianceSeconds > 0,
               fftSize >= 16, fftSize <= 8192, fftSize.nonzeroBitCount == 1,
               hopSize > 0, hopSize <= fftSize / 2, fftSize % hopSize == 0 else { return nil }
@@ -94,6 +96,11 @@ public final class PrimaryAmbientProcessor {
                     li[k] = p*y + c*v + d*u
                     rr[k] = c*x + d*y + q*u
                     ri[k] = c*y - d*x + q*v
+                }
+                if stabilizeCenter {
+                    let keep = StereoCovariance(ll:a[k],rr:b[k],crossReal:cr[k]).centerWeight
+                    lr[k] += keep*(x-lr[k]); li[k] += keep*(y-li[k])
+                    rr[k] += keep*(u-rr[k]); ri[k] += keep*(v-ri[k])
                 }
                 if k == 0 || k == half {
                     li[k] = 0; ri[k] = 0

@@ -347,6 +347,9 @@ struct SpatialSettingsView: View {
             numberRow("环境分解强度","设为 0 时跳过 P/A，保留前方双音箱",\.adaptiveAmbientBlend)
             Slider(value:binding(\.adaptiveAmbientBlend),in:0...1)
             if draft.adaptiveAmbientBlend > 0 {
+                Toggle("稳定中央声像", isOn: binding(\.stabilizeCenter))
+                Text("仅在左右高度相关、接近居中时，减少环境分配带来的偏移。关闭可对照原始分解。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("分解算法",selection:binding(\.primaryAmbientAlgorithm)) {
                     ForEach(PrimaryAmbientAlgorithm.allCases) { item in Text(item.title).tag(item) }
                 }
@@ -541,6 +544,8 @@ struct SpatialSettingsView: View {
                         Text("本地签名可使用摄像头或 Core Motion。系统自动头追需要单独签名授权。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    Text("正视屏幕时校准。先关闭位移，再轻缓转头，确认正中声像稳定。")
+                        .font(.caption).foregroundStyle(.secondary)
                     LabeledContent("摄像头权限", value: player.spatialCameraAuthorizationText)
                     HStack {
                         Button("请求摄像头权限") {

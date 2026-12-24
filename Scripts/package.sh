@@ -8,6 +8,7 @@ swift build "${flags[@]}"
 bin="$(swift build "${flags[@]}" --show-bin-path)"
 "$bin/JacketChecks" --dsp-only
 "$bin/JacketChecks" --apple-src
+"$bin/JacketChecks" --release-101
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")

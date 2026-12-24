@@ -12,9 +12,9 @@
   &nbsp;|&nbsp; <a href="https://github.com/MAXYXAM12/Jacket/issues">Issues</a>
 </p>
 
-**Released version 0.10.0 · build 47** · Apple Silicon · macOS 14.2+
+**Released version 0.10.1 · build 48** · Apple Silicon · macOS 14.2+
 
-[Download DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.10.0/Jacket-0.10.0.dmg) · [Release notes and SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.10.0) · [Listening guide in Chinese](Docs/Listening.md) · [Benchmarks](Docs/Performance.md)
+[Download DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.10.1/Jacket-0.10.1.dmg) · [Release notes and SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.10.1) · [Listening guide in Chinese](Docs/Listening.md) · [Benchmarks](Docs/Performance.md)
 
 ## From the MacBook headphone jack
 
@@ -22,9 +22,21 @@ Jacket takes its name from the **MacBook headphone jack**. Play a stereo recordi
 
 Browse a local library by album or artist, manage a queue, follow lyrics and review listening history. Choose the built-in headphone output or an external DAC and inspect engine rate, hardware format and exclusive access. Actual output capabilities depend on the device. Exclusive access alone cannot guarantee bit-perfect playback.
 
+## Changes in 0.10.1
+
+Press **⌘O** or drag files and folders from Finder into the window. Manage sources from the Folders page. Folders refresh every minute. Individually added files remain indexed independently. Incomplete scans retain existing entries. Removing the last source clears the corresponding favorites and listening history while leaving files on disk.
+
+Under **Settings → Upsampling**, opt into 96 kHz per device. The default still follows the source clock family. This release also adds a linear-phase Apodizing filter, HAL clock checks and an [analysis of processing order](Docs/SRC.md).
+
+The sidebar now has one Settings button. About shows the installed version and build. It contacts GitHub for the latest stable release only when you check for updates. The loading indicator sits beside the preparation status. The play button still toggles autoplay while the track loads.
+
+**Camera tracking** estimates yaw from the nose relative to the eyes and falls back to Vision angles. Calibration now includes roll. Face the screen and calibrate with translation off for a first comparison.
+
+**Adaptive Enhancement** now keeps more centered, in-phase content in the front pair. Turn off center stabilization in the decomposition panel for comparison. Four-way diffusion matches delays across each mirrored pair while retaining different delays between angles.
+
 ## Getting started
 
-1. Open the DMG and drag **Jacket.app** into Applications. This arm64 build is ad-hoc signed and has no Developer ID signature or Apple notarization. It reuses the public 0.9.7 library and preferences.
+1. Open the DMG and drag **Jacket.app** into Applications. This arm64 build is ad-hoc signed and has no Developer ID signature or Apple notarization. It keeps your existing library and preferences.
 2. Import a local file. Check the device, level and rate under Output & Performance. Playback or device selection can change the system default output. Start with spatial processing off for a stereo reference.
 3. For a desktop speaker setup, select Virtual Speakers and start with room effects and tracking off. For a stable front image with more ambience, choose Adaptive Enhancement and start with basic separation.
 4. Change one parameter at a time and apply the edits. Output & Performance shows first PCM readiness and full preparation time. Actual sound starts after device and renderer startup.
@@ -84,8 +96,6 @@ On macOS 27 with a compatible build, Music Understanding runs in a helper proces
 
 Choose a converter under **Settings → Upsampling → Local converter**. This selection applies to local stereo and spatial playback on the next load. Use the apply button to reload the current track at the same position. For 44.1 or 48 kHz sources, the hardware and filter determine whether 2× or 4× is available. Identical rates bypass conversion.
 
-> The options below describe main. The v0.10.0 download above offers a single Apple preset and predates the phase and verification fixes.
-
 | Converter | When to use it |
 |---|---|
 | Jacket FIR | Set bandwidth and rejection targets and inspect impulse response, ringing and group delay |
@@ -96,7 +106,7 @@ Choose a converter under **Settings → Upsampling → Local converter**. This s
 
 **Jacket FIR** defaults to linear-phase Kaiser at 18 kHz. Choose a 20 kHz passband to retain more treble. Equiripple uses weighted least squares to control passband and stopband errors. Gaussian uses a Gaussian window. Halfband preserves the original samples and computes only the intermediate samples, with a transition that crosses the input Nyquist frequency. Linear and cubic interpolation are available for comparison.
 
-Linear-phase Kaiser and Gaussian support 4×. Equiripple, Halfband, mixed phase and minimum phase are limited to 2×. Halfband requires linear phase. See the [measurements and test commands](Docs/SRC.md) for ringing, overshoot and imaging results.
+Linear-phase Kaiser, Gaussian and Apodizing support 4×. Equiripple, Halfband, mixed phase and minimum phase are limited to 2×. Halfband requires linear phase. See the [measurements and test commands](Docs/SRC.md) for ringing, overshoot and imaging results.
 
 **Levels** include waveform, loudness and peak estimates, static gain control and optional output limiting. A pre-render estimate cannot guarantee a true-peak ceiling after binaural processing.
 

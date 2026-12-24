@@ -164,16 +164,12 @@ struct NowPlayingBar: View {
                             Circle()
                                 .fill(.white)
                                 .frame(width: 38, height: 38)
-                            if !isWeb && player.isLoading {
-                                Image(systemName:player.pendingAutoplay ? "pause.fill" : "play.fill")
-                                    .foregroundStyle(.black)
-                                ProgressView().controlSize(.regular).tint(.gray.opacity(0.65))
-                            } else {
-                                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(.black)
-                                    .offset(x: isPlaying ? 0 : 1)
-                            }
+                            let pause = !isWeb && player.isLoading ? player.pendingAutoplay : isPlaying
+                            Image(systemName: pause ? "pause.fill" : "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.black)
+                                .offset(x: pause ? 0 : 1)
+                                .accessibilityLabel(pause ? "暂停" : "播放")
                         }
                     }
                     .buttonStyle(.plain)
@@ -493,14 +489,22 @@ private struct WaveformProgressView: View {
             HStack {
                 Text(formatTime(currentTime))
                 Spacer()
-                if !player.preparationStage.isEmpty {
+                if player.isLoading {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+                        Text((player.preparationStage.isEmpty ? "正在准备" : player.preparationStage)
+                             + (player.pendingAutoplay ? "" : " · 就绪后暂停"))
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    .foregroundStyle(JacketTheme.accent)
+                } else if !player.preparationStage.isEmpty {
                     Text(player.preparationStage + (player.isLoading && !player.pendingAutoplay ? " · 就绪后暂停" : "")).lineLimit(1)
                         .foregroundStyle(JacketTheme.accent)
                 } else if let gain = player.analysis?.gainAppliedDb, gain < -0.05 {
                     Text("静态衰减 \(formatDecibels(gain)) dB")
                         .foregroundStyle(JacketTheme.accentWarm)
                 } else if let info = player.activeFilterInfo {
-                    Text(info.filter.displayName)
+                    Text(info.displayName).lineLimit(1)
                         .foregroundStyle(JacketTheme.accent)
                 } else {
                     Text(player.currentTrack?.format.uppercased() ?? "波形")

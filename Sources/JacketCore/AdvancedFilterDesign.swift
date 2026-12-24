@@ -8,6 +8,7 @@ public enum DesignMethod: String, CaseIterable, Codable, Identifiable, Sendable 
     case kaiser = "Kaiser Windowed-Sinc"
     case equiripple = "Parks–McClellan Equiripple"
     case gaussian = "Gaussian Windowed-Sinc"
+    case apodizing = "Raised-Cosine Apodizing"
     case halfband = "Halfband 2× 结构"
 
     public var id: String { rawValue }
@@ -16,6 +17,7 @@ public enum DesignMethod: String, CaseIterable, Codable, Identifiable, Sendable 
         case .kaiser: return "Kaiser"
         case .equiripple: return "Equiripple"
         case .gaussian: return "Gaussian"
+        case .apodizing: return "Apodizing"
         case .halfband: return "Halfband"
         }
     }
@@ -27,7 +29,7 @@ public enum DesignMethod: String, CaseIterable, Codable, Identifiable, Sendable 
     /// A halfband filter is symmetric by construction: phase 0 is a single
     /// delay tap, so a non-linear phase would destroy the zero-coefficient
     /// structure the renderer relies on. The phase choice is therefore fixed.
-    public var locksPhase: Bool { self == .halfband }
+    public var locksPhase: Bool { self == .halfband || self == .apodizing }
 
     /// A Gaussian window has no independent ripple control — its passband
     /// deviation follows from the window shape and the tap count. Showing a
@@ -47,6 +49,8 @@ public enum DesignMethod: String, CaseIterable, Codable, Identifiable, Sendable 
             return "Lawson 加权最小二乘近似等波纹响应，分别约束通带偏差和阻带。求解比窗函数耗时。"
         case .gaussian:
             return "高斯窗 sinc。时域包络平滑，通带偏差由窗形决定。"
+        case .apodizing:
+            return "升余弦过渡带与 Kaiser 窗组合。平滑高频滚降，计算量增加，不能消除录音中已有的全部振铃。"
         case .halfband:
             return "半带结构保留原采样点。过渡带跨越输入奈奎斯特频率，缩短振铃，牺牲部分高频镜像抑制。"
         }

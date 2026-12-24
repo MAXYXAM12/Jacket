@@ -22,12 +22,18 @@ struct BasicSettingsView: View {
     private var spec: FilterDesignSpec { player.designSpec }
 
     @ViewState private var referenceRate = 44_100.0
+    private var referenceOutput: Double {
+        player.fixed96Active ? 96_000 : referenceRate * Double(player.effectiveUpsamplingFactor)
+    }
+    private var referenceSpec: FilterDesignSpec {
+        spec.compatibleWithConversion(inputRate: referenceRate, outputRate: referenceOutput)
+    }
     private var solution: FilterDesignSolution {
-        FilterDesign.solve(spec: spec.prototype, inputRate: referenceRate)
+        FilterDesign.solve(spec: referenceSpec.prototype, inputRate: referenceRate)
     }
 
     private var referenceLabel: String {
-        String(format: "%.1f → %.1f", referenceRate / 1000, referenceRate / 1000 * Double(player.effectiveUpsamplingFactor))
+        String(format: "%.1f → %.1f", referenceRate / 1000, referenceOutput / 1000)
     }
 
     private var responseKey: String {
@@ -39,7 +45,7 @@ struct BasicSettingsView: View {
             String(spec.passbandEdgeHz),
             String(spec.stopbandAttenuationDb),
             String(spec.passbandRippleDb),
-            String(player.effectiveUpsamplingFactor),
+            String(referenceOutput),
             String(player.upsamplingEnabled)
         ].joined(separator: "-")
     }
@@ -59,6 +65,8 @@ struct BasicSettingsView: View {
             case "appearance":
                 appearanceSection
                 accentColorSection
+            case "about":
+                AboutJacket()
                 aboutSection
             case "src": filterSection
             case "levels": levelSection
@@ -166,6 +174,15 @@ struct BasicSettingsView: View {
             Toggle("启用升频滤波", isOn: $player.upsamplingEnabled)
 
             if player.upsamplingEnabled {
+                Toggle("此设备优先使用 96 kHz", isOn: $player.prefersFixed96)
+                    .disabled(player.selectedOutputDevice == nil)
+                if player.prefersFixed96 {
+                    Text(player.fixed96Available
+                        ? "仅本地播放 · \(player.selectedOutputDevice?.name ?? "")。44.1 → 96 使用 320/147，48 → 96 使用 2×，96 直通。88.2、176.4、192 也转换到 96 kHz。"
+                        : "设备未报告支持 96 kHz，已沿用同族策略。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if !player.fixed96Active {
                 Picker("输出采样率", selection: Binding(
                     get: { player.effectiveUpsamplingFactor },
                     set: { player.upsamplingFactor = $0 }
@@ -182,6 +199,7 @@ struct BasicSettingsView: View {
                     .foregroundStyle(JacketTheme.tertiaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                }
                 Group {
                     Picker("本地升频转换器", selection: $player.srcMode) {
                         ForEach(SRCMode.allCases, id: \.self) { mode in
@@ -196,6 +214,10 @@ struct BasicSettingsView: View {
                     Text("44.1 kHz").tag(44_100.0)
                     Text("48 kHz").tag(48_000.0)
                 }.pickerStyle(.segmented)
+                if referenceSpec != spec {
+                    Text("该转换比例不支持当前算法，图表和实际转换均使用线性相位 Kaiser。原偏好保留。")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 parameterRow("插值算法", note: spec.interpolation.summary) {
                 Picker("插值算法", selection: binding(\.interpolation)) {
                     ForEach(InterpolationAlgorithm.allCases) { algorithm in
@@ -218,7 +240,7 @@ struct BasicSettingsView: View {
             parameterRow(
                 "相位类型",
                 note: spec.designMethod.locksPhase
-                    ? "半带结构要求线性相位，因此固定"
+                    ? "此设计固定使用线性相位"
                     : "线性相位保持恒定群延迟（脉冲可有前后振铃）；混合与最小相位重新分配前后振铃，群延迟随频率变化",
                 locked: spec.designMethod.locksPhase,
                 lockedValue: "Linear Phase"
@@ -354,6 +376,7 @@ struct BasicSettingsView: View {
     // MARK: - 自动求解（只读）
 
     private var derivedBlock: some View {
+        let spec = referenceSpec
         let taps = response?.tapsPerPhase ?? solution.tapsPerPhase
         let groupDelayMs = response?.groupDelayMs(at: 1000) ?? solution.groupDelayMs
         let windowName = spec.designMethod == .equiripple ? "优化方式" : "Kaiser β"
@@ -400,8 +423,8 @@ struct BasicSettingsView: View {
                 )
                 derivedCell(
                     "过采样倍率",
-                    "\(player.effectiveUpsamplingFactor)×",
-                    "多相 \(player.effectiveUpsamplingFactor) 相"
+                    player.fixed96Active && referenceRate == 44_100 ? "320/147" : "\(Int(referenceOutput/referenceRate))×",
+                    player.fixed96Active && referenceRate == 44_100 ? "320 相 · 抽取 147" : "多相 \(Int(referenceOutput/referenceRate)) 相"
                 )
             }
         }
@@ -425,7 +448,8 @@ struct BasicSettingsView: View {
     // MARK: - 实测
 
     private var measurementBlock: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let spec = referenceSpec
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 sectionDivider("实测 · \(referenceLabel) kHz（参考设计）")
                 if isMeasuring {
@@ -544,7 +568,7 @@ struct BasicSettingsView: View {
             }
             if player.upsamplingEnabled, !usesAppleSRC, let response {
                 LabeledContent("参考设计内核") {
-                    Text("\(spec.interpolation == .polyphaseSinc ? spec.designMethod.shortName : spec.interpolation.rawValue) · \(response.tapsPerPhase) taps/phase")
+                    Text("\(referenceSpec.interpolation == .polyphaseSinc ? referenceSpec.designMethod.shortName : referenceSpec.interpolation.rawValue) · \(response.tapsPerPhase) taps/phase")
                         .font(.system(size: 10, design: .monospaced))
                 }
             }
@@ -574,7 +598,10 @@ struct BasicSettingsView: View {
             return "解码 → Float32 → 32-bit Float 输出"
         }
         var parts = ["解码 → Float64"]
-        if player.upsamplingEnabled { parts.append(usesAppleSRC ? "\(player.effectiveUpsamplingFactor)× \(player.srcMode.title)" : "\(player.effectiveUpsamplingFactor)× \(spec.interpolation == .polyphaseSinc ? "多相 FIR" : spec.interpolation.rawValue)") }
+        if player.upsamplingEnabled {
+            let ratio = player.fixed96Active ? "96 kHz" : "\(player.effectiveUpsamplingFactor)×"
+            parts.append(ratio + " " + (usesAppleSRC ? player.srcMode.title : (spec.interpolation == .polyphaseSinc ? "多相 FIR" : spec.interpolation.rawValue)))
+        }
         if player.normalizationEnabled { parts.append("响度归一化") }
         if player.peakProtection && player.canUsePeakHeadroom { parts.append("输出余量") }
         parts.append("Float32")
@@ -814,9 +841,10 @@ struct BasicSettingsView: View {
         let token = measureToken
         guard player.upsamplingEnabled else { response = nil; isMeasuring = false; return }
         isMeasuring = true
-        let spec = player.designSpec
+        response = nil
+        let spec = referenceSpec
         let inputRate = referenceRate
-        let rate = inputRate * Double(player.effectiveUpsamplingFactor)
+        let rate = referenceOutput
         // Debounce typing and selection changes before starting numerical work.
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled, token == measureToken else { return }
@@ -928,7 +956,8 @@ struct SettingsView: View {
                 Text("升频").tag("src")
                 Text("空间音频").tag("advanced")
                 Text("电平").tag("levels")
-                Text("外观与关于").tag("appearance")
+                Text("外观").tag("appearance")
+                Text("关于").tag("about")
             }
             .pickerStyle(.segmented).labelsHidden().padding(.horizontal,20).frame(height:54)
             Divider()
