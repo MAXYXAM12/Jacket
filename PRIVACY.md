@@ -8,6 +8,10 @@
 - 曲库、收藏、设置和播放统计等数据保存在用户目录下的 Jacket Application Support 数据中。
 - Jacket 本体不包含广告或第三方分析 SDK。
 
+## 可选的乐器辅助分析
+
+开启乐器辅助后，Jacket 将所选本地文件的路径交给随应用打包的独立分析进程，通过 Apple Music Understanding 生成乐器活动、响度和节奏信息。分析进程在临时目录中写入结果，主程序读取后尝试删除该目录。播放会话在内存中最多缓存 12 份成功的分析结果。关闭应用后清空缓存。此功能无需上传音乐到 Jacket 服务器。
+
 ## 摄像头与头动追踪
 
 - 摄像头画面通过 AVFoundation 和 Vision 在本机内存中处理，用于估计头部姿态。
@@ -23,6 +27,7 @@ Apple Music 网页播放增强功能需要系统音频采集权限。采集到�
 
 根据你使用的功能，Jacket 或外部组件可能访问：
 
+- Apple MusicKit 可在获得授权后向 Apple 请求目录搜索结果和封面信息。
 - `itunes.apple.com`：目录搜索与元数据查询，请求可能包含搜索词、曲目或专辑标识；
 - `music.apple.com`：Apple Music 网页会话、搜索与播放；
 - GitHub、Homebrew、容器镜像仓库及相关上游地址：准备可选下载环境；

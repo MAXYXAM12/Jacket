@@ -13,6 +13,8 @@ struct SpatialSettingsView: View {
     @ViewState private var showBands = false
     @ViewState private var showRoomDetails = false
     @ViewState private var showTrackingDetails = false
+    @ViewState private var measuring = false
+    @ViewState private var measurements = ""
     @ViewState private var confirmReset = false
 
     private enum ListeningPose: String, CaseIterable, Identifiable {
@@ -28,7 +30,33 @@ struct SpatialSettingsView: View {
     }
 
     private var dirty: Bool { draft != player.spatialSettings }
-    private var needsPreparation: Bool { draft.requiresPreparation(comparedTo: player.spatialSettings) }
+    private enum Panel: String, Identifiable {
+        case overview = "方案", analysis = "分解", bands = "分频", scene = "声场", room = "房间", renderer = "渲染", pose = "头动"
+        var id: Self { self }
+    }
+    @ViewState private var panel: Panel = .overview
+    @ViewState private var showAlgorithm = false
+    @ViewState private var showDiagnostics = false
+    private var panels: [Panel] {
+        guard draft.enabled else { return [.overview] }
+        var items = [Panel.overview]
+        if draft.layout == .adaptive { items.append(.analysis) }
+        if draft.layout == .msThree { items.append(.bands) }
+        if draft.layout.hasPointSources { items.append(.scene) }
+        if draft.layout.supportsRoom || draft.layout == .adaptive { items.append(.room) }
+        if draft.layout.usesHeadTracking { items += [.renderer,.pose] }
+        return items
+    }
+    private var plan: PlaybackPlan { PlaybackPlan(draft,peakProtection:player.peakProtection,normalization:player.normalizationEnabled) }
+    private var actionHint: String {
+        if !dirty { return "几何和头位支持实时调整。其他参数编辑后统一应用。" }
+        if player.currentTrack == nil { return "应用后保存，下次载入时生效。" }
+        switch player.changeForDraft(draft) {
+        case .audio: return "重新准备当前曲目，保留播放位置和暂停状态。"
+        case .graph: return "复用已准备的音频，只重连渲染器。"
+        case .live: return "实时参数立即更新，起播策略从下次载入生效。"
+        }
+    }
     private var pose: ListeningPose {
         draft.manualYawEnabled ? .manual : (draft.trackingEnabled ? .tracking : .fixed)
     }
@@ -42,7 +70,7 @@ struct SpatialSettingsView: View {
         mutate(&next)
         next.normalize()
         draft = next
-        if applyLive {
+        if applyLive && !next.requiresPreparation(comparedTo:player.spatialSettings) {
             player.updateSpatialSettings { $0 = next }
             draft = player.spatialSettings
         }
@@ -63,19 +91,50 @@ struct SpatialSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
-                statusSection
-                if draft.enabled {
-                    layoutSection
-                    if draft.layout.usesCrossfeed { crossfeedSection }
-                    if draft.layout.hasPointSources { geometrySection }
-                    if draft.layout == .msThree { bandsSection }
-                    if draft.layout.supportsRoom { roomSection }
-                    if draft.layout.usesHeadTracking { trackingSection }
+            VStack(alignment:.leading,spacing:10) {
+                HStack {
+                    Toggle("空间音频",isOn:binding(\.enabled)).toggleStyle(.switch)
+                    Spacer()
+                    if draft.enabled {
+                        Picker("方案",selection:binding(\.layout)) {
+                            ForEach(activeModes) { mode in Text(mode.title).tag(mode) }
+                        }.labelsHidden().frame(maxWidth:230)
+                    }
                 }
-                resetSection
+                Text(draft.signalPath).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal:false,vertical:true)
+                if panels.count > 1 {
+                    Picker("空间设置",selection:$panel) {
+                        ForEach(panels) { item in Text(item.rawValue).tag(item) }
+                    }.labelsHidden().pickerStyle(.segmented)
+                }
             }
+            .padding(.horizontal,20).padding(.vertical,12)
+            Divider()
+            Form {
+                switch panel {
+                case .overview:
+                    if draft.enabled { overviewSection }
+                    if draft.enabled && draft.layout.usesCrossfeed { crossfeedSection }
+                    statusSection
+                    resetSection
+                case .analysis:
+                    analysisSection
+                    if draft.adaptiveAmbientBlend > 0 { sendSection }
+                case .scene:
+                    geometrySection
+                    if draft.layout == .adaptive && draft.adaptiveAmbientBlend > 0 { routingSection }
+                case .bands: bandsSection
+                case .room: roomSection
+                case .renderer: engineSection
+                case .pose: trackingSection
+                }
+            }
+            .id(panel)
             .formStyle(.grouped)
+            .onChange(of:panels) { _, choices in
+                if !choices.contains(panel) { panel = .overview }
+            }
             Divider()
             actionBar
         }
@@ -86,11 +145,13 @@ struct SpatialSettingsView: View {
         }
         .onChange(of: player.spatialSettings) { old, new in
             if draft == old { draft = new }
+            else if old.next.mastering != new.next.mastering { draft.next.mastering = new.next.mastering }
         }
         .confirmationDialog("恢复空间音频默认参数？", isPresented: $confirmReset) {
             Button("恢复默认参数", role: .destructive) {
                 let old = draft
                 var reset = SpatialSettings()
+                reset.next.mastering = old.next.mastering
                 reset.enabled = old.enabled; reset.layout = old.layout
                 reset.trackingEnabled = old.trackingEnabled
                 reset.manualYawEnabled = old.manualYawEnabled
@@ -109,9 +170,7 @@ struct SpatialSettingsView: View {
                 Text(dirty ? "有未应用的更改" : (player.isLoading ? "正在准备当前曲目" : "空间设置已应用"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(dirty ? JacketTheme.accentWarm : .primary)
-                Text(dirty
-                     ? (needsPreparation ? "应用后重新准备当前曲目，保留播放位置。" : "应用后立即更新当前配置。")
-                     : "几何与头动参数实时更新；音频处理参数需应用。")
+                Text(actionHint)
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
             }
@@ -127,9 +186,47 @@ struct SpatialSettingsView: View {
         .background(.regularMaterial)
     }
 
+    private func setAnalysis(refine: Bool, understand: Bool) {
+        edit {
+            $0.primaryAmbientAlgorithm = .covarianceModel
+            $0.next.refine = refine
+            $0.next.understand = understand
+            if $0.adaptiveAmbientBlend == 0 { $0.adaptiveAmbientBlend = 0.5 }
+        }
+    }
+
+    private var overviewSection: some View {
+        Section {
+            Text(draft.layout.detail).font(.callout)
+            if draft.layout == .adaptive {
+                HStack {
+                    Button("基础分解") { setAnalysis(refine:false,understand:false) }
+                    Button("并行精修") { setAnalysis(refine:true,understand:false) }
+                    Button("精修 + 乐器辅助") { setAnalysis(refine:true,understand:true) }
+                        .disabled(!AppleCapabilities.music)
+                }.buttonStyle(.bordered)
+                Text("仅切换分解方案，保留声源、房间和追踪设置。基础分解最快，乐器辅助首次需等待 Apple 分析。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if plan.spatial?.refine == true || draft.streamingAnalysis {
+                    LabeledContent("起播策略",value:plan.summary)
+                }
+                if player.spatialSettings.enabled && player.spatialSettings.layout == .adaptive &&
+                    player.spatialSettings.adaptiveAmbientBlend > 0 {
+                    Picker("独听已应用的分量",selection:$player.primaryAmbientAudition) {
+                        ForEach(PrimaryAmbientAudition.allCases) { item in Text(item.title).tag(item) }
+                    }.pickerStyle(.segmented)
+                }
+            }
+        } header: { Label("当前方案",systemImage:"waveform.path") }
+    }
+
     private var statusSection: some View {
         Section {
-            Toggle("启用空间音频", isOn: binding(\.enabled))
+            Button("载入参考配置 · 前方 ±30° / 环境 ±110°") {
+                var reference = SpatialSettings.adaptiveReference
+                reference.next.mastering = draft.next.mastering
+                draft = reference
+            }
             LabeledContent("已应用配置") {
                 Text(player.spatialRenderSummary)
                     .font(.system(size: 10, design: .monospaced))
@@ -145,45 +242,164 @@ struct SpatialSettingsView: View {
                         .textSelection(.enabled)
                 }
             }
-            if player.isLoading {
-                ProgressView("正在准备音频…").controlSize(.small)
+            if !player.rendererNote.isEmpty {
+                Text(player.rendererNote).font(.caption).foregroundStyle(.secondary)
+            }
+            if !player.guidanceStatus.isEmpty {
+                Text(player.guidanceStatus).font(.caption).foregroundStyle(.secondary)
+            }
+            if !player.preparationStage.isEmpty {
+                LabeledContent("当前任务",value:player.preparationStage)
+                if player.preparedFraction > 0 { ProgressView(value:player.preparedFraction) }
+            }
+            if let first = player.firstReadyMs {
+                LabeledContent("首批可播放", value:String(format:"%.2f 秒",first/1000))
             }
             if let error = player.errorMessage {
                 Text(error).font(.caption).foregroundStyle(JacketTheme.accentWarm)
             }
         } header: {
-            Label("空间音频", systemImage: "headphones")
+            Label("播放状态", systemImage: "headphones")
         } footer: {
-            Text("仅对 Jacket 的本地空间播放链路生效。关闭时保留普通立体声播放及已配置的空间参数。未应用的编辑离开此页面后将丢弃。")
+            Text("仅对 Jacket 的本地空间播放链路生效。关闭时保留普通立体声播放及已配置的空间参数。切换设置页时会保留草稿，请在关闭前应用。")
         }
     }
 
-    private var layoutSection: some View {
+    private var engineSection: some View {
         Section {
-            Picker("渲染模式", selection: binding(\.layout)) {
-                ForEach(activeModes) { mode in Text(mode.title).tag(mode) }
+            Picker("空间渲染器", selection: binding(\.next.backend)) {
+                Text("HRTF HQ").tag(SpatialBackend.hrtfHQ)
+                Text("Apple Auto").tag(SpatialBackend.automatic)
+                if draft.canUsePhase { Text("PHASE · 实验").tag(SpatialBackend.phase) }
             }
-            .pickerStyle(.menu)
-            Text(draft.layout.detail)
-                .font(.caption)
-                .foregroundStyle(JacketTheme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            if draft.layout.isLegacy {
-                Label("旧版路径仅为已保存的配置保留；建议改用虚拟双音箱或独立 Crossfeed。", systemImage: "info.circle")
-                    .font(.caption)
-                    .foregroundStyle(JacketTheme.accentWarm)
+            .pickerStyle(.segmented)
+            if draft.usesPhase {
+                Text("PHASE 使用系统默认输出与独立播放时钟。建议先降低音量。当前后端强制使用点声源，无法保证设备采样率和独占输出。").font(.caption).foregroundStyle(JacketTheme.accentWarm)
             }
-            if draft.layout == .adaptive {
-                numberRow("环境分解强度", "0 = 双前方点源；1 = 完整估计的残余环境成分", \.adaptiveAmbientBlend, digits: 2)
-                Slider(value: binding(\.adaptiveAmbientBlend), in: 0...1)
-                Text("实验模式；高强度不一定带来更自然的结果。")
-                    .font(.caption).foregroundStyle(JacketTheme.secondaryText)
+            LabeledContent("个性化空间音频", value: AppleCapabilities.profile
+                ? "已签名授权，由系统根据个人配置应用" : "当前签名无权限，使用通用渲染")
+            DisclosureGroup("双耳测量与诊断",isExpanded:$showDiagnostics) {
+            HStack {
+                Button("离线测量 Apple 双耳输出") {
+                    measuring = true
+                    Task {
+                        measurements = await AppleWorker.measure()
+                        measuring = false
+                    }
+                }.disabled(measuring)
+                if measuring { ProgressView().controlSize(.small) }
+                Text("固定脉冲 · 不播放声音").font(.caption).foregroundStyle(.secondary)
+                if !measurements.isEmpty {
+                    Spacer()
+                    Button("复制结果") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(measurements,forType:.string)
+                    }
+                }
             }
+            if !measurements.isEmpty {
+                ScrollView([.horizontal,.vertical]) {
+                    Text(measurements).font(.system(size:10,design:.monospaced)).textSelection(.enabled)
+                }.frame(height:140)
+            }
+            }
+            if !draft.usesPhase {
+                Toggle("双耳渲染后使用 Apple Peak Limiter",isOn:binding(\.outputLimiter))
+                    .disabled(!AppleCapabilities.limiter && !draft.outputLimiter)
+                Text(AppleCapabilities.limiter
+                    ? "位于空间渲染器之后。可能改变大动态峰值，无法保证指定的真峰值上限。"
+                    : "当前环境没有可用的 Apple Peak Limiter。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("采样率转换器和升频倍率统一在「升频」中设置。").font(.caption).foregroundStyle(.secondary)
         } header: {
-            Label("渲染方式", systemImage: "dot.radiowaves.left.and.right")
-        } footer: {
-            Text("Crossfeed 是耳机交叉馈送；虚拟双音箱使用 HRTF。房间是虚拟音箱的可选处理，不再是独立模式。M/S、环境床和自适应则改变声源组织方式。")
+            Label("Apple 空间渲染", systemImage:"waveform.circle")
         }
+    }
+
+    private var routingSection: some View {
+        Section {
+            if draft.usesPhase {
+                LabeledContent("环境路径",value:"独立侧后方声源")
+            } else {
+                Picker("环境路径",selection:binding(\.next.ambient)) {
+                    ForEach(AmbientRoute.allCases,id:\.self) { item in Text(item.rawValue).tag(item) }
+                }
+            }
+            if draft.effectiveAmbient == .points || draft.effectiveAmbient == .diffuse {
+                numberRow("侧后方方位角","从正前方量起，允许 90° 到 165°",\.next.ambientAngle,unit:"°",digits:0,live:true)
+                Slider(value:binding(\.next.ambientAngle,live:true),in:90...165,step:1)
+            }
+        } header: { Label("环境声源",systemImage:"point.3.connected.trianglepath.dotted") }
+    }
+
+    private var sendSection: some View {
+        Section {
+                numberRow("Mid 发送比例","未发送的估计环境声保留在前方",\.next.midSend)
+                Slider(value:binding(\.next.midSend),in:0...1)
+                numberRow("Side 发送比例",nil,\.next.sideSend)
+                Slider(value:binding(\.next.sideSend),in:0...1)
+            let mid = draft.adaptiveAmbientBlend*draft.next.midSend
+            let side = draft.adaptiveAmbientBlend*draft.next.sideSend
+            LabeledContent("引导前的发送系数",value:String(format:"Mid × %.2f    Side × %.2f",mid,side))
+        } header: { Label("M/S 环境分配",systemImage:"arrow.triangle.branch") }
+        footer: { Text("仅作用于估计的环境声。未发送的分量保留在前方，系数不表示整首歌的能量占比。") }
+    }
+
+    private var analysisSection: some View {
+        Section {
+            numberRow("环境分解强度","设为 0 时跳过 P/A，保留前方双音箱",\.adaptiveAmbientBlend)
+            Slider(value:binding(\.adaptiveAmbientBlend),in:0...1)
+            if draft.adaptiveAmbientBlend > 0 {
+                Picker("分解算法",selection:binding(\.primaryAmbientAlgorithm)) {
+                    ForEach(PrimaryAmbientAlgorithm.allCases) { item in Text(item.title).tag(item) }
+                }
+                if draft.primaryAmbientAlgorithm == .covarianceModel {
+                    Toggle("NMF + WPE 并行精修",isOn:binding(\.next.refine))
+                    Toggle("流式分块分析（实验）",isOn:binding(\.streamingAnalysis))
+                        .disabled(draft.usesPhase || player.peakProtection || player.normalizationEnabled)
+                    if draft.usesPhase || player.peakProtection || player.normalizationEnabled {
+                        Text("流式分析需要 HRTF HQ 或 Auto，并关闭整曲静态余量和响度归一化。").font(.caption).foregroundStyle(.secondary)
+                    } else if draft.streamingAnalysis {
+                        Text("边解码边分解，保留完整播放缓冲。局部统计会影响声场，首批不等待乐器分析。").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if draft.next.refine && !plan.streaming {
+                        if !draft.usesPhase && !player.peakProtection {
+                            Toggle("首批就绪后播放，后台继续精修",isOn:binding(\.progressiveStart))
+                            Text("按顺序交付已完成的区间。关闭后等待整曲完成。").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            LabeledContent("整曲准备",value:plan.reason)
+                        }
+                    }
+                }
+                Toggle("Apple Music Understanding 乐器辅助",isOn:binding(\.next.understand))
+                    .disabled(!AppleCapabilities.music && !draft.next.understand)
+                Text(AppleCapabilities.music ? (plan.streaming ? "曲线就绪后平滑接入尚未发送的区间。已播放部分保持原样。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 和支持该框架的构建。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if draft.primaryAmbientAlgorithm != .classic {
+                    DisclosureGroup("算法参数",isExpanded:$showAlgorithm) {
+                if draft.primaryAmbientAlgorithm == .enhanced {
+                    numberRow("声道不平衡约束", "降低不相关但左右能量不等的信号被判为主要成分的概率；不是左右平衡。", \.primaryImbalanceConstraint, digits: 2)
+                    Slider(value: binding(\.primaryImbalanceConstraint), in: 0...1)
+                }
+                if draft.primaryAmbientAlgorithm == .covarianceModel {
+                    numberRow("环境模型学习", "0 = 等能量不相关环境模型；1 = 使用正则化的整曲统计模型。", \.primaryAmbientLearning, digits: 2)
+                    Slider(value: binding(\.primaryAmbientLearning), in: 0...1)
+                    numberRow("声像保真", "0 = 完整矩阵 Wiener；1 = 左右使用共同掩膜，保持每个时频单元的声道比例与相位差。", \.primaryImagePreservation, digits: 2)
+                    Slider(value: binding(\.primaryImagePreservation), in: 0...1)
+                    numberRow("统计偏差修正", "针对有限 STFT 样本导致的虚假特征值差异；较高值保留更多不确定残余。", \.primaryStatisticalShrinkage, digits: 2)
+                    Slider(value: binding(\.primaryStatisticalShrinkage), in: 0...1)
+                }
+                if draft.primaryAmbientAlgorithm != .classic {
+                    numberRow("瞬态保留", "保护检测到的起音，减少鼓点和辅音被误分到环境床。", \.primaryTransientProtection, digits: 2)
+                    Slider(value: binding(\.primaryTransientProtection), in: 0...1)
+                    numberRow("低频保留", "将 80 Hz 以下部分估计残余保留在前方，至 220 Hz 平滑退出；不强制单声道。", \.primaryBassProtection, digits: 2)
+                    Slider(value: binding(\.primaryBassProtection), in: 0...1)
+                }
+                    }
+                }
+            }
+        } header: { Label("主声与环境声分解",systemImage:"waveform") }
     }
 
     private var crossfeedSection: some View {
@@ -226,7 +442,7 @@ struct SpatialSettingsView: View {
         } header: {
             Label("声源几何与电平", systemImage: "ruler")
         } footer: {
-            Text("无待应用更改时，几何参数实时更新；Mid / Side 电平属于整曲预处理，修改后需应用。几何参数在点声源模式间共享。")
+            Text("无待应用更改时，普通模式几何参数实时更新。镜像反射和 Mid / Side 电平修改后需应用。几何参数在点声源模式间共享。")
         }
     }
 
@@ -253,14 +469,26 @@ struct SpatialSettingsView: View {
 
     private var roomSection: some View {
         Section {
-            Toggle("添加房间反射与混响", isOn: binding(\.erEnabled))
+            if draft.layout == .adaptive {
+                Toggle("为前方声源添加房间", isOn: binding(\.next.adaptiveRoom))
+            } else {
+                Toggle("添加房间反射与混响", isOn: binding(\.erEnabled))
+            }
             if draft.layout == .directStereo {
                 LabeledContent("虚拟音箱场景", value: draft.erEnabled ? "Room · 含房间" : "Monitor · 干声")
             }
-            if draft.erEnabled {
+            if draft.effectiveRoomEnabled {
+                if !draft.usesPhase {
+                    Picker("房间引擎",selection:binding(\.next.room)) {
+                        if draft.layout != .adaptive { Text("Jacket").tag(RoomEngine.jacket) }
+                        Text("Apple Reverb").tag(RoomEngine.apple)
+                        if draft.canUsePhase { Text("镜像反射 + Apple Reverb").tag(RoomEngine.rays) }
+                    }
+                }
+
                 Picker("房间尺度", selection: binding(\.erPreset)) {
                     ForEach(SpatialReverbPreset.selectableScales) { preset in
-                        Text("\(preset.title) · ×\(preset.roomScale.formatted(.number.precision(.fractionLength(0...2))))").tag(preset)
+                        Text(preset.title).tag(preset)
                     }
                 }
                 .pickerStyle(.menu)
@@ -268,8 +496,11 @@ struct SpatialSettingsView: View {
                     numberRow("Mid 房间发送量", "0 = 只有干声", \.centerReverbBlend)
                 }
                 numberRow(draft.layout == .msThree ? "Side 房间发送量" : "房间发送量", "0 = 无附加房间声；1 = 最大输入发送", \.sideReverbBlend)
-                numberRow("早期反射电平", nil, \.earlyLevelDb, unit: "dB", digits: 1)
-                numberRow("晚混响电平", nil, \.lateLevelDb, unit: "dB", digits: 1)
+                if draft.usesPhase || draft.next.room != .apple {
+                    numberRow("早期反射电平", nil, \.earlyLevelDb, unit: "dB", digits: 1)
+                }
+                numberRow("混响电平", nil, \.lateLevelDb, unit: "dB", digits: 1)
+                if !draft.usesPhase && draft.next.room == .jacket {
                 numberRow("基础 RT60", "房间尺度会乘到此参数上", \.lateRt60Seconds, unit: "s", digits: 2)
                 LabeledContent("尺度换算后 RT60（设计值）",
                                value: (draft.lateRt60Seconds * draft.erPreset.roomScale).formatted(.number.precision(.fractionLength(2))) + " s")
@@ -278,11 +509,12 @@ struct SpatialSettingsView: View {
                     numberRow("晚混响高频阻尼", nil, \.lateDampingHz, unit: "Hz", digits: 0)
                     numberRow("瞬态保护", "0 = 关闭；1 = 最大抑制起音时的湿声发送", \.transientProtection)
                 }
+                }
             }
         } header: {
             Label("房间声学", systemImage: "aqi.medium")
         } footer: {
-            Text("房间预设仅改变尺度，并非真实测量房间；同尺度的重复预设已合并。关闭后不处理早期反射与晚混响，也不会改变干声 HRTF。")
+            Text("镜像模式为每只前方音箱生成六个独立反射方向。Apple 预设可能自带早反射。关闭房间可单独比较定位。")
         }
     }
 
@@ -302,10 +534,17 @@ struct SpatialSettingsView: View {
             .pickerStyle(.menu)
             if pose == .tracking {
                 Picker("姿态来源", selection: binding(\.trackerSource, live: true)) {
-                    ForEach(SpatialTrackerSource.allCases) { source in Text(source.title).tag(source) }
+                    ForEach(SpatialTrackerSource.allCases) { source in
+                        Text(source.title).tag(source)
+                            .disabled(source == .system && !AppleCapabilities.headTracking)
+                    }
                 }
                 .pickerStyle(.menu)
                 if draft.trackerSource == .visionCamera {
+                    if !AppleCapabilities.headTracking {
+                        Text("本地签名可使用摄像头或 Core Motion。系统自动头追需要单独签名授权。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     LabeledContent("摄像头权限", value: player.spatialCameraAuthorizationText)
                     HStack {
                         Button("请求摄像头权限") {
@@ -315,6 +554,13 @@ struct SpatialSettingsView: View {
                         Button("打开系统权限设置") { player.openCameraPrivacySettings() }
                     }
                 }
+                if draft.trackerSource == .visionCamera && draft.layout.hasPointSources {
+                    Toggle("估算头部平移 · 实验",isOn:binding(\.next.translation,live:true))
+                    Text("请先校准正前方。根据脸框估算小范围位移，仅适合固定摄像头。").font(.caption).foregroundStyle(.secondary)
+                }
+                if draft.trackerSource == .system {
+                    Text(AppleCapabilities.headTracking ? "需要兼容的 AirPods，由系统管理校准。" : "当前签名不含自动头追权限。请选 Core Motion 或摄像头。").font(.caption).foregroundStyle(.secondary)
+                } else {
                 HStack {
                     Button("校准正前方") {
                         actionMessage = player.calibrateSpatialCenter() ? "已校准当前头位为正前方" : "校准失败：未取得姿态数据"
@@ -335,6 +581,7 @@ struct SpatialSettingsView: View {
                     numberRow("One-Euro 最小截止", "越低越平稳、延迟可能越大", \.oneEuroMinCutoff, unit: "Hz", live: true)
                     numberRow("One-Euro β", nil, \.oneEuroBeta, digits: 3, live: true)
                     numberRow("One-Euro 导数截止", nil, \.oneEuroDerivativeCutoff, unit: "Hz", live: true)
+                }
                 }
             } else if pose == .manual {
                 numberRow("手动偏航角", "不读取摄像头或运动传感器", \.manualYawDeg, unit: "°", digits: 0, live: true)

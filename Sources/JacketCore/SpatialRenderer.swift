@@ -17,10 +17,20 @@ public final class SpatialRenderer {
     private let rightPlayer = AVAudioPlayerNode()
     private let bedPlayer = AVAudioPlayerNode()
 
+    private var ambientNodes: [AVAudioPlayerNode] = []
+    private var rays: [(player: AVAudioPlayerNode, side: Int, path: ImageSourceRoom.Reflection)] = []
+    private var phase: PhaseTransport?
+    private var limiter: AVAudioUnitEffect?
+    private var transportWantsPlay = false
+    private var extraNodes: [AVAudioPlayerNode] = []
+    private var route: AmbientRoute = .bed
+    private var lastPreset: SpatialReverbPreset?
+    public var onNote: ((String) -> Void)?
     private var connectedLayout: SpatialLayout?
     private var activeClockNode: AVAudioPlayerNode?
     private var currentSettings = SpatialSettings()
     private var volume: Float = 1
+    private var adaptiveAudition: PrimaryAmbientAudition = .combined
 
     private var smoothedYaw: Float = 0
     private var smoothedPitch: Float = 0
@@ -62,10 +72,36 @@ public final class SpatialRenderer {
 
     /// 连接空间分支。`outputFormat` 为升频后 stereo Float32（设备同速率）。
     /// 调用前 engine 必须处于停止状态，且旧连接已全部断开。
-    public func connect(layout: SpatialLayout, outputFormat: AVAudioFormat) {
+    /// Report graph connection failures to the settings UI on SDKs which
+    /// expose the throwing graph API.
+    private func link(_ from: AVAudioNode, _ to: AVAudioNode, _ format: AVAudioFormat) throws {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            try engine.connectNode(from,to:to,format:format)
+            return
+        }
+        #endif
+        engine.connect(from,to:to,format:format)
+    }
+
+    public func connect(layout: SpatialLayout, outputFormat: AVAudioFormat) throws {
         disconnect()
         connectedLayout = layout
-        if layout != .crossfeed { engine.connect(environment, to: engine.mainMixerNode, format: outputFormat) }
+        defer { if !isConnected { disconnect() } }
+        if layout != .crossfeed {
+            if currentSettings.outputLimiter && !currentSettings.usesPhase {
+                guard AppleCapabilities.limiter else {
+                    throw AudioPipelineError.conversionFailed("找不到 Apple Peak Limiter，请在空间设置中关闭限幅。")
+                }
+                let effect = AVAudioUnitEffect(audioComponentDescription:AppleCapabilities.limiterComponent)
+                limiter = effect
+                engine.attach(effect)
+                try link(environment,effect,outputFormat)
+                try link(effect,engine.mainMixerNode,outputFormat)
+            } else {
+                try link(environment,engine.mainMixerNode,outputFormat)
+            }
+        }
 
         environment.outputType = .headphones
         environment.renderingAlgorithm = .HRTFHQ
@@ -73,46 +109,76 @@ public final class SpatialRenderer {
             environment.isListenerHeadTrackingEnabled = false
         }
 
-        switch layout {
-        case .crossfeed:
+        let s = currentSettings
+        route = layout == .adaptive ? s.effectiveAmbient : .bed
+        let algorithm: AVAudio3DMixingRenderingAlgorithm = s.next.backend == .automatic ? .auto : .HRTFHQ
+        environment.renderingAlgorithm = algorithm
+        guard let mono = monoFormat(for:outputFormat.sampleRate) else { throw AudioPipelineError.invalidSource }
+        func point(_ player: AVAudioPlayerNode) throws {
+            try link(player, environment, mono)
+            player.sourceMode = .pointSource
+            player.renderingAlgorithm = algorithm
+            player.reverbBlend = 0
+        }
+        func extra() throws -> AVAudioPlayerNode {
+            let node = AVAudioPlayerNode()
+            engine.attach(node)
+            extraNodes.append(node)
+            try point(node)
+            return node
+        }
+        if layout == .crossfeed {
             bedPlayer.sourceMode = .bypass
-            engine.connect(bedPlayer, to: engine.mainMixerNode, format: outputFormat)
-        case .ambienceBed:
-            engine.connect(bedPlayer, to: environment, format: outputFormat)
-            bedPlayer.sourceMode = .ambienceBed
-            bedPlayer.renderingAlgorithm = .HRTFHQ
-            bedPlayer.reverbBlend = Float(currentSettings.sideReverbBlend)
-        case .msThree:
-            guard let mono = monoFormat(for: outputFormat.sampleRate) else { return }
-            for player in [centerPlayer, leftPlayer, rightPlayer] {
-                engine.connect(player, to: environment, format: mono)
-                player.sourceMode = .pointSource
-                player.renderingAlgorithm = .HRTFHQ
-            }
-        case .directStereo, .speakerNatural, .stereoMonitor, .adaptive:
-            guard let mono = monoFormat(for: outputFormat.sampleRate) else { return }
-            for player in [leftPlayer, rightPlayer] {
-                engine.connect(player, to: environment, format: mono)
-                player.sourceMode = .pointSource
-                player.renderingAlgorithm = .HRTFHQ
+            try link(bedPlayer,engine.mainMixerNode,outputFormat)
+        }
+        if layout.hasPointSources {
+            if layout == .msThree { try point(centerPlayer) }
+            try point(leftPlayer); try point(rightPlayer)
+        }
+        if layout == .ambienceBed || layout == .adaptive {
+            if route == .points || route == .diffuse {
+                ambientNodes = try (0..<(route == .points ? 2 : 4)).map { _ in try extra() }
+            } else {
+                let format = route == .quad ? SpatialScene.quadFormat(outputFormat.sampleRate) : outputFormat
+                try link(bedPlayer,environment,format)
+                bedPlayer.sourceMode = .ambienceBed
+                bedPlayer.renderingAlgorithm = algorithm
             }
         }
-        if layout == .adaptive {
-            engine.connect(bedPlayer, to: environment, format: outputFormat)
-            bedPlayer.sourceMode = .ambienceBed
-            bedPlayer.renderingAlgorithm = .HRTFHQ
+        if s.usesRays {
+            for side in 0...1 {
+                for path in SpatialScene.reflections(s,side:side) {
+                    rays.append((try extra(),side,path))
+                }
+            }
         }
+        lastPreset = nil
         isConnected = true
         apply(currentSettings)
     }
 
     /// 断开所有空间节点的输出连接（不影响其它节点）。
     public func disconnect() {
+        phase?.stop(); phase = nil
+        transportWantsPlay = false
+        for node in extraNodes {
+            node.stop()
+            engine.disconnectNodeOutput(node)
+            engine.detach(node)
+        }
+        extraNodes.removeAll()
+        ambientNodes.removeAll()
+        rays.removeAll()
         for player in [centerPlayer, leftPlayer, rightPlayer, bedPlayer] {
             player.stop()
             engine.disconnectNodeOutput(player)
         }
         engine.disconnectNodeOutput(environment)
+        if let limiter {
+            engine.disconnectNodeOutput(limiter)
+            engine.detach(limiter)
+            self.limiter = nil
+        }
         connectedLayout = nil
         activeClockNode = nil
         isConnected = false
@@ -127,6 +193,13 @@ public final class SpatialRenderer {
     /// 应用全部实时参数（几何位置、距离衰减、混响、各源 reverbBlend、音量）。
     public func apply(_ settings: SpatialSettings) {
         currentSettings = settings
+        if #available(macOS 15, *) {
+            environment.isListenerHeadTrackingEnabled = settings.nativeTracking && phase == nil
+        }
+        phase?.apply(settings)
+        if !settings.next.translation || !settings.trackingEnabled || settings.manualYawEnabled || settings.trackerSource != .visionCamera {
+            setTranslation(.zero)
+        }
         applyGeometry(settings)
         applyDistance(settings)
         applyReverb(settings)
@@ -145,7 +218,15 @@ public final class SpatialRenderer {
         centerPlayer.position = AVAudio3DPoint(x: 0, y: cY, z: -cR)
         leftPlayer.position = AVAudio3DPoint(x: -sin(az) * sR, y: sY, z: -cos(az) * sR)
         rightPlayer.position = AVAudio3DPoint(x: sin(az) * sR, y: sY, z: -cos(az) * sR)
-        bedPlayer.position = AVAudio3DPoint(x: 0, y: 0, z: -radius)
+        for (i,node) in ambientNodes.enumerated() {
+            let degrees = i < 2 ? s.next.ambientAngle : 65.0
+            let angle = Float(degrees) * .pi/180
+            node.position = AVAudio3DPoint(x:(i%2 == 0 ? -1:1)*sin(angle)*sR,y:sY,z:-cos(angle)*sR)
+        }
+        for ray in rays {
+            let v = ray.path.direction * s.distanceReferenceMeters
+            ray.player.position = AVAudio3DPoint(x:Float(v.x),y:Float(v.y),z:Float(v.z))
+        }
 
         // 侧声道声像（直放布局的左右互换由缓冲顺序决定，这里不需要 pan）
         centerPlayer.pan = 0
@@ -159,11 +240,21 @@ public final class SpatialRenderer {
     }
 
     private func applyReverb(_ s: SpatialSettings) {
-        // ER / Late 已在离线预处理中生成，环境节点不再叠加第二套混响。
-        environment.reverbParameters.enable = false
-        for player in [centerPlayer, leftPlayer, rightPlayer, bedPlayer] {
-            player.reverbBlend = 0
+        // AV fallback for PHASE uses a single Apple preset. Never combine
+        // the precomputed Jacket room with an additional wet path.
+        let enabled = s.effectiveRoomEnabled && (s.next.room != .jacket || s.usesPhase)
+        let reverb = environment.reverbParameters
+        if enabled && lastPreset != s.erPreset {
+            reverb.loadFactoryReverbPreset(s.erPreset.nativePreset)
+            lastPreset = s.erPreset
         }
+        reverb.enable = enabled
+        if enabled { reverb.level = Float(s.lateLevelDb) }
+        let send = enabled ? Float(s.sideReverbBlend) : 0
+        centerPlayer.reverbBlend = enabled ? Float(s.centerReverbBlend) : 0
+        leftPlayer.reverbBlend = send
+        rightPlayer.reverbBlend = send
+        bedPlayer.reverbBlend = connectedLayout == .ambienceBed ? send : 0
     }
 
     private var headroomGain: Float = 1
@@ -175,8 +266,26 @@ public final class SpatialRenderer {
     }
 
     private func applyOutputGain() {
-        environment.outputVolume = volume * headroomGain
-        bedPlayer.volume = connectedLayout == .crossfeed ? volume * headroomGain : 1
+        let rayGain = currentSettings.sideReverbBlend * pow(10, currentSettings.earlyLevelDb / 20)
+        let extra = rays.reduce(0.0) { $0 + $1.path.gain * rayGain }
+        let gain = volume * headroomGain / Float(1 + extra)
+        environment.outputVolume = gain
+        phase?.setGain(gain)
+        phase?.audition(adaptiveAudition)
+        let adaptive = connectedLayout == .adaptive
+        let foreground: Float = adaptive && adaptiveAudition == .ambient ? 0 : 1
+        leftPlayer.volume = foreground
+        rightPlayer.volume = foreground
+        for ray in rays { ray.player.volume = foreground * Float(rayGain*ray.path.gain) }
+        for node in ambientNodes { node.volume = adaptive && adaptiveAudition == .primary ? 0 : 1 }
+        centerPlayer.volume = 1
+        bedPlayer.volume = connectedLayout == .crossfeed ? volume * headroomGain
+            : (adaptive && adaptiveAudition == .primary ? 0 : 1)
+    }
+
+    public func setAdaptiveAudition(_ selection: PrimaryAmbientAudition) {
+        adaptiveAudition = selection
+        applyOutputGain()
     }
 
     public func setVolume(_ value: Float) {
@@ -192,11 +301,12 @@ public final class SpatialRenderer {
         stereoBuffer: AVAudioPCMBuffer,
         layout: SpatialLayout,
         offset: Double,
+        through: Int? = nil,
         completion: @escaping () -> Void
     ) {
         stopPlayers()
         let rate = stereoBuffer.format.sampleRate
-        let startFrame = AVAudioFramePosition(max(0, offset) * rate)
+        let startFrame = AVAudioFramePosition((max(0, offset) * rate).rounded())
 
         switch layout {
         case .ambienceBed, .crossfeed:
@@ -221,25 +331,65 @@ public final class SpatialRenderer {
             }
         case .directStereo, .speakerNatural, .stereoMonitor, .adaptive:
             guard let channels, channels.buffers.count == 2 else { return }
-            for (index, player) in [leftPlayer, rightPlayer].enumerated() {
-                guard let buffer = slice(channels.buffers[index], from: startFrame) else { return }
-                if index == 0 {
-                    player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
-                        completion()
-                    }
-                    activeClockNode = player
-                } else {
-                    player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
-                }
+            let front = channels.buffers.compactMap { PCMWindow.view($0,start:Int(startFrame),end:through) }
+            guard front.count == 2 else { return }
+            var rear: [AVAudioPCMBuffer] = []
+            if layout == .adaptive {
+                let buffers = channels.routed.isEmpty ? [channels.stereoBuffer].compactMap { $0 } : channels.routed
+                rear = buffers.compactMap { PCMWindow.view($0,start:Int(startFrame),end:through) }
+                let nodes = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
+                guard rear.count == nodes.count else { return }
+                for (node,b) in zip(nodes,rear) { node.scheduleBuffer(b) }
             }
-            if layout == .adaptive, let residual = channels.stereoBuffer,
-               let buffer = slice(residual, from: startFrame) {
-                bedPlayer.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+            leftPlayer.scheduleBuffer(front[0],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
+            rightPlayer.scheduleBuffer(front[1])
+            activeClockNode = leftPlayer
+            for ray in rays {
+                let delay = AVAudioFramePosition((ray.path.relativeDelaySeconds * rate).rounded())
+                let time = AVAudioTime(sampleTime:delay,atRate:rate)
+                ray.player.scheduleBuffer(front[ray.side],at:time,options:[])
+            }
+            if currentSettings.usesPhase && !engine.isInManualRenderingMode {
+                do {
+                    phase = try PhaseTransport(buffers:front+rear,settings:currentSettings,completion:completion) { [weak self] in
+                        guard let self else { return }
+                        self.phase = nil
+                        self.apply(self.currentSettings)
+                        self.onNote?("PHASE 启动失败，回退至 HRTF HQ")
+                        if self.transportWantsPlay { self.play() }
+                    }
+                    apply(currentSettings)
+                    onNote?("PHASE · 系统默认输出 · 时间为估算值")
+                } catch {
+                    onNote?("PHASE 初始化失败，回退至 HRTF HQ（\(error.localizedDescription)）")
+                }
             }
         }
     }
 
+    /// Queue exactly the new, immutable PCM interval. The initial rays already
+    /// carry their propagation delays, so subsequent slices use contiguous time.
+    func appendAdaptive(_ channels: SpatialChannels, frames: Range<Int>,
+                        completion: @escaping () -> Void) throws {
+        guard connectedLayout == .adaptive, phase == nil, !frames.isEmpty else {
+            throw AudioPipelineError.invalidSource
+        }
+        let nodes = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
+        let rear = channels.routed.isEmpty ? [channels.stereoBuffer].compactMap { $0 } : channels.routed
+        let windows = (channels.buffers + rear).compactMap {
+            PCMWindow.view($0,start:frames.lowerBound,end:frames.upperBound)
+        }
+        guard channels.buffers.count == 2, rear.count == nodes.count,
+              windows.count == 2+nodes.count else { throw AudioPipelineError.invalidSource }
+        for (i,node) in nodes.enumerated() { node.scheduleBuffer(windows[i+2]) }
+        for ray in rays { ray.player.scheduleBuffer(windows[ray.side]) }
+        rightPlayer.scheduleBuffer(windows[1])
+        leftPlayer.scheduleBuffer(windows[0],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
+    }
+
     public func play() {
+        transportWantsPlay = true
+        if let phase { phase.play(); return }
         let players = activePlayers.filter { !$0.isPlaying }
         guard !players.isEmpty else { return }
         if !engine.isInManualRenderingMode, players.count > 1 {
@@ -252,6 +402,8 @@ public final class SpatialRenderer {
     }
 
     public func pause() {
+        transportWantsPlay = false
+        if let phase { phase.pause(); return }
         for player in activePlayers { player.pause() }
     }
 
@@ -260,25 +412,29 @@ public final class SpatialRenderer {
     }
 
     private func stopPlayers() {
+        transportWantsPlay = false
+        phase?.stop(); phase = nil
+        for node in ambientNodes + rays.map({ $0.player }) { node.stop() }
         for player in [centerPlayer, leftPlayer, rightPlayer, bedPlayer] { player.stop() }
     }
 
     private var activePlayers: [AVAudioPlayerNode] {
         switch connectedLayout {
         case .msThree: return [centerPlayer, leftPlayer, rightPlayer]
-        case .directStereo, .speakerNatural, .stereoMonitor: return [leftPlayer, rightPlayer]
-        case .adaptive: return [leftPlayer, rightPlayer, bedPlayer]
+        case .directStereo, .speakerNatural, .stereoMonitor: return [leftPlayer, rightPlayer] + rays.map { $0.player }
+        case .adaptive: return [leftPlayer, rightPlayer] + (ambientNodes.isEmpty ? [bedPlayer] : ambientNodes) + rays.map { $0.player }
         case .ambienceBed, .crossfeed: return [bedPlayer]
         case nil: return []
         }
     }
 
-    public var isPlaying: Bool { activePlayers.contains { $0.isPlaying } }
+    public var isPlaying: Bool { phase?.isPlaying ?? activePlayers.contains { $0.isPlaying } }
 
     /// 当前时钟节点（用于读取播放进度）。
     public var clockNode: AVAudioPlayerNode? { activeClockNode }
 
     public func currentElapsedSeconds() -> Double? {
+        if let phase { return phase.elapsed }
         guard let node = activeClockNode,
               let nodeTime = node.lastRenderTime,
               let playerTime = node.playerTime(forNodeTime: nodeTime),
@@ -290,6 +446,7 @@ public final class SpatialRenderer {
 
     /// 写入追踪到的姿态（度）。按设置做符号、限幅与指数平滑。
     public func ingestPose(yaw: Double, pitch: Double, roll: Double) {
+        guard !currentSettings.nativeTracking else { return }
         let s = currentSettings
         let targetYaw = clamp(Float(yaw) * Float(s.yawSign), Float(s.maxYawDeg))
         let targetPitch = clamp(Float(pitch) * Float(s.pitchSign), 45)
@@ -313,6 +470,7 @@ public final class SpatialRenderer {
         environment.listenerAngularOrientation = AVAudio3DAngularOrientation(
             yaw: smoothedYaw, pitch: smoothedPitch, roll: smoothedRoll
         )
+        phase?.pose(listenerOrientation,environment.listenerPosition)
     }
 
     /// 手动 listener yaw（度，直接写环境角度，不做符号翻转），用于无摄像头测试。
@@ -323,6 +481,12 @@ public final class SpatialRenderer {
         smoothedRoll = 0
         hasListenerState = true
         environment.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: y, pitch: 0, roll: 0)
+        setTranslation(.zero)
+    }
+
+    public func setTranslation(_ vector: SIMD3<Float>) {
+        environment.listenerPosition = AVAudio3DPoint(x:vector.x,y:vector.y,z:vector.z)
+        phase?.pose(listenerOrientation,environment.listenerPosition)
     }
 
     public func resetListener() {
@@ -331,6 +495,7 @@ public final class SpatialRenderer {
         smoothedRoll = 0
         hasListenerState = false
         lastPoseTime = nil
+        setTranslation(.zero)
         environment.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: 0, pitch: 0, roll: 0)
     }
 
@@ -341,23 +506,7 @@ public final class SpatialRenderer {
     // MARK: - 缓冲切片
 
     private func slice(_ source: AVAudioPCMBuffer, from startFrame: AVAudioFramePosition) -> AVAudioPCMBuffer? {
-        let total = AVAudioFramePosition(source.frameLength)
-        let start = min(total, max(0, startFrame))
-        if start == 0 { return source }
-        guard start < total,
-              let target = AVAudioPCMBuffer(
-                pcmFormat: source.format,
-                frameCapacity: AVAudioFrameCount(total - start)
-              ),
-              let src = source.floatChannelData,
-              let dst = target.floatChannelData else { return nil }
-        let count = Int(total - start)
-        target.frameLength = AVAudioFrameCount(count)
-        let bytes = count * MemoryLayout<Float>.stride
-        for channel in 0..<Int(source.format.channelCount) {
-            memcpy(dst[channel], src[channel].advanced(by: Int(start)), bytes)
-        }
-        return target
+        PCMWindow.view(source,start:Int(max(0,startFrame)))
     }
 
     // MARK: - 诊断

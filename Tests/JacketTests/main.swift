@@ -1008,6 +1008,63 @@ if CommandLine.arguments.contains("--amstatus")
     }
 }
 
+if CommandLine.arguments.contains("--pa-model-bench") {
+    do {
+        try benchmarkPrimaryAmbientModel()
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("FAIL  \(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+}
+
+if CommandLine.arguments.contains("--stream-tests") {
+    do { try checkWindowedPreparation(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--adaptive-dsp") {
+    do { try checkAdaptiveSettings()
+        try checkProgressive(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--fingerprint") {
+    try checkAdaptiveFingerprint()
+    exit(0)
+}
+if CommandLine.arguments.contains("--profile-first") {
+    Task {
+        do { try await profileFirstBlock(); exit(0) } catch { print("FAIL", error); exit(1) }
+    }
+    dispatchMain()
+}
+if CommandLine.arguments.contains("--profile-playback") {
+    Task {
+        do { try await profilePlayback(); exit(0) } catch { print("FAIL", error); exit(1) }
+    }
+    dispatchMain()
+}
+if CommandLine.arguments.contains("--compare-src") {
+    do { try compareSRC(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--apple-src") {
+    do { try checkMastering(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--apple-music-analysis") {
+    Task {
+        do {
+            let url = try makeTestFile(rate:44100, seconds:16)
+            defer { try? FileManager.default.removeItem(at:url) }
+            let result = await AppleWorker.guidance(url)
+            print(result.status, "activity", result.vocal.count, result.drum.count, result.bass.count)
+            var settings = SpatialSettings.adaptiveReference
+            settings.next.understand = true
+            let prepared = try AudioPipeline.prepare(url:url, targetSampleRate:44100,peakProtection:false,
+                ceilingDb:-1,spatial:SpatialPrepConfig(settings:settings),music:result)
+            try expect(prepared.spatial?.routed.count == 2 && prepared.buffer.frameLength == 705600, "音乐分析后准备失败")
+            print("PASS  Analysis isolation and subsequent DSP preparation")
+            exit(0)
+        } catch { print(error); exit(1) }
+    }
+    dispatchMain()
+}
 if CommandLine.arguments.contains("--spatial-dsp") {
     do {
         try checkSineAnalysis()
@@ -1055,6 +1112,9 @@ do {
     let dspOnly = CommandLine.arguments.contains("--dsp-only")
     try checkSpatialAudio(includeHRTF: !dspOnly)
     try checkSpatialUpgrade()
+    try checkAdaptiveSettings()
+    try checkProgressive()
+    try checkWindowedPreparation()
     if dspOnly {
         print("PASS  DSP-only checks (不访问 HRTF 组件、硬件音量或 Hog Mode)")
         exit(0)

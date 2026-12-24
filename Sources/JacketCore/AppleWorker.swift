@@ -1,0 +1,84 @@
+import Foundation
+
+/// Core ML may terminate the process on an unsupported host. Never run its
+/// analysis on the player process. Failed or cancelled jobs own no audio nodes.
+public enum AppleWorker {
+    private enum Failure: Error { case missing, failed(Int32), timeout }
+    private static func run(_ args: [String]) async throws -> Data {
+        guard let base = Bundle.main.executableURL?.deletingLastPathComponent() else { throw Failure.missing }
+        let binary = base.appendingPathComponent("JacketAnalyzer")
+        guard FileManager.default.isExecutableFile(atPath:binary.path) else { throw Failure.missing }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let result = dir.appendingPathComponent("output")
+        let p = Process()
+        p.executableURL = binary
+        p.arguments = args + [result.path]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try Task.checkCancellation()
+        try p.run()
+        let start = ProcessInfo.processInfo.systemUptime
+        do {
+            while p.isRunning {
+                try await Task.sleep(nanoseconds:100_000_000)
+                if ProcessInfo.processInfo.systemUptime-start > 120 { throw Failure.timeout }
+            }
+        } catch {
+            if p.isRunning { p.terminate() }
+            throw error
+        }
+        guard p.terminationStatus == 0 else { throw Failure.failed(p.terminationStatus) }
+        return try Data(contentsOf:result)
+    }
+
+    // Activity curves only. Never retain PCM, failure results or stale edits.
+    private struct CacheKey: Hashable {
+        let url: URL, date: Date, size: Int
+        init?(_ url: URL) {
+            guard let values = try? URL(fileURLWithPath:url.path).resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey]),
+                  let date = values.contentModificationDate, let size = values.fileSize else { return nil }
+            self.url = url.standardizedFileURL
+            self.date = date
+            self.size = size
+        }
+    }
+    private actor Session {
+        var cache = [(CacheKey,MusicGuidance)]()
+        func lookup(_ key: CacheKey) -> MusicGuidance? {
+            cache.first { $0.0 == key }?.1
+        }
+        func save(_ result: MusicGuidance, for key: CacheKey) {
+            cache.removeAll { $0.0.url == key.url }
+            cache.append((key,result))
+            if cache.count > 12 { cache.removeFirst() }
+        }
+        var unavailable = false
+        func disable() { unavailable = true }
+    }
+    private static let session = Session()
+
+    public static func guidance(_ url: URL) async -> MusicGuidance {
+        guard AppleCapabilities.music else { return .init(status:"不支持 Music Understanding，沿用纯 DSP") }
+        let key = CacheKey(url)
+        if let key, let hit = await session.lookup(key) {
+            return MusicGuidance(vocal:hit.vocal,drum:hit.drum,bass:hit.bass,status:hit.status+" · 已缓存")
+        }
+        guard await !session.unavailable else { return .init(status:"本次会话已暂停 Apple 分析，沿用纯 DSP") }
+        do {
+            let data = try await run(["music",url.path])
+            let result = try JSONDecoder().decode(MusicGuidance.self,from:data)
+            if let key, !Task.isCancelled, !result.vocal.isEmpty || !result.drum.isEmpty || !result.bass.isEmpty,
+               key == CacheKey(url) { await session.save(result,for:key) }
+            return result
+        } catch {
+            if case Failure.failed = error { await session.disable() }
+            return .init(status:"Apple 分析未完成，已回退纯 DSP（\(error)）")
+        }
+    }
+    public static func measure() async -> String {
+        do { return String(decoding:try await run(["measure"]),as:UTF8.self) }
+        catch { return "测量进程未完成（\(error)），当前播放未受影响。" }
+    }
+}

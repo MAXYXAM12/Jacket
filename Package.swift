@@ -7,12 +7,17 @@ let package = Package(
         .macOS("14.2")
     ],
     products: [
+        .executable(name: "JacketAnalyzer", targets: ["JacketAnalyzer"]),
         .executable(name: "Jacket", targets: ["Jacket"]),
         .executable(name: "JacketChecks", targets: ["JacketChecks"])
     ],
     targets: [
+        .executableTarget(name: "JacketAnalyzer", dependencies: ["JacketCore"]),
+        .target(name: "JacketResearch", path: "Sources/JacketResearch", publicHeadersPath: "include",
+                linkerSettings: [.linkedFramework("Accelerate")]),
         .target(
             name: "JacketCore",
+            dependencies: ["JacketResearch"],
             path: "Sources/JacketCore"
         ),
         .executableTarget(
@@ -25,5 +30,6 @@ let package = Package(
             dependencies: ["JacketCore"],
             path: "Tests/JacketTests"
         )
-    ]
+    ],
+    cxxLanguageStandard: .cxx20
 )

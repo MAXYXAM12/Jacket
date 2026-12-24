@@ -11,7 +11,7 @@ public enum SpatialHeadroom {
         let ceiling = pow(10.0, (ceilingDb - reserveDb) / 20)
         var peakSum = 0.0
         var scratch = [Double](repeating: 0, count: 4096)
-        let prepared = channels.buffers + (channels.stereoBuffer.map { [$0] } ?? [])
+        let prepared = channels.buffers + (channels.routed.isEmpty ? (channels.stereoBuffer.map { [$0] } ?? []) : channels.routed)
         for buffer in prepared.isEmpty ? [original] : prepared {
             guard let samples = buffer.floatChannelData else { return 0 }
             for ch in 0..<Int(buffer.format.channelCount) {

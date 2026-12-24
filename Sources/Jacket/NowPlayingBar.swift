@@ -165,9 +165,9 @@ struct NowPlayingBar: View {
                                 .fill(.white)
                                 .frame(width: 38, height: 38)
                             if !isWeb && player.isLoading {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.black)
+                                Image(systemName:player.pendingAutoplay ? "pause.fill" : "play.fill")
+                                    .foregroundStyle(.black)
+                                ProgressView().controlSize(.regular).tint(.gray.opacity(0.65))
                             } else {
                                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 15, weight: .bold))
@@ -178,7 +178,8 @@ struct NowPlayingBar: View {
                     }
                     .buttonStyle(.plain)
                     .handCursor()
-                    .disabled(!canTransport || (!isWeb && player.isLoading))
+                    .disabled(!canTransport)
+                    .help(!isWeb && player.isLoading ? (player.pendingAutoplay ? "就绪后保持暂停" : "就绪后自动播放") : (isPlaying ? "暂停" : "播放"))
                     .shadow(color: .primary.opacity(0.12), radius: 8)
 
                     Button {
@@ -492,8 +493,8 @@ private struct WaveformProgressView: View {
             HStack {
                 Text(formatTime(currentTime))
                 Spacer()
-                if player.isLoading {
-                    Text("多相 FIR 处理中…")
+                if !player.preparationStage.isEmpty {
+                    Text(player.preparationStage + (player.isLoading && !player.pendingAutoplay ? " · 就绪后暂停" : "")).lineLimit(1)
                         .foregroundStyle(JacketTheme.accent)
                 } else if let gain = player.analysis?.gainAppliedDb, gain < -0.05 {
                     Text("静态衰减 \(formatDecibels(gain)) dB")

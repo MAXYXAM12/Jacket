@@ -333,7 +333,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Diagnostics run before SwiftUI constructs the player or touches AUHAL.
 @main
+enum JacketLauncher {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "--spatial-report" {
+            Task {
+                let report = await AppleWorker.measure()
+                print(report)
+                exit(report.hasPrefix("Apple 双耳脉冲响应") ? 0 : 1)
+            }
+            dispatchMain()
+        }
+        JacketApp.main()
+    }
+}
+
 struct JacketApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var library = LibraryStore()

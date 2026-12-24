@@ -1,0 +1,114 @@
+import Foundation
+
+/// The Apple helper starts at the same time as decode. Its timeline is only
+/// needed for the sends, never for covariance estimation or refinement.
+public final class PreparationWork: @unchecked Sendable {
+    private let condition = NSCondition()
+    // Owned by the serial preparation driver. Do not retry SRC after publication.
+    var startedSpatial = false
+    var usedUnguidedIntro = false
+    private var timeline: MusicGuidance?
+    private let onStage: @Sendable (String) -> Void
+    public let prefix: ((PreparedAudio, Int) -> Void)?
+    public init(expectsMusic: Bool,
+                stage: @escaping @Sendable (String) -> Void = { _ in },
+                prefix: ((PreparedAudio, Int) -> Void)? = nil) {
+        if !expectsMusic { timeline = MusicGuidance() }
+        self.onStage = stage
+        self.prefix = prefix
+    }
+    public func stage(_ name: String) { onStage(name) }
+    public func supply(_ music: MusicGuidance) {
+        condition.lock()
+        timeline = music
+        condition.broadcast()
+        condition.unlock()
+    }
+    var hasTimeline: Bool {
+        condition.lock(); defer { condition.unlock() }
+        return timeline != nil
+    }
+    func availableMusic() -> MusicGuidance? {
+        condition.lock(); defer { condition.unlock() }
+        return timeline
+    }
+    public var status: String {
+        condition.lock(); defer { condition.unlock() }
+        if usedUnguidedIntro {
+            return "开头使用纯 DSP · " + (timeline?.status ?? "本次未接入乐器辅助")
+        }
+        return timeline?.status ?? ""
+    }
+    /// Only invoked on a non-realtime GCD worker, never a render thread.
+    func waitForMusic(_ cancelled: () -> Bool) -> MusicGuidance {
+        condition.lock()
+        defer { condition.unlock() }
+        if timeline == nil {
+            condition.unlock()
+            stage("等待 Apple 乐器活动分析")
+            condition.lock()
+        }
+        while timeline == nil && !cancelled() {
+            _ = condition.wait(until:Date(timeIntervalSinceNow:0.05))
+        }
+        return timeline ?? .init()
+    }
+}
+
+/// A snapshot shared by the player and the settings summary. A growing prefix
+/// is safe only when final gain is already known and the player accepts appends.
+public struct PlaybackPlan: Equatable, Sendable {
+    public let spatial: SpatialPrepConfig?
+    public let canAppend: Bool
+    public let reason: String
+    public let streaming: Bool
+    public var summary: String {
+        streaming ? "流式分块分析" : (canAppend ? "整曲分析 · 分段交付精修结果" : reason)
+    }
+    public init(_ s: SpatialSettings, peakProtection: Bool, normalization: Bool = false) {
+        let cfg = s.enabled ? SpatialPrepConfig(settings:s) : nil
+        spatial = cfg
+        streaming = cfg?.streaming == true && !peakProtection && !normalization
+        if s.usesPhase { reason = "PHASE 使用整曲调度" }
+        else if peakProtection { reason = "静态余量依赖整曲声源" }
+        else if streaming { reason = "" }
+        else if cfg?.streaming == true && normalization { reason = "响度归一化需要整曲测量" }
+        else if cfg?.refine != true { reason = "整曲准备" }
+        else if !s.progressiveStart { reason = "已选择整曲准备" }
+        else { reason = "" }
+        canAppend = reason.isEmpty
+    }
+}
+
+public enum SpatialChange: Equatable {
+    case live, graph, audio
+}
+
+public extension SpatialSettings {
+    /// A graph edit must not invalidate analysis buffers that have identical
+    /// preparation inputs. PHASE has no growing-buffer scheduler.
+    func change(from old: SpatialSettings, accumulating: Bool = false) -> SpatialChange {
+        guard requiresPreparation(comparedTo:old) else { return .live }
+        guard enabled, old.enabled, SpatialPrepConfig(settings:self) == SpatialPrepConfig(settings:old),
+              !(accumulating && (usesPhase != old.usesPhase)) else { return .audio }
+        return .graph
+    }
+    var signalPath: String {
+        guard enabled else { return "原始立体声" }
+        if layout == .crossfeed { return "L/R → Crossfeed → 双声道输出" }
+        var steps: [String] = []
+        switch layout {
+        case .adaptive:
+            if adaptiveAmbientBlend > 0 {
+                steps.append(primaryAmbientAlgorithm == .covarianceModel && next.refine ? "P/A 精修" : "P/A")
+                if next.understand { steps.append("乐器辅助") }
+                steps.append("M/S 发送")
+                steps.append(effectiveAmbient.rawValue)
+            } else { steps.append("仅前方双音箱") }
+        default: steps.append(layout.title)
+        }
+        if effectiveRoomEnabled { steps.append(usesPhase ? "PHASE 房间" : next.room.rawValue) }
+        steps.append(next.backend.rawValue)
+        return steps.joined(separator:" → ")
+    }
+}

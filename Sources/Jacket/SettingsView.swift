@@ -17,6 +17,8 @@ struct BasicSettingsView: View {
     @ViewState private var measureToken = 0
     @ViewState private var showsVerificationDetail = false
 
+    var panel = "basic"
+    private var usesAppleSRC: Bool { player.spatialSettings.next.mastering }
     private var spec: FilterDesignSpec { player.designSpec }
 
     private var solution: FilterDesignSolution {
@@ -47,13 +49,18 @@ struct BasicSettingsView: View {
 
     var body: some View {
         Form {
-            appearanceSection
-            accentColorSection
-            deviceSection
-            filterSection
-            levelSection
-            pipelineSection
-            aboutSection
+            switch panel {
+            case "appearance":
+                appearanceSection
+                accentColorSection
+                aboutSection
+            case "src": filterSection
+            case "levels": levelSection
+            default:
+                deviceSection
+                pipelineSection
+                preparationSection
+            }
         }
         .formStyle(.grouped)
         .frame(width: 640, height: snapshotHeight)
@@ -62,7 +69,8 @@ struct BasicSettingsView: View {
             customAccentHex = accentHex
             if response == nil, let initialResponse { response = initialResponse }
         }
-        .task(id: responseKey) {
+        .task(id: responseKey + panel + String(usesAppleSRC)) {
+            guard panel == "src", !usesAppleSRC else { return }
             await measure()
         }
     }
@@ -157,17 +165,29 @@ struct BasicSettingsView: View {
                     set: { player.upsamplingFactor = $0 }
                 )) {
                     Text("88.2 / 96 kHz（2×）").tag(2)
-                    if spec.supportsFourTimes { Text("176.4 / 192 kHz（4×）").tag(4) }
+                    if usesAppleSRC || spec.supportsFourTimes { Text("176.4 / 192 kHz（4×）").tag(4) }
                 }
                 .pickerStyle(.menu)
 
-                Text(spec.supportsFourTimes
+                Text(usesAppleSRC || spec.supportsFourTimes
                      ? "按源时钟族整数倍升频，设备不支持目标时尝试回落到同族较低采样率。"
                      : "当前滤波器结构仅支持 2×；更换回支持 4× 的算法后恢复所选倍率偏好。")
                     .font(.system(size: 9))
                     .foregroundStyle(JacketTheme.tertiaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                Group {
+                    Picker("本地升频转换器",selection:Binding(
+                        get:{ player.spatialSettings.next.mastering },
+                        set:{ value in player.updateSpatialSettings { $0.next.mastering = value } }
+                    )) {
+                        Text("Jacket FIR").tag(false)
+                        Text("Apple Mastering").tag(true)
+                    }.pickerStyle(.segmented)
+                    Text("仅在本地音频需要改变采样率时生效。Apple 使用 Mastering 最高质量，Jacket 可自定义滤波器。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if !usesAppleSRC {
                 parameterRow("插值算法", note: spec.interpolation.summary) {
                 Picker("插值算法", selection: binding(\.interpolation)) {
                     ForEach(InterpolationAlgorithm.allCases) { algorithm in
@@ -267,12 +287,13 @@ struct BasicSettingsView: View {
                 measurementBlock
             }
             }
-            Button("将 DSP 设置应用到当前曲目") { player.applyDSPSettingsToCurrentTrack() }
+            }
+            Button("将升频设置应用到当前曲目") { player.applyDSPSettingsToCurrentTrack() }
                 .disabled(player.currentTrack == nil)
         } header: {
             Label("升频滤波", systemImage: "slider.horizontal.3")
         } footer: {
-            Text("设计方法、相位、通带与阻带共同决定内核；β、抽头数与群延迟由程序求解，并用实际系数复核。带锁的项由所选方法决定，不能单独修改。参数默认在下一次载入时生效；也可重新准备当前曲目，保留播放位置和播放状态。")
+            Text("倍率和滤波参数在下次载入时生效。点击应用可在当前位置重新准备。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .multilineTextAlignment(.leading)
@@ -529,10 +550,10 @@ struct BasicSettingsView: View {
                     .font(.system(size: 10, design: .monospaced))
             }
             LabeledContent("内存策略") {
-                Text(player.spatialSettings.enabled ? "分块升频 · 整曲空间预处理及缓冲" : "分块解码与滤波 · 保留最终 Float32 缓冲")
+                Text(PlaybackPlan(player.spatialSettings,peakProtection:player.peakProtection,normalization:player.normalizationEnabled).summary)
                     .font(.system(size: 10, design: .monospaced))
             }
-            if player.upsamplingEnabled, let response {
+            if player.upsamplingEnabled, !usesAppleSRC, let response {
                 LabeledContent("参考设计内核") {
                     Text("\(spec.interpolation == .polyphaseSinc ? spec.designMethod.shortName : spec.interpolation.rawValue) · \(response.tapsPerPhase) taps/phase")
                         .font(.system(size: 10, design: .monospaced))
@@ -543,19 +564,35 @@ struct BasicSettingsView: View {
         }
     }
 
+    private var preparationSection: some View {
+        Section {
+            if !player.preparationStage.isEmpty {
+                Label(player.preparationStage, systemImage:"waveform")
+                if player.preparedFraction > 0 { ProgressView(value:player.preparedFraction) }
+            }
+            LabeledContent("首批可播放",value:player.firstReadyMs.map { String(format:"%.2f 秒",$0/1000) } ?? "—")
+            LabeledContent("整曲准备完成",value:player.lastPreparationMs.map { String(format:"%.2f 秒",$0/1000) } ?? "—")
+            if !player.guidanceStatus.isEmpty { Text(player.guidanceStatus).font(.caption) }
+        } header: {
+            Label("本地曲目准备",systemImage:"timer")
+        } footer: {
+            Text("计时从载入本地曲目开始，包含设备准备和 Apple 分析。首批可播放指已交给播放引擎，不含设备实际出声延迟。")
+        }
+    }
+
     private var pipelineDescription: String {
         if player.usesDirectFloatPath {
             return "解码 → Float32 → 32-bit Float 输出"
         }
         var parts = ["解码 → Float64"]
-        if player.upsamplingEnabled { parts.append("\(player.effectiveUpsamplingFactor)× \(spec.interpolation == .polyphaseSinc ? "多相 FIR" : spec.interpolation.rawValue)") }
+        if player.upsamplingEnabled { parts.append(usesAppleSRC ? "Apple Mastering" : "\(player.effectiveUpsamplingFactor)× \(spec.interpolation == .polyphaseSinc ? "多相 FIR" : spec.interpolation.rawValue)") }
         if player.normalizationEnabled { parts.append("响度归一化") }
         if player.peakProtection && player.canUsePeakHeadroom { parts.append("输出余量") }
         parts.append("Float32")
         if player.spatialSettings.enabled {
-            parts.append(player.spatialSettings.layout == .crossfeed ? "Crossfeed" : "空间预处理 / HRTF")
+            parts.append(player.spatialSettings.signalPath)
         }
-        parts.append("Core Audio")
+        parts.append(player.spatialSettings.enabled && player.spatialSettings.usesPhase ? "系统默认输出" : "Core Audio")
         return parts.joined(separator: " → ")
     }
 
@@ -886,20 +923,36 @@ private struct ResponseMetric: View {
 
 let jacketSettingsPageKey = "jacket.settings.page"
 
-/// 设置窗口入口：按侧栏的「基础 / 高级」切换页面。
+/// Retain the spatial editor while switching tabs, including unapplied edits.
 struct SettingsView: View {
     var initialResponse: FilterResponseMeasurement?
-    var snapshotHeight: CGFloat? = 900
+    var snapshotHeight: CGFloat?
     @AppStorage(jacketSettingsPageKey) private var page: String = "basic"
 
     var body: some View {
-        Group {
-            if page == "advanced" {
-                SpatialSettingsView(snapshotHeight: snapshotHeight)
-            } else {
-                BasicSettingsView(initialResponse: initialResponse, snapshotHeight: snapshotHeight)
+        let height = snapshotHeight ?? min(760,max(480,(NSScreen.main?.visibleFrame.height ?? 860)-120))
+        let spatial = page == "advanced"
+        VStack(spacing:0) {
+            Picker("设置",selection:$page) {
+                Text("输出与性能").tag("basic")
+                Text("升频").tag("src")
+                Text("空间音频").tag("advanced")
+                Text("电平").tag("levels")
+                Text("外观与关于").tag("appearance")
+            }
+            .pickerStyle(.segmented).labelsHidden().padding(.horizontal,20).frame(height:54)
+            Divider()
+            ZStack {
+                SpatialSettingsView(snapshotHeight:height-55)
+                    .opacity(spatial ? 1 : 0).allowsHitTesting(spatial)
+                    .disabled(!spatial).accessibilityHidden(!spatial)
+                if !spatial {
+                    BasicSettingsView(initialResponse:initialResponse,snapshotHeight:height-55,panel:page)
+                        .id(page)
+                }
             }
         }
+        .frame(width:640,height:height)
         .tint(JacketTheme.accent)
     }
 }

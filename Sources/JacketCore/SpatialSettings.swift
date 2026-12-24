@@ -32,7 +32,7 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
         case .directStereo: return "左右 HRTF 点声源；关闭房间为 Monitor，打开房间为 Room"
         case .stereoMonitor: return "双点声源 HRTF，不添加房间混响或额外 Crossfeed"
         case .crossfeed: return "仅低通延迟交叉混入与中央声像增益补偿，不经过 HRTF"
-        case .adaptive: return "时频域 Primary–Ambient 估计；主要成分经左右点源渲染，残余经世界坐标环境床渲染"
+        case .adaptive: return "时频域 Primary–Ambient 估计；主要成分经前方左右音箱渲染，环境成分可分配至侧后方或环境床"
         case .speakerNatural: return "±32° 虚拟音箱，加入延迟、低通 Crossfeed，空间化更温和"
         case .ambienceBed: return "原立体声整体作为环境床渲染并随头旋转"
         }
@@ -58,14 +58,40 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
     }
 }
 
+public enum PrimaryAmbientAlgorithm: String, CaseIterable, Codable, Identifiable, Sendable {
+    case covarianceModel, enhanced, classic
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .covarianceModel: return "协方差模型"
+        case .enhanced: return "稳健 Wiener"
+        case .classic: return "经典 PCA"
+        }
+    }
+}
+
+/// Audition only: never serialized, and changing it does not re-render DSP.
+public enum PrimaryAmbientAudition: String, CaseIterable, Identifiable, Sendable {
+    case combined, primary, ambient
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .combined: return "完整"
+        case .primary: return "仅 Primary"
+        case .ambient: return "仅 Ambient"
+        }
+    }
+}
+
 public enum SpatialTrackerSource: String, CaseIterable, Codable, Identifiable, Sendable {
     case visionCamera
-    case airPodsMotion
+    case airPodsMotion, system
 
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .visionCamera: return "摄像头（Vision 人脸）"
+        case .system: return "Apple 自动头追（兼容 AirPods）"
         case .airPodsMotion: return "AirPods（CMHeadphoneMotion）"
         }
     }
@@ -116,9 +142,20 @@ public enum SpatialReverbPreset: String, CaseIterable, Codable, Identifiable, Se
 // MARK: - 用户参数
 
 public struct SpatialSettings: Codable, Equatable, Sendable {
+    public var next = AppleSpatialOptions()
+    public var progressiveStart = true
+    public var streamingAnalysis = false
+    public var outputLimiter = false
     public var enabled: Bool
     public var layout: SpatialLayout
     public var adaptiveAmbientBlend: Double
+    public var primaryAmbientAlgorithm: PrimaryAmbientAlgorithm
+    public var primaryTransientProtection: Double
+    public var primaryBassProtection: Double
+    public var primaryImbalanceConstraint: Double
+    public var primaryAmbientLearning: Double
+    public var primaryImagePreservation: Double
+    public var primaryStatisticalShrinkage: Double
 
     public var sideAzimuthDeg: Double
     public var centerElevationMeters: Double
@@ -184,6 +221,13 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         enabled = false
         layout = .msThree
         adaptiveAmbientBlend = 0.5
+        primaryAmbientAlgorithm = .covarianceModel
+        primaryTransientProtection = 0.65
+        primaryBassProtection = 0.6
+        primaryImbalanceConstraint = 0.85
+        primaryAmbientLearning = 0.9
+        primaryImagePreservation = 0.35
+        primaryStatisticalShrinkage = 0.65
         sideAzimuthDeg = 55
         centerElevationMeters = 0
         sideElevationMeters = 0
@@ -240,7 +284,9 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, layout, adaptiveAmbientBlend, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
+        case next, progressiveStart, streamingAnalysis, outputLimiter, enabled, layout, adaptiveAmbientBlend, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
+        case primaryAmbientAlgorithm, primaryTransientProtection, primaryBassProtection, primaryImbalanceConstraint
+        case primaryAmbientLearning, primaryImagePreservation, primaryStatisticalShrinkage
         case speakerRadiusMeters, centerDistanceFactor, sideDistanceFactor
         case centerGain, sideGain, hfSoftenEnabled, hfSoftenFcHz, hfSoftenDb
         case bassMonoEnabled, bassMonoHz, sideMidCrossoverHz, sideLowGainDb
@@ -258,9 +304,20 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        next = try c.decodeIfPresent(AppleSpatialOptions.self, forKey: .next) ?? next
+        streamingAnalysis = try c.decodeIfPresent(Bool.self, forKey:.streamingAnalysis) ?? false
+        progressiveStart = try c.decodeIfPresent(Bool.self, forKey:.progressiveStart) ?? true
+        outputLimiter = try c.decodeIfPresent(Bool.self, forKey:.outputLimiter) ?? false
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
         layout = try c.decodeIfPresent(SpatialLayout.self, forKey: .layout) ?? layout
         adaptiveAmbientBlend = try c.decodeIfPresent(Double.self, forKey: .adaptiveAmbientBlend) ?? adaptiveAmbientBlend
+        primaryAmbientAlgorithm = try c.decodeIfPresent(PrimaryAmbientAlgorithm.self, forKey: .primaryAmbientAlgorithm) ?? primaryAmbientAlgorithm
+        primaryTransientProtection = try c.decodeIfPresent(Double.self, forKey: .primaryTransientProtection) ?? primaryTransientProtection
+        primaryBassProtection = try c.decodeIfPresent(Double.self, forKey: .primaryBassProtection) ?? primaryBassProtection
+        primaryImbalanceConstraint = try c.decodeIfPresent(Double.self, forKey: .primaryImbalanceConstraint) ?? primaryImbalanceConstraint
+        primaryAmbientLearning = try c.decodeIfPresent(Double.self, forKey: .primaryAmbientLearning) ?? primaryAmbientLearning
+        primaryImagePreservation = try c.decodeIfPresent(Double.self, forKey: .primaryImagePreservation) ?? primaryImagePreservation
+        primaryStatisticalShrinkage = try c.decodeIfPresent(Double.self, forKey: .primaryStatisticalShrinkage) ?? primaryStatisticalShrinkage
         sideAzimuthDeg = try c.decodeIfPresent(Double.self, forKey: .sideAzimuthDeg) ?? sideAzimuthDeg
         centerElevationMeters = try c.decodeIfPresent(Double.self, forKey: .centerElevationMeters) ?? centerElevationMeters
         sideElevationMeters = try c.decodeIfPresent(Double.self, forKey: .sideElevationMeters) ?? sideElevationMeters
@@ -322,7 +379,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         }
     }
 
-    public var effectiveRoomEnabled: Bool { layout.supportsRoom && erEnabled }
+    public var effectiveRoomEnabled: Bool { layout == .adaptive ? next.adaptiveRoom : layout.supportsRoom && erEnabled }
 
     /// Monitor and Room are the same L/R topology; preserve the exact dry
     /// path for old Monitor settings. Legacy Natural remains audible as-is.
@@ -331,8 +388,20 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
             layout = .directStereo
             erEnabled = false
         }
+        if !canUsePhase && next.backend == .phase { next.backend = .hrtfHQ }
+        if !canUsePhase && next.room == .rays { next.room = .apple }
+        if layout == .adaptive && next.room == .jacket && next.adaptiveRoom { next.room = .apple }
+        next.ambientAngle = clamp(next.ambientAngle, 90, 165)
+        next.midSend = clamp(next.midSend, 0, 1)
+        next.sideSend = clamp(next.sideSend, 0, 1)
         erPreset = erPreset.canonical
         adaptiveAmbientBlend = clamp(adaptiveAmbientBlend, 0, 1)
+        primaryTransientProtection = clamp(primaryTransientProtection, 0, 1)
+        primaryBassProtection = clamp(primaryBassProtection, 0, 1)
+        primaryImbalanceConstraint = clamp(primaryImbalanceConstraint, 0, 1)
+        primaryAmbientLearning = clamp(primaryAmbientLearning, 0, 1)
+        primaryImagePreservation = clamp(primaryImagePreservation, 0, 1)
+        primaryStatisticalShrinkage = clamp(primaryStatisticalShrinkage, 0, 1)
         sideAzimuthDeg = clamp(sideAzimuthDeg, 0, 90)
         centerElevationMeters = clamp(centerElevationMeters, -1, 1)
         sideElevationMeters = clamp(sideElevationMeters, -1, 1)
@@ -380,6 +449,15 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
     public func requiresPreparation(comparedTo old: SpatialSettings) -> Bool {
         if !enabled && !old.enabled { return false }
+        if usesPhase && effectiveRoomEnabled && (erPreset != old.erPreset || earlyLevelDb != old.earlyLevelDb ||
+            lateLevelDb != old.lateLevelDb || sideReverbBlend != old.sideReverbBlend) { return true }
+        if layout.usesHeadTracking && (next.backend != old.next.backend || (!usesPhase && outputLimiter != old.outputLimiter) ||
+            (layout == .adaptive && effectiveAmbient != old.effectiveAmbient) ||
+            (effectiveRoomEnabled && next.room != old.next.room) ||
+            effectiveRoomEnabled != old.effectiveRoomEnabled ||
+            (usesRays && (speakerRadiusMeters != old.speakerRadiusMeters ||
+              sideDistanceFactor != old.sideDistanceFactor || sideElevationMeters != old.sideElevationMeters ||
+              sideAzimuthDeg != old.sideAzimuthDeg || erPreset != old.erPreset))) { return true }
         return enabled != old.enabled || SpatialPrepConfig(settings: self) != SpatialPrepConfig(settings: old)
     }
 
@@ -392,8 +470,21 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 // MARK: - 离线准备配置 / 产物
 
 public struct SpatialPrepConfig: Equatable, Sendable {
+    public var midSend = 1.0
+    public var sideSend = 1.0
+    public var streaming = false
+    public var refine = false
+    public var understand = false
+    public var ambient: AmbientRoute = .bed
     public var layout: SpatialLayout
     public var adaptiveAmbientBlend: Double
+    public var primaryAmbientAlgorithm: PrimaryAmbientAlgorithm
+    public var primaryTransientProtection: Double
+    public var primaryBassProtection: Double
+    public var primaryImbalanceConstraint: Double
+    public var primaryAmbientLearning: Double
+    public var primaryImagePreservation: Double
+    public var primaryStatisticalShrinkage: Double
     public var centerGain: Double
     public var sideGain: Double
     public var hfSoftenEnabled: Bool
@@ -423,6 +514,13 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public init(
         layout: SpatialLayout = .msThree,
         adaptiveAmbientBlend: Double = 0.5,
+        primaryAmbientAlgorithm: PrimaryAmbientAlgorithm = .covarianceModel,
+        primaryTransientProtection: Double = 0.65,
+        primaryBassProtection: Double = 0.6,
+        primaryImbalanceConstraint: Double = 0.85,
+        primaryAmbientLearning: Double = 0.9,
+        primaryImagePreservation: Double = 0.35,
+        primaryStatisticalShrinkage: Double = 0.65,
         centerGain: Double = 0.95,
         sideGain: Double = 1.35,
         hfSoftenEnabled: Bool = true,
@@ -451,6 +549,13 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     ) {
         self.layout = layout
         self.adaptiveAmbientBlend = adaptiveAmbientBlend
+        self.primaryAmbientAlgorithm = primaryAmbientAlgorithm
+        self.primaryTransientProtection = primaryTransientProtection
+        self.primaryBassProtection = primaryBassProtection
+        self.primaryImbalanceConstraint = primaryImbalanceConstraint
+        self.primaryAmbientLearning = primaryAmbientLearning
+        self.primaryImagePreservation = primaryImagePreservation
+        self.primaryStatisticalShrinkage = primaryStatisticalShrinkage
         self.centerGain = centerGain
         self.sideGain = sideGain
         self.hfSoftenEnabled = hfSoftenEnabled
@@ -484,11 +589,22 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         let defaults = SpatialSettings()
         let ms = settings.layout == .msThree
         let cf = settings.layout.usesCrossfeed
-        let room = settings.effectiveRoomEnabled
+        let room = settings.effectiveRoomEnabled && !settings.usesPhase && settings.next.room == .jacket && settings.layout != .adaptive
         let adaptive = settings.layout == .adaptive
+        let decomposing = adaptive && settings.adaptiveAmbientBlend > 0
+        let enhanced = decomposing && settings.primaryAmbientAlgorithm == .enhanced
+        let model = decomposing && settings.primaryAmbientAlgorithm == .covarianceModel
+        let protection = enhanced || model
         self.init(
             layout: settings.layout,
             adaptiveAmbientBlend: adaptive ? settings.adaptiveAmbientBlend : defaults.adaptiveAmbientBlend,
+            primaryAmbientAlgorithm: decomposing ? settings.primaryAmbientAlgorithm : defaults.primaryAmbientAlgorithm,
+            primaryTransientProtection: protection ? settings.primaryTransientProtection : defaults.primaryTransientProtection,
+            primaryBassProtection: protection ? settings.primaryBassProtection : defaults.primaryBassProtection,
+            primaryImbalanceConstraint: enhanced ? settings.primaryImbalanceConstraint : defaults.primaryImbalanceConstraint,
+            primaryAmbientLearning: model ? settings.primaryAmbientLearning : defaults.primaryAmbientLearning,
+            primaryImagePreservation: model ? settings.primaryImagePreservation : defaults.primaryImagePreservation,
+            primaryStatisticalShrinkage: model ? settings.primaryStatisticalShrinkage : defaults.primaryStatisticalShrinkage,
             centerGain: ms ? settings.centerGain : defaults.centerGain,
             sideGain: ms ? settings.sideGain : defaults.sideGain,
             hfSoftenEnabled: defaults.hfSoftenEnabled,
@@ -515,6 +631,12 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             centerReverbBlend: room && ms ? settings.centerReverbBlend : defaults.centerReverbBlend,
             sideReverbBlend: room ? settings.sideReverbBlend : defaults.sideReverbBlend
         )
+        midSend = decomposing ? settings.next.midSend : 1
+        sideSend = decomposing ? settings.next.sideSend : 1
+        streaming = model && settings.streamingAnalysis && !settings.usesPhase
+        refine = model && settings.next.refine
+        understand = decomposing && settings.next.understand
+        ambient = adaptive ? settings.effectiveAmbient : .bed
     }
 }
 
@@ -523,17 +645,20 @@ public final class SpatialChannels: @unchecked Sendable {
     public let buffers: [AVAudioPCMBuffer]
     public let monoFormat: AVAudioFormat?
     public let stereoBuffer: AVAudioPCMBuffer?
+    public let routed: [AVAudioPCMBuffer]
 
     public init(
         layout: SpatialLayout,
         buffers: [AVAudioPCMBuffer],
         monoFormat: AVAudioFormat?,
-        stereoBuffer: AVAudioPCMBuffer? = nil
+        stereoBuffer: AVAudioPCMBuffer? = nil,
+        routed: [AVAudioPCMBuffer] = []
     ) {
         self.layout = layout
         self.buffers = buffers
         self.monoFormat = monoFormat
         self.stereoBuffer = stereoBuffer
+        self.routed = routed
     }
 
     public var memoryBytes: Int {
@@ -541,6 +666,6 @@ public final class SpatialChannels: @unchecked Sendable {
             sum + Int(buffer.frameLength) * Int(buffer.format.channelCount) * MemoryLayout<Float>.size
         }
         let stereo = stereoBuffer.map { Int($0.frameLength) * Int($0.format.channelCount) * MemoryLayout<Float>.size } ?? 0
-        return mono + stereo
+        return mono + stereo + (routed.count == 2 ? [] : routed).reduce(0) { $0 + Int($1.frameLength)*Int($1.format.channelCount)*4 }
     }
 }

@@ -1,0 +1,85 @@
+import Foundation
+import AVFAudio
+
+public enum SpatialScene {
+    public static func reflections(_ s: SpatialSettings, side: Int) -> [ImageSourceRoom.Reflection] {
+        let radius = s.speakerRadiusMeters * s.sideDistanceFactor
+        let angle = s.sideAzimuthDeg * .pi/180
+        let scale = s.erPreset.roomScale
+        let center = SIMD3(max(2.4*scale,radius+0.5),max(1.5,1.5*scale),max(3.2*scale,radius+0.5))
+        let location = center + SIMD3((side==0 ? -1:1)*radius*sin(angle),s.sideElevationMeters,-radius*cos(angle))
+        return ImageSourceRoom.firstOrder(dimensions:center*2,source:location,listener:center,
+            reflection:[0.64,0.64,0.32,0.45,0.56,0.52])
+    }
+    static func quadFormat(_ rate: Double) -> AVAudioFormat {
+        let layout = AVAudioChannelLayout(layoutTag:kAudioChannelLayoutTag_Quadraphonic)!
+        return AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:rate,interleaved:false,channelLayout:layout)
+    }
+    /// Allpass histories cross publication boundaries. A published prefix is
+    /// immutable even while the next buffers are still being calculated.
+    final class Mapper {
+        struct Diffuser {
+            var history: [Float]
+            var cursor = 0
+            let gain: Float
+            mutating func sample(_ x: Float) -> Float {
+                let wet = history[cursor] - gain*x
+                history[cursor] = x + gain*wet
+                cursor += 1
+                if cursor == history.count { cursor = 0 }
+                return wet*0.70710678
+            }
+        }
+        let input: AVAudioPCMBuffer
+        let buffers: [AVAudioPCMBuffer]
+        private var filters = [Diffuser]()
+        init?(_ input: AVAudioPCMBuffer, route: AmbientRoute) {
+            self.input = input
+            let rate = input.format.sampleRate
+            guard input.format.channelCount == 2, let mono = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1) else { return nil }
+            func make(_ fmt: AVAudioFormat) -> AVAudioPCMBuffer? {
+                guard let b = AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:input.frameLength) else { return nil }
+                b.frameLength = input.frameLength
+                return b
+            }
+            switch route {
+            case .bed: buffers = []
+            case .points:
+                guard let l = PCMWindow.view(input,channel:0), let r = PCMWindow.view(input,channel:1) else { return nil }
+                buffers = [l,r]
+            case .quad:
+                guard let q = make(SpatialScene.quadFormat(rate)) else { return nil }
+                buffers = [q]
+            case .diffuse:
+                let out = (0..<4).compactMap { _ in make(mono) }
+                guard out.count == 4 else { return nil }
+                buffers = out
+                for (ch, delay) in [0.0031,0.0043,0.0067,0.0089].enumerated() {
+                    filters.append(Diffuser(history:[Float](repeating:0,count:max(1,Int((rate*delay).rounded()))),
+                                            gain:ch<2 ? 0.53 : -0.47))
+                }
+            }
+        }
+        func fill(_ span: Range<Int>, cancelled: () -> Bool) -> Bool {
+            guard let x = input.floatChannelData else { return false }
+            if buffers.count == 1 {
+                guard let y = buffers[0].floatChannelData else { return false }
+                for i in span {
+                    if i%32768 == 0 && cancelled() { return false }
+                    y[0][i] = 0.5*x[0][i]; y[1][i] = 0.5*x[1][i]
+                    y[2][i] = 0.8660254*x[0][i]; y[3][i] = 0.8660254*x[1][i]
+                }
+            }
+            for ch in filters.indices {
+                guard let y = buffers[ch].floatChannelData?[0] else { return false }
+                var filter = filters[ch]
+                for i in span {
+                    if i%32768 == 0 && cancelled() { return false }
+                    y[i] = filter.sample(x[ch%2][i])
+                }
+                filters[ch] = filter
+            }
+            return !cancelled()
+        }
+    }
+}

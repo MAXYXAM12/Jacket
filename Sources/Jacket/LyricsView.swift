@@ -218,7 +218,8 @@ struct LyricsView: View {
                 Button { isWeb ? web.togglePlay() : player.togglePlay() } label: {
                     ZStack {
                         if !isWeb && player.isLoading {
-                            ProgressView().controlSize(.small)
+                            Image(systemName:player.pendingAutoplay ? "pause.fill" : "play.fill")
+                            ProgressView().controlSize(.regular)
                         } else {
                             Image(systemName: playing ? "pause.fill" : "play.fill")
                                 .font(.system(size: 27, weight: .semibold))
@@ -229,8 +230,8 @@ struct LyricsView: View {
                 }
                 .buttonStyle(.plain)
                 .handCursor()
-                .disabled(!hasTrack || (!isWeb && player.isLoading))
-                .help(playing ? "暂停" : "播放")
+                .disabled(!hasTrack)
+                .help(!isWeb && player.isLoading ? (player.pendingAutoplay ? "就绪后保持暂停" : "就绪后自动播放") : (playing ? "暂停" : "播放"))
 
                 Button { isWeb ? web.next() : player.next() } label: {
                     Image(systemName: "forward.fill")

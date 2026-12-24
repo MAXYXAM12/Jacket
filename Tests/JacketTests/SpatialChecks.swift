@@ -207,7 +207,7 @@ private func runHeadTurnRender() throws {
     let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: false)!
     let renderer = SpatialRenderer(engine: engine)
     try engine.enableManualRenderingMode(.offline, format: outFormat, maximumFrameCount: 4096)
-    renderer.connect(layout: .msThree, outputFormat: stereo.format)
+    try renderer.connect(layout: .msThree, outputFormat: stereo.format)
     engine.prepare(); try engine.start()
     var settings = SpatialSettings()
     settings.enabled = true; settings.layout = .msThree; settings.yawSign = 1

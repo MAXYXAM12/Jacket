@@ -1,0 +1,69 @@
+import AVFoundation
+import JacketCore
+
+func checkWindowedPreparation() throws {
+    var s = SpatialSettings.adaptiveReference
+    let reference = s
+    s.streamingAnalysis = true
+    try expect(s.change(from:reference) == .audio, "streaming requires fresh priors")
+    try expect(PlaybackPlan(s,peakProtection:false).streaming,"windowed P/A")
+    try expect(!PlaybackPlan(s,peakProtection:true).canAppend,"full gain")
+    try expect(!PlaybackPlan(s,peakProtection:false,normalization:true).canAppend,"full LUFS")
+    s.next.backend = .phase
+    try expect(!PlaybackPlan(s,peakProtection:false).streaming,"whole PHASE scheduling")
+    s.next.backend = .hrtfHQ
+    let restored = try JSONDecoder().decode(SpatialSettings.self,from:JSONEncoder().encode(s))
+    try expect(restored == s,"streaming preference")
+    let url = try makeTestFile(rate:44100,seconds:17.135)
+    defer { try? FileManager.default.removeItem(at:url) }
+    for (factor,apple,refine,route) in [(1,false,true,AmbientRoute.diffuse),(2,false,false,.quad),(2,true,false,.points)] {
+        s.next.refine = refine
+        s.next.ambient = route
+        s.next.understand = true
+        let plan = PlaybackPlan(s,peakProtection:false)
+        let flag = DispatchSemaphore(value:0)
+        var prefix = [Float]()
+        var work: PreparationWork!
+        work = PreparationWork(expectsMusic:true,prefix:{ audio,end in
+            let a = audio.spatial!.buffers[0].floatChannelData![0]
+            precondition(end > prefix.count && end < audio.buffer.frameLength)
+            prefix.append(contentsOf:UnsafeBufferPointer(start:a+prefix.count,count:end-prefix.count))
+            work.supply(.init(vocal:[.init(0,0.5),.init(18,0.9)],status:"test"))
+        })
+        let spec = FilterDesignSpec.standard
+        let rate = 44100.0*Double(factor)
+        let result = try AudioPipeline.prepare(url:url,targetSampleRate:rate,filter:spec.resolvedFilter,
+            designSpec:spec,peakProtection:false,ceilingDb:-1,spatial:plan.spatial,appleMastering:apple,work:work)
+        work = nil
+        let spatial = result.spatial!
+        let n = Int(result.buffer.frameLength)
+        try expect(n == Int(17.135*44100)*factor && !prefix.isEmpty && prefix.count < n,"stream end")
+        let left = spatial.buffers[0].floatChannelData![0]
+        try expect(prefix.elementsEqual(UnsafeBufferPointer(start:left,count:prefix.count)),"played prefix mutated")
+        var worst:Float = 0
+        for c in 0..<2 {
+            let x = result.buffer.floatChannelData![c]
+            let p = spatial.buffers[c].floatChannelData![0]
+            let a = spatial.stereoBuffer!.floatChannelData![c]
+            for i in 0..<n {
+                guard (p[i]+a[i]).isFinite else { throw CheckError(message:"nonfinite streaming sample") }
+                worst = max(worst,abs(x[i]-p[i]-a[i]))
+            }
+        }
+        try expect(worst < 1e-6,"complement across stream seams")
+        try expect(spatial.routed.allSatisfy { Int($0.frameLength) == n },"route length")
+        let stop = PreparationWork(expectsMusic:false,prefix:{ _,_ in flag.signal() })
+        do {
+            _ = try AudioPipeline.prepare(url:url,targetSampleRate:rate,peakProtection:false,ceilingDb:-1,
+                spatial:plan.spatial,appleMastering:apple,work:stop,isCancelled:{ flag.wait(timeout:.now()) == .success })
+            throw CheckError(message:"cancelled stream completed")
+        } catch AudioPipelineError.cancelled {}
+        print("PASS  streaming \(Int(rate)) Hz Apple=\(apple) refine=\(refine) immutable prefix, tail, late guidance, cancel; max error \(worst)")
+    }
+    let short = try makeTestFile(rate:44100,seconds:0.037)
+    defer { try? FileManager.default.removeItem(at:short) }
+    s.next.refine = true
+    let end = try AudioPipeline.prepare(url:short,targetSampleRate:44100,peakProtection:false,ceilingDb:-1,
+        spatial:.init(settings:s),work:PreparationWork(expectsMusic:false,prefix:{ _,_ in preconditionFailure() }))
+    try expect(Int(end.buffer.frameLength)==Int(44100*0.037),"short final block")
+}

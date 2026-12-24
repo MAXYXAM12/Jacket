@@ -1,6 +1,10 @@
-# Jacket P0/P1: spatial DSP foundation
+# Jacket spatial DSP roadmap
 
-The P0/P1 foundation was introduced with 0.9.6 Demo; 0.9.7 remains a development pre-release, not a production-ready release. P2/P3 (headphone EQ/personalized HRTF and multichannel upmix) are intentionally excluded.
+## 0.10.0
+
+The local-file path now has two analysis schedules. The default estimates a track-wide covariance prior. The opt-in windowed path starts decoding, sample rate conversion and spatial separation before EOF. Both schedules can use NMF/WPE refinement, M/S sends and a separate Apple activity timeline. Direct speakers and adaptive playback can choose PHASE. The growing-buffer scheduler is limited to Auto and HRTF HQ.
+
+See [listening notes](Listening.md), [measurements](Performance.md) and [source](../Sources/JacketCore/WindowedPreparation.swift). Future work includes a bounded playback ring, seeking with deterministic warm-up and comparing local priors with the whole-track baseline on real recordings. The following sections preserve the design and limitations of the earlier 0.9.x builds.
 
 ## 0.9.7 settings consolidation
 
@@ -29,7 +33,7 @@ Five selectable modes: Crossfeed, Virtual Speakers (room off = former Monitor, r
 - ImageSourceRoom and DiffuseFDN: six first-order shoebox reflection paths and an eight-line normalized Hadamard FDN. Directional paths and FDN channels still need to be connected to the binaural renderer and calibrated.
 - BinauralMetrics: ITD correlation estimate, ILD, IACC, and explicit direct/reverberant response DRR. Not a perceptual score.
 
-## Next P0/P1 milestones
+## Original P0/P1 milestones
 
 - [ ] Final live binaural output true-peak monitor and optional transparent lookahead limiter. Validate headroom with head motion and all supported layouts. No hard ceiling guarantee in this checkpoint.
 - [ ] Verify exact sample synchronization, live AVAudioEngine routes, Crossfeed bypass, adaptive bed, pose direction and pause/seek on macOS hardware.

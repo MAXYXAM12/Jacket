@@ -1,28 +1,52 @@
 #!/bin/zsh
-set -e
-ROOT="${0:A:h:h}"
-DIST="$ROOT/dist"
-APP="$DIST/Jacket.app"
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/Resources/Info.plist")"
-DMG="$DIST/Jacket-$VERSION-Demo.dmg"
-
-swift build --disable-sandbox --package-path "$ROOT" -c release --arch arm64
-BIN_DIR="$(swift build --disable-sandbox --package-path "$ROOT" -c release --arch arm64 --show-bin-path)"
-
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/Jacket" "$APP/Contents/MacOS/Jacket"
-cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
-cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
-cp "$ROOT/NOTICE" "$APP/Contents/Resources/NOTICE.txt"
-cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
-
-if command -v codesign >/dev/null; then
-    codesign --force --sign - "$APP" >/dev/null
+set -eo pipefail
+cd "$(dirname "$0")/.."
+export CLANG_MODULE_CACHE_PATH="$PWD/.build/local-cache"
+export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
+flags=(--disable-sandbox -c release -debug-info-format none)
+swift build "${flags[@]}"
+bin="$(swift build "${flags[@]}" --show-bin-path)"
+"$bin/JacketChecks" --dsp-only
+"$bin/JacketChecks" --apple-src
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+mkdir -p dist
+stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")
+app="$stage/Jacket.app"
+contents="$app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+cp "$bin/Jacket" "$bin/JacketAnalyzer" "$contents/MacOS/"
+cp Resources/Info.plist "$contents/"
+cp Resources/AppIcon.icns THIRD_PARTY_NOTICES.md Docs/Listening.md "$contents/Resources/"
+cp LICENSE "$contents/Resources/LICENSE.txt"
+cp NOTICE "$contents/Resources/NOTICE.txt"
+identity="${JACKET_SIGN_IDENTITY:--}"
+sign=(--force --sign "$identity")
+if [[ "$identity" != "-" ]]; then
+    sign+=(--options runtime)
 fi
-
-rm -f "$DMG"
-hdiutil create -quiet -volname "Jacket" -srcfolder "$APP" -ov -format UDZO "$DMG"
-print "Built: $APP"
-print "Disk image: $DMG"
+codesign "${sign[@]}" "$contents/MacOS/JacketAnalyzer"
+if [[ -n "$JACKET_PROFILE" && "$identity" != "-" ]]; then
+    cp "$JACKET_PROFILE" "$contents/embedded.provisionprofile"
+    sign+=(--entitlements Resources/Spatial.entitlements)
+fi
+codesign "${sign[@]}" "$app"
+codesign --verify --deep --strict "$app"
+plutil -lint "$contents/Info.plist"
+zip="$PWD/dist/Jacket-$version.zip"
+ditto -c -k --keepParent --sequesterRsrc "$app" "$stage/app.zip"
+mv "$stage/app.zip" "$zip"
+print "App   $app"
+print "ZIP   $zip"
+if [[ "$1" == "--dmg" ]]; then
+    image="$stage/image"
+    mkdir "$image"
+    ditto "$app" "$image/Jacket.app"
+    ln -s /Applications "$image/Applications"
+    # Build a read-only HFS+ image without attaching a virtual disk.
+    hdiutil makehybrid -quiet -hfs -hfs-volume-name Jacket -o "$stage/source.dmg" "$image"
+    hdiutil convert -quiet "$stage/source.dmg" -format UDZO -o "$stage/release.dmg"
+    hdiutil verify "$stage/release.dmg"
+    mv "$stage/release.dmg" "$PWD/dist/Jacket-$version.dmg"
+    (cd dist && shasum -a 256 "Jacket-$version.dmg" > "Jacket-$version.dmg.sha256")
+    print "DMG   $PWD/dist/Jacket-$version.dmg"
+fi

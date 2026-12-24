@@ -76,6 +76,14 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
     private let queue = DispatchQueue(label: "Jacket.FacePose", qos: .userInitiated)
     private let faceRequest = VNDetectFaceLandmarksRequest()
 
+    private var sequence = VNSequenceRequestHandler()
+    private var tracking: VNTrackObjectRequest?
+    private var lastBox: CGRect?
+    private var lastFaceTime = -Double.infinity
+    private var displacement = SIMD3<Float>.zero
+    private var baselineWidth = 0.0
+    private var latestWidth = 0.0
+    public var onTranslation: ((SIMD3<Float>) -> Void)?
     public var onPose: ((Double, Double, Double) -> Void)?
     public var imageOrientation: CGImagePropertyOrientation = .up
 
@@ -159,12 +167,17 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         self.beta = max(beta, 0)
         self.derivativeCutoff = max(derivativeCutoff, 0.05)
         configLock.unlock()
-        yawFilter.minCutoff = self.minCutoff
-        yawFilter.beta = self.beta
-        yawFilter.derivativeCutoff = self.derivativeCutoff
-        pitchFilter.minCutoff = self.minCutoff
-        pitchFilter.beta = self.beta
-        pitchFilter.derivativeCutoff = self.derivativeCutoff
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.configLock.lock()
+            defer { self.configLock.unlock() }
+            self.yawFilter.minCutoff = self.minCutoff
+            self.yawFilter.beta = self.beta
+            self.yawFilter.derivativeCutoff = self.derivativeCutoff
+            self.pitchFilter.minCutoff = self.minCutoff
+            self.pitchFilter.beta = self.beta
+            self.pitchFilter.derivativeCutoff = self.derivativeCutoff
+        }
     }
 
     public func requestAccess() async -> Bool {
@@ -219,6 +232,12 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
     public func stop() {
         guard isRunning || session.isRunning else { return }
         session.stopRunning()
+        queue.async { [weak self] in
+            self?.tracking = nil
+            self?.lastBox = nil
+            self?.sequence = VNSequenceRequestHandler()
+            self?.displacement = .zero
+        }
         statsLock.lock(); isRunning = false; statsLock.unlock()
         stateLock.lock(); latestValid = false; stateLock.unlock()
     }
@@ -229,14 +248,18 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         let ok = latestValid
         let cx = latestCX, cy = latestCY, nose = latestNose
         if ok {
+            baselineWidth = latestWidth
             baselineCX = cx; baselineCY = cy; baselineNose = nose; hasBaseline = true
             baselineVisionYaw = latestVisionYaw
             baselineVisionPitch = latestVisionPitch
         }
         stateLock.unlock()
         guard ok else { return false }
-        yawFilter.reset()
-        pitchFilter.reset()
+        queue.async { [weak self] in
+            self?.yawFilter.reset()
+            self?.pitchFilter.reset()
+            self?.displacement = .zero
+        }
         return true
     }
 
@@ -246,8 +269,11 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         baselineCX = 0.5; baselineCY = 0.5; baselineNose = 0
         baselineVisionYaw = nil; baselineVisionPitch = nil
         stateLock.unlock()
-        yawFilter.reset()
-        pitchFilter.reset()
+        queue.async { [weak self] in
+            self?.yawFilter.reset()
+            self?.pitchFilter.reset()
+            self?.displacement = .zero
+        }
     }
 
     // MARK: - AVCaptureVideoDataOutputSampleBufferDelegate
@@ -261,6 +287,18 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         let timestamp = pts.isFinite ? pts : CACurrentMediaTime()
         statsLock.lock(); frames += 1; statsLock.unlock()
 
+        var target = lastBox
+        if timestamp - lastFaceTime > 0.8 {
+            target = nil
+            if tracking != nil { sequence = VNSequenceRequestHandler(); tracking = nil }
+        } else if let tracking {
+            do {
+                try sequence.perform([tracking], on:sampleBuffer, orientation:imageOrientation)
+                if let prediction = tracking.results?.first as? VNDetectedObjectObservation, prediction.confidence > 0.55 {
+                    target = prediction.boundingBox
+                }
+            } catch { self.tracking = nil }
+        }
         let handler = VNImageRequestHandler(
             cmSampleBuffer: sampleBuffer,
             orientation: imageOrientation,
@@ -271,9 +309,13 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
             statsLock.lock(); lastError = "OK"; statsLock.unlock()
         } catch {
             statsLock.lock(); lastError = String(describing: error); statsLock.unlock()
+            return
         }
 
-        guard let face = faceRequest.results?.first as? VNFaceObservation else {
+        let facesFound = (faceRequest.results as? [VNFaceObservation] ?? []).filter { $0.confidence >= 0.35 }
+        let selected = Self.choose(boxes:facesFound.map(\.boundingBox), target:target)
+        guard let selected else {
+            if timestamp - lastFaceTime < 0.35 { return }
             stateLock.lock(); latestValid = false; stateLock.unlock()
             if lastDetected {
                 lastDetected = false
@@ -281,6 +323,13 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
                 pitchFilter.reset()
             }
             return
+        }
+        let face = facesFound[selected]
+        lastBox = face.boundingBox; lastFaceTime = timestamp
+        if let tracking { tracking.inputObservation = face }
+        else {
+            tracking = VNTrackObjectRequest(detectedObjectObservation:face)
+            tracking?.trackingLevel = .fast
         }
         statsLock.lock(); faces += 1; statsLock.unlock()
         lastDetected = true
@@ -295,6 +344,9 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         stateLock.lock()
         latestValid = true
         latestCX = cx; latestCY = cy
+        latestWidth = Double(box.width)
+        let referenceWidth = hasBaseline ? baselineWidth : 0
+        let referenceX = baselineCX
         if let nose { latestNose = nose }
         latestVisionYaw = visionYaw; latestVisionPitch = visionPitch
         let baseVisionYaw = hasBaseline ? baselineVisionYaw : 0
@@ -323,13 +375,41 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
 
         stateLock.lock(); latestRawYaw = filteredYaw; stateLock.unlock()
 
+        // A calibrated face width is an approximate ruler, not a depth camera.
+        // Suppress width changes during large turns to reduce false parallax.
+        var targetPosition = SIMD3<Float>.zero
+        if referenceWidth > 0.02, box.width > 0.02 {
+            let x = -(cx-referenceX)*0.155/referenceWidth
+            let y = (cy-baseCY)*0.155/referenceWidth
+            let z = (referenceWidth/Double(box.width)-1)*0.6*max(0,1-abs(filteredYaw)/25)
+            targetPosition = SIMD3(Float(min(0.12,max(-0.12,x))),Float(min(0.10,max(-0.10,y))),Float(min(0.15,max(-0.15,z))))
+        }
+        displacement += (targetPosition-displacement)*0.14
+        let position = displacement
+        let translation = onTranslation
         let callback = onPose
         DispatchQueue.main.async {
+            translation?(position)
             callback?(filteredYaw, filteredPitch, filteredRoll)
         }
     }
 
-    /// 鼻尖相对双眼中点 x 的偏移，归一化到眼距。正脸≈0，左右转头符号相反。
+    /// Reject abrupt jumps to a face that does not overlap the tracked box.
+    public static func choose(boxes: [CGRect], target: CGRect?) -> Int? {
+        guard let target else {
+            return boxes.indices.max { boxes[$0].width*boxes[$0].height < boxes[$1].width*boxes[$1].height }
+        }
+        var best: Int?, score = 0.08
+        for (index,b) in boxes.enumerated() {
+            let overlap = b.intersection(target)
+            guard !overlap.isNull else { continue }
+            let area = overlap.width*overlap.height
+            let iou = area/max(1e-8,b.width*b.height+target.width*target.height-area)
+            if iou > score { best = index; score = iou }
+        }
+        return best
+    }
+
     private func noseOffset(_ face: VNFaceObservation) -> Double? {
         guard let landmarks = face.landmarks,
               let leftEye = centroid(landmarks.leftEye),

@@ -13,6 +13,7 @@ import SwiftUI
 struct MusicDownloaderView: View {
     @EnvironmentObject private var library: LibraryStore
     @ViewState private var query = ""
+    @ViewState private var useMusicKit = false
     @ViewState private var storefront = "cn"
     @ViewState private var results: [CatalogTrack]
     @ViewState private var isBusy = false
@@ -114,6 +115,9 @@ struct MusicDownloaderView: View {
                         .strokeBorder(.white.opacity(0.08), lineWidth: 0.7)
                 }
 
+                Toggle("MusicKit",isOn:$useMusicKit)
+                    .help("按当前 Apple Music 账户地区查找曲目信息，仅搜索时请求授权。")
+                    .fixedSize()
                 Menu {
                     ForEach(storefronts, id: \.code) { item in
                         Button(item.name) { storefront = item.code }
@@ -134,6 +138,7 @@ struct MusicDownloaderView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .disabled(useMusicKit)
 
                 Button {
                     submit()
@@ -380,6 +385,16 @@ struct MusicDownloaderView: View {
             statusText = nil
         }
         do {
+            if useMusicKit {
+                do {
+                    results = try await NativeMusicSearch.find(term)
+                    finished = []
+                    if results.isEmpty { errorText = "该地区没有匹配的 Apple Music 曲目" }
+                } catch {
+                    errorText = "MusicKit 无法搜索，请关闭此选项后使用公开目录。\(error.localizedDescription)"
+                }
+                return
+            }
             let outcome = try await MusicCatalog.searchAcrossStorefronts(
                 term: term,
                 preferred: storefront

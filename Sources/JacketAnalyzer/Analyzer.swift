@@ -1,0 +1,94 @@
+import Foundation
+import AVFAudio
+import JacketCore
+import PHASE
+
+@main
+enum Analyzer {
+    @MainActor static func main() async throws {
+        let args = CommandLine.arguments
+        guard let mode = args.dropFirst().first else { exit(64) }
+        let file = URL(fileURLWithPath:args.last!)
+        if mode == "music", args.count == 4 {
+            let music = await MusicGuidance.analyze(URL(fileURLWithPath:args[2]))
+            try JSONEncoder().encode(music).write(to:file,options:.atomic)
+        } else if mode == "measure", args.count == 3 {
+            try Data(measure().utf8).write(to:file,options:.atomic)
+        } else { exit(64) }
+    }
+
+    @MainActor private static func measure() -> String {
+        var report = ["Apple 双耳脉冲响应   ·   左输入 −12 dBFS",
+                      "相对声级差为左减右，时差为右耳相对左耳延迟。"]
+        if let p = PHASESpatialPipeline(flags:[.directPathTransmission,.earlyReflections,.lateReverb]) {
+            let mixer = PHASESpatialMixerDefinition(spatialPipeline:p,identifier:"probe")
+            let fmt = AVAudioFormat(standardFormatWithSampleRate:96000,channels:1)!
+            _ = PHASEPushStreamNodeDefinition(mixerDefinition:mixer,format:fmt,identifier:"left")
+            report.append("PHASE 管线 \(p.entries.count) 层，PCM \(Int(fmt.sampleRate)) Hz。此项只检查定义。")
+        }
+        guard AppleCapabilities.spatialMixer else {
+            return (report+["系统未提供 Spatial Mixer，未生成双耳测量数据。"]).joined(separator:"\n")
+        }
+        report.append("Hz / 引擎 / 路径 / 偏航 / dBTP / ILD(dB) / ITD(μs) / IACC")
+        for rate in [44100.0,48000,88200,96000] {
+            for backend in [SpatialBackend.hrtfHQ,.automatic] {
+                for route in ["前方","侧后","环境床"] {
+                    for yaw in [-30.0,0,30] {
+                        do {
+                            let row = try autoreleasepool { try impulse(rate,backend,route,yaw) }
+                            report.append(row)
+                        } catch { report.append("\(Int(rate)) \(backend.rawValue) \(route) \(yaw)° · 无数据 \(error)") }
+                    }
+                }
+            }
+        }
+        return report.joined(separator:"\n")
+    }
+
+    enum Fault: Error { case silence, render }
+    @MainActor private static func impulse(_ rate: Double,_ backend: SpatialBackend,_ path: String,_ yaw: Double) throws -> String {
+        let engine = AVAudioEngine()
+        let format = AudioPipeline.makeOutputFormat(targetSampleRate:rate)
+        let mono = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1)!
+        let n = AVAudioFrameCount(16384)
+        func buffer(_ f: AVAudioFormat) -> AVAudioPCMBuffer {
+            let b = AVAudioPCMBuffer(pcmFormat:f,frameCapacity:n)!
+            b.frameLength = n
+            for c in 0..<Int(f.channelCount) { b.floatChannelData![c].update(repeating:0,count:Int(n)) }
+            return b
+        }
+        var s = SpatialSettings.adaptiveReference
+        s.next.backend = backend
+        if path == "环境床" { s.next.ambient = .bed }
+        let original = buffer(format), left = buffer(mono), right = buffer(mono)
+        let bed = buffer(format), sides = s.effectiveAmbient == .bed ? [] : [buffer(mono),buffer(mono)]
+        let signal = path == "前方" ? left : (sides.first ?? bed)
+        signal.floatChannelData![0][8192] = Float(pow(10.0,-12.0/20))
+        let channels = SpatialChannels(layout:.adaptive,buffers:[left,right],monoFormat:mono,stereoBuffer:bed,routed:sides)
+        try engine.enableManualRenderingMode(.offline,format:format,maximumFrameCount:2048)
+        let renderer = SpatialRenderer(engine:engine)
+        renderer.apply(s)
+        try renderer.connect(layout:.adaptive,outputFormat:format)
+        engine.prepare()
+        try engine.start()
+        defer { renderer.stop(); engine.stop(); renderer.disconnect() }
+        renderer.schedule(channels:channels,stereoBuffer:original,layout:.adaptive,offset:0,completion:{})
+        renderer.setManualListener(yawDegrees:yaw)
+        renderer.play()
+        let out = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2048)!
+        var l = [Double](), r = [Double]()
+        for _ in 0..<8 {
+            guard try engine.renderOffline(2048,to:out) == .success else { throw Fault.render }
+            for i in 0..<Int(out.frameLength) {
+                l.append(Double(out.floatChannelData![0][i])); r.append(Double(out.floatChannelData![1][i]))
+            }
+        }
+        guard let m = BinauralMetrics.measure(left:l,right:r,sampleRate:rate) else { throw Fault.silence }
+        var a = TruePeakMeter(), b = TruePeakMeter()
+        a.append(l); b.append(r)
+        let db = 20*log10(max(a.finishedPeak(),b.finishedPeak()))
+        let lag = m.itdSeconds.map { String(format:"%.1f",$0*1e6) } ?? "—"
+        return "\(Int(rate)) / \(backend.rawValue) / \(path) / \(Int(yaw))° / " +
+            String(format:"%.2f / %.2f / %@ / %.3f",db,m.ildDb,lag,m.iacc)
+    }
+}

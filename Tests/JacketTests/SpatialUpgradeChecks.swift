@@ -4,6 +4,8 @@ import JacketCore
 import simd
 
 func checkSpatialUpgrade() throws {
+    try checkPrimaryAmbientLab()
+    try checkPrimaryAmbientModel()
     // One topology for Monitor/Room, old serialized presets still decode.
     try expect(SpatialLayout.selectableModes.count == 5
         && Set(SpatialLayout.selectableModes).count == 5

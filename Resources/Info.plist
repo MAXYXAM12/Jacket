@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.7</string>
+	<string>0.10.0</string>
 	<key>CFBundleVersion</key>
-	<string>42</string>
+	<string>47</string>
 	<key>LSArchitecturePriority</key>
 	<array>
 		<string>arm64</string>
@@ -34,6 +34,8 @@
 	<string>Jacket 使用前置摄像头追踪头部转动，用于空间音频的实时声场旋转；画面只在本机内存中处理，不会保存或上传。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>允许 Jacket 搜索 Apple Music 曲目信息与封面。</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Jacket 读取头戴耳机（如 AirPods）的头部运动数据，用于空间音频的实时声场旋转。</string>
 	<key>NSPrincipalClass</key>

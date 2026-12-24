@@ -1,0 +1,20 @@
+lanes 6
+decode + meters 0.301s · CPU 0.300s · 1.00 cores
+P/A + sends without refinement 1.049s · CPU 4.522s · 4.31 cores
+P/A + sends with NMF/WPE 7.277s · CPU 38.755s · 5.33 cores
+lanes 10
+decode + meters 0.302s · CPU 0.302s · 1.00 cores
+P/A + sends without refinement 1.052s · CPU 4.617s · 4.39 cores
+P/A + sends with NMF/WPE 5.419s · CPU 41.581s · 7.67 cores
+lanes 12
+decode + meters 0.303s · CPU 0.303s · 1.00 cores
+P/A + sends without refinement 1.052s · CPU 4.568s · 4.34 cores
+P/A + sends with NMF/WPE 4.727s · CPU 43.457s · 9.19 cores
+lanes 14
+decode + meters 0.304s · CPU 0.304s · 1.00 cores
+P/A + sends without refinement 1.060s · CPU 4.565s · 4.31 cores
+P/A + sends with NMF/WPE 5.010s · CPU 46.022s · 9.19 cores
+lanes 8
+decode + meters 0.309s · CPU 0.308s · 1.00 cores
+P/A + sends without refinement 1.043s · CPU 4.542s · 4.36 cores
+P/A + sends with NMF/WPE 5.895s · CPU 39.618s · 6.72 cores

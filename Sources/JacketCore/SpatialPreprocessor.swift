@@ -6,6 +6,9 @@ public enum SpatialPreprocessor {
     public static func process(
         stereo: AVAudioPCMBuffer,
         config: SpatialPrepConfig,
+        music: MusicGuidance = .init(),
+        work: PreparationWork? = nil,
+        onPrefix: ((SpatialChannels, Int) -> Void)? = nil,
         isCancelled: () -> Bool = { false }
     ) -> SpatialChannels? {
         let frames = Int(stereo.frameLength)
@@ -45,6 +48,9 @@ public enum SpatialPreprocessor {
                   let destination = ambient.floatChannelData else { return nil }
             ambient.frameLength = stereo.frameLength
             let amount = Float(min(max(config.adaptiveAmbientBlend, 0), 1))
+            guard let mapper = SpatialScene.Mapper(ambient,route:config.ambient) else { return nil }
+            let result = SpatialChannels(layout:.adaptive, buffers:[leftBuffer,rightBuffer],
+                monoFormat:monoFormat, stereoBuffer:ambient, routed:mapper.buffers)
             if amount == 0 {
                 // No decomposition at zero blend. Two direct point sources
                 // plus a silent bed, without a redundant whole-track STFT.
@@ -54,20 +60,70 @@ public enum SpatialPreprocessor {
                     destination[0][i] = 0; destination[1][i] = 0
                 }
             } else {
-                guard let processor = PrimaryAmbientProcessor(sampleRate: fs),
-                      processor.process(left: source[0], right: source[1],
+                work?.stage("分解主声和环境声")
+                let completed: Bool
+                switch config.primaryAmbientAlgorithm {
+                case .covarianceModel:
+                    guard let processor = ModelPrimaryAmbientProcessor(sampleRate: fs,
+                        transientProtection: config.primaryTransientProtection,
+                        bassProtection: config.primaryBassProtection,
+                        ambientLearning: config.primaryAmbientLearning,
+                        imagePreservation: config.primaryImagePreservation,
+                        statisticalShrinkage: config.primaryStatisticalShrinkage) else { return nil }
+                    completed = processor.process(left: source[0], right: source[1],
                         primaryLeft: primaryL, primaryRight: primaryR,
                         ambientLeft: destination[0], ambientRight: destination[1],
-                        frameCount: frames, isCancelled: isCancelled) else { return nil }
-                for i in 0..<frames {
-                    destination[0][i] *= amount
-                    destination[1][i] *= amount
-                    primaryL[i] = source[0][i] - destination[0][i]
-                    primaryR[i] = source[1][i] - destination[1][i]
+                        frameCount: frames, isCancelled: isCancelled)
+                case .classic:
+                    guard let processor = PrimaryAmbientProcessor(sampleRate: fs) else { return nil }
+                    completed = processor.process(left: source[0], right: source[1],
+                        primaryLeft: primaryL, primaryRight: primaryR,
+                        ambientLeft: destination[0], ambientRight: destination[1],
+                        frameCount: frames, isCancelled: isCancelled)
+                case .enhanced:
+                    guard let processor = EnhancedPrimaryAmbientProcessor(sampleRate: fs,
+                        transientProtection: config.primaryTransientProtection,
+                        bassProtection: config.primaryBassProtection,
+                        imbalanceConstraint: config.primaryImbalanceConstraint) else { return nil }
+                    completed = processor.process(left: source[0], right: source[1],
+                        primaryLeft: primaryL, primaryRight: primaryR,
+                        ambientLeft: destination[0], ambientRight: destination[1],
+                        frameCount: frames, isCancelled: isCancelled)
                 }
+                guard completed else { return nil }
+                var sender = ResidualRouting.Sender(config,amount)
+                var guidance: MusicGuidance?
+                var routedThrough = 0
+                func commit(_ batch: Range<Int>) -> Bool {
+                    // While the helper runs, use this CPU time for the next
+                    // windows. Keep the residual in its final allocation.
+                    if batch.upperBound < frames, config.understand, work?.hasTimeline == false {
+                        work?.stage("并行精修与乐器分析 · " + String(batch.upperBound*100/frames) + "%")
+                        return !isCancelled()
+                    }
+                    let span = routedThrough..<batch.upperBound
+                    routedThrough = batch.upperBound
+                    if guidance == nil {
+                        guidance = config.understand ? work?.waitForMusic(isCancelled) ?? music : music
+                    }
+                    guard !isCancelled(), let guidance,
+                          ResidualRouting.route(source,primaryL,primaryR,destination,amount:amount,
+                            config:config,music:guidance,rate:fs,span:span,state:&sender,cancelled:isCancelled),
+                          mapper.fill(span,cancelled:isCancelled) else { return false }
+                    if span.upperBound < frames {
+                        work?.stage("NMF + WPE 精修 · " + String(span.upperBound*100/frames) + "%")
+                        onPrefix?(result,span.upperBound)
+                    }
+                    return true
+                }
+                if config.refine {
+                    work?.stage("NMF + WPE 精修")
+                    guard ResidualRouting.refine(source,primaryL,primaryR,destination,
+                            frames:frames,rate:fs,commit:commit,cancelled:isCancelled) else { return nil }
+                } else if !commit(0..<frames) { return nil }
+                return result
             }
-            return SpatialChannels(layout: .adaptive, buffers: [leftBuffer, rightBuffer],
-                                   monoFormat: monoFormat, stereoBuffer: ambient)
+            return mapper.fill(0..<frames,cancelled:isCancelled) ? result : nil
         case .crossfeed:
             guard let buffer = AVAudioPCMBuffer(pcmFormat: stereo.format,
                                                 frameCapacity: stereo.frameLength),

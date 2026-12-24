@@ -129,6 +129,9 @@ public enum AudioPipeline {
         normalizationEnabled: Bool = false,
         targetLufs: Double = -14,
         spatial: SpatialPrepConfig? = nil,
+        appleMastering: Bool = false,
+        music: MusicGuidance = .init(),
+        work: PreparationWork? = nil,
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) throws -> PreparedAudio {
         let startedAt = Date()
@@ -140,7 +143,8 @@ public enum AudioPipeline {
         }
 
         let needsResampling = abs(sourceRate - targetSampleRate) > 0.5
-        let kernel: FilterKernel? = needsResampling
+        let mastering = needsResampling && appleMastering
+        let kernel: FilterKernel? = needsResampling && !mastering
             ? PolyphaseResampler.makeKernel(
                 inputRate: sourceRate,
                 outputRate: targetSampleRate,
@@ -148,12 +152,12 @@ public enum AudioPipeline {
                 designSpec: designSpec
             )
             : nil
-        if needsResampling, kernel == nil {
+        if needsResampling, !mastering, kernel == nil {
             throw AudioPipelineError.conversionFailed("无法生成多相滤波器")
         }
         let up = kernel?.upFactor ?? 1
         let down = kernel?.downFactor ?? 1
-        let totalFrames = Int(probe.length) * up / down
+        let totalFrames = mastering ? Int(Double(probe.length)*targetSampleRate/sourceRate) : Int(probe.length) * up / down
         guard totalFrames > 0, totalFrames < Int(AVAudioFrameCount.max) else {
             throw AudioPipelineError.trackTooLong
         }
@@ -179,7 +183,7 @@ public enum AudioPipeline {
             let measured = try renderPass(
                 url: url,
                 targetRate: targetSampleRate,
-                kernel: kernel,
+                kernel: kernel, mastering: mastering,
                 destination: nil,
                 gainDb: 0,
                 totalFrames: totalFrames,
@@ -197,11 +201,26 @@ public enum AudioPipeline {
             }
             if abs(gainDb) < 0.0001 { gainDb = 0 }
         }
+        let rolling: WindowedPreparation?
+        if let spatial, spatial.streaming, let work, work.prefix != nil,
+           !peakProtection, !normalizationEnabled {
+            rolling = try WindowedPreparation(stereo:buffer,config:spatial,work:work,cancelled:isCancelled)
+            work.stage("流式解码与空间分析")
+        } else {
+            rolling = nil
+        }
+        func publish(_ end:Int) {
+            guard let rolling, let callback = work?.prefix, !isCancelled() else { return }
+            callback(PreparedAudio(buffer:buffer,analysis:AudioAnalysis(),sourceSampleRate:sourceRate,
+                filterInfo:kernel?.info,preparationMs:Date().timeIntervalSince(startedAt)*1000,
+                truncatedFrames:0,spatial:rolling.output),end)
+        }
         let rendered = try renderPass(
             url: url,
             targetRate: targetSampleRate,
-            kernel: kernel,
+            kernel: kernel, mastering: mastering,
             destination: buffer,
+            onFrames: { try rolling?.consume($0,final:false,publish:publish) },
             gainDb: gainDb,
             totalFrames: totalFrames,
             ceilingDb: ceilingDb,
@@ -219,8 +238,22 @@ public enum AudioPipeline {
         // 增益等空间预处理；如启用峰值保护，随后检查生成的声源并预留 HRTF 余量。
         var spatialChannels: SpatialChannels?
         var spatialHeadroomGain: Float = 1
-        if let spatial {
-            spatialChannels = SpatialPreprocessor.process(stereo: buffer, config: spatial, isCancelled: isCancelled)
+        if let rolling {
+            try rolling.consume(written,final:true,publish:publish)
+            spatialChannels = rolling.output
+        } else if let spatial {
+            work?.startedSpatial = true
+            let prefix: ((SpatialChannels, Int) -> Void)?
+            if let callback = work?.prefix, !peakProtection, spatial.refine {
+                let measured = analysis
+                prefix = { channels, end in
+                    callback(PreparedAudio(buffer:buffer,analysis:measured,sourceSampleRate:sourceRate,
+                        filterInfo:kernel?.info,preparationMs:Date().timeIntervalSince(startedAt)*1000,
+                        truncatedFrames:rendered.truncatedFrames,spatial:channels), end)
+                }
+            } else { prefix = nil }
+            spatialChannels = SpatialPreprocessor.process(stereo:buffer,config:spatial,music:music,
+                work:work,onPrefix:prefix,isCancelled:isCancelled)
             if isCancelled() { throw AudioPipelineError.cancelled }
             guard let spatialChannels else { throw AudioPipelineError.conversionFailed("空间预处理失败") }
             if peakProtection {
@@ -411,7 +444,9 @@ public enum AudioPipeline {
         url: URL,
         targetRate: Double,
         kernel: FilterKernel?,
+        mastering: Bool = false,
         destination: AVAudioPCMBuffer?,
+        onFrames: ((Int) throws -> Void)? = nil,
         gainDb: Double,
         totalFrames: Int,
         ceilingDb: Double,
@@ -433,7 +468,7 @@ public enum AudioPipeline {
         var analysisSeconds = 0.0
         var writeSeconds = 0.0
 
-        func emit(_ output: [[Double]]) {
+        func emit(_ output: [[Double]]) throws {
             guard let first = output.first, !first.isEmpty else { return }
             let analysisStart = Date()
             analyzer.append(output)
@@ -473,8 +508,13 @@ public enum AudioPipeline {
             }
             written += frames
             writeSeconds += Date().timeIntervalSince(writeStart)
+            try onFrames?(written)
         }
 
+        if mastering {
+            try AppleMastering.render(url:url,rate:targetRate,limit:totalFrames,cancelled:isCancelled,emit:emit)
+            return PassResult(analysis:analyzer.finish(),writtenFrames:written,truncatedFrames:0)
+        }
         while let input = try decoder.next() {
             // A superseded track load stops here instead of holding another
             // whole-track Float32 buffer alive until it finishes.
@@ -482,13 +522,13 @@ public enum AudioPipeline {
             let renderStart = Date()
             let output = renderer.process(input)
             renderSeconds += Date().timeIntervalSince(renderStart)
-            emit(output)
+            try emit(output)
         }
         // Flush the half-window of outputs withheld at the file tail.
         let tailStart = Date()
         let tail = renderer.finish()
         renderSeconds += Date().timeIntervalSince(tailStart)
-        emit(tail)
+        try emit(tail)
 
         if ProcessInfo.processInfo.environment["JACKET_TIME"] == "1" {
             print(String(
