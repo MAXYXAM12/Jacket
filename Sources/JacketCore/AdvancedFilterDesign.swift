@@ -1,4 +1,6 @@
 import Foundation
+import Accelerate
+import JacketResearch
 
 // MARK: - Design method / phase response options
 
@@ -40,13 +42,13 @@ public enum DesignMethod: String, CaseIterable, Codable, Identifiable, Sendable 
     public var summary: String {
         switch self {
         case .kaiser:
-            return "Kaiser 窗窗化 sinc：给定阻带衰减自动求 β 与抽头数，是最稳妥的参考原型。"
+            return "Kaiser 窗 sinc。根据过渡带和衰减目标求解窗形与抽头数。"
         case .equiripple:
-            return "等波纹（Chebyshev）设计：同一容差下抽头最少，但通带与阻带的纹波被强制相等。"
+            return "Lawson 加权最小二乘近似等波纹响应，分别约束通带偏差和阻带。求解比窗函数耗时。"
         case .gaussian:
-            return "高斯窗 sinc：时域包络平滑、旁瓣衰减快；通带偏差由窗形决定，因此不可单独指定。"
+            return "高斯窗 sinc。时域包络平滑，通带偏差由窗形决定。"
         case .halfband:
-            return "半带结构：fp + fs = Fin，偶数输出为纯延迟、无需乘加，同指标下计算量约为通用 FIR 的一半，但过渡带更宽。"
+            return "半带结构保留原采样点。过渡带跨越输入奈奎斯特频率，缩短振铃，牺牲部分高频镜像抑制。"
         }
     }
 }
@@ -57,7 +59,7 @@ public enum PhaseResponse: String, CaseIterable, Codable, Identifiable, Sendable
     case minimum = "Minimum Phase"
 
     public var id: String { rawValue }
-    /// 0 = symmetric linear phase, 1 = minimum phase (homomorphic mix factor).
+    /// 0 = linear, 0.5 = two-stage mixed, 1 = minimum phase.
     public var mixFactor: Double {
         switch self {
         case .linear: return 0
@@ -69,12 +71,10 @@ public enum PhaseResponse: String, CaseIterable, Codable, Identifiable, Sendable
 
 // MARK: - Equiripple (minimax) design
 
-/// Type-I (odd length, symmetric) linear-phase low-pass FIR with controlled
-/// equiripple error in pass- and stopband. The minimax problem is solved with
-/// Lawson's iteratively reweighted least squares, which converges to the same
-/// Chebyshev solution as the Parks–McClellan exchange but stays numerically
-/// stable when pass/stop tolerances differ by several orders of magnitude.
-/// Passband target gain is 2 (interpolation of a 2x zero-stuffed stream).
+/// Type-I symmetric FIR. Lawson IRLS approximates the minimax solution.
+/// Use weighted QR rather than forming AᵀWA, which squares the condition
+/// number and can destroy a deep stopband. The historical raw value of
+/// DesignMethod.equiripple is retained only for decoding saved preferences.
 public enum EquirippleDesign {
     public static func design(
         taps: Int,
@@ -85,240 +85,150 @@ public enum EquirippleDesign {
         stopbandAttenuationDb: Double
     ) -> [Double]? {
         let order = max(8, taps)
-        let length = 2 * order + 1
-        let fp = min(0.49, max(0.001, passbandEdgeHz / outputRate))
-        let fs = min(0.5, max(fp + 0.001, stopbandEdgeHz / outputRate))
-        let deltaP = max(pow(10.0, passbandRippleDb / 20.0) - 1.0, 1e-12)
-        let deltaS = max(pow(10.0, -stopbandAttenuationDb / 20.0), 1e-15)
-        // Relative tolerance weights: the tighter band gets the larger weight.
-        let weightPass = 1.0
-        let weightStop = min(deltaP / deltaS, 1e6)
-        let desiredPass = 2.0
-
-        // Dense frequency grid over the two design bands.
-        let perBand = 256
-        var frequencies = [Double]()
-        var desired = [Double]()
-        var baseWeights = [Double]()
-        for band in [(0.0, fp, true), (fs, 0.5, false)] {
-            let lower = band.0
-            let upper = band.1
-            let inPass = band.2
-            for index in 0..<perBand {
-                let frequency = lower + (upper - lower) * Double(index) / Double(perBand - 1)
-                frequencies.append(frequency)
-                desired.append(inPass ? desiredPass : 0)
-                baseWeights.append(inPass ? weightPass : weightStop)
+        guard order <= 768 else { return nil }
+        let fp = passbandEdgeHz / outputRate
+        let fs = stopbandEdgeHz / outputRate
+        guard 0 < fp, fp < fs, fs < 0.5 else { return nil }
+        let dp = 1 - pow(10, -passbandRippleDb / 20)
+        let ds = pow(10, -stopbandAttenuationDb / 20)
+        let ratio = min(dp / ds, 1e6)
+        let columns = order + 1
+        let perBand = max(256, 3 * columns)
+        let rows = 2 * perBand
+        // Cosine columns in LAPACK order. Include both edges in every solve.
+        var basis = [Double](repeating: 0, count: rows * columns)
+        for j in 0..<rows {
+            let t = Double(j % perBand) / Double(perBand - 1)
+            let omega = 2 * Double.pi * (j < perBand ? t * fp : fs + t * (0.5 - fs))
+            let x = 2 * cos(omega)
+            basis[j] = 1
+            basis[rows + j] = x / 2
+            for k in 2...order {
+                basis[k * rows + j] = x * basis[(k - 1) * rows + j] - basis[(k - 2) * rows + j]
             }
         }
-        let points = frequencies.count
-
-        // cos(2π f k) table via a twiddle recurrence (no per-entry trig).
-        var cosTable = [[Double]]()
-        cosTable.reserveCapacity(points)
-        for frequency in frequencies {
-            let omega = 2 * Double.pi * frequency
-            let stepReal = cos(omega)
-            let stepImaginary = sin(omega)
-            var twiddleReal = 1.0
-            var twiddleImaginary = 0.0
-            var row = [Double](repeating: 0, count: order + 1)
-            for k in 0...order {
-                row[k] = twiddleReal
-                let nextReal = twiddleReal * stepReal - twiddleImaginary * stepImaginary
-                twiddleImaginary = twiddleReal * stepImaginary + twiddleImaginary * stepReal
-                twiddleReal = nextReal
-            }
-            cosTable.append(row)
-        }
-
-        var weights = baseWeights
-        var coefficients = [Double](repeating: 0, count: order + 1)
-        for _ in 0..<16 {
-            // Normal equations (Aᵀ W A) a = Aᵀ W d, symmetric.
-            var normal = [[Double]](
-                repeating: [Double](repeating: 0, count: order + 1),
-                count: order + 1
-            )
-            var rhs = [Double](repeating: 0, count: order + 1)
-            for point in 0..<points {
-                let w = weights[point]
-                let row = cosTable[point]
-                let d = desired[point]
-                for k in 0...order {
-                    rhs[k] += w * row[k] * d
-                    var normalRow = normal[k]
-                    for l in k...order {
-                        normalRow[l] += w * row[k] * row[l]
-                    }
-                    normal[k] = normalRow
-                }
+        var a = basis
+        var b = [Double](repeating: 0, count: rows)
+        var weights = [Double](repeating: 1, count: rows)
+        var prediction = b
+        var best = [Double]()
+        var score = Double.infinity
+        var workspace = [Double](repeating: 0, count: 128 * columns)
+        for _ in 0..<10 {
+            for j in 0..<rows {
+                let w = sqrt(weights[j]) * (j < perBand ? 1 : ratio)
+                b[j] = j < perBand ? 2 * w : 0
+                prediction[j] = w
             }
             for k in 0...order {
-                normal[k][k] += 1e-9
-                for l in 0..<k {
-                    normal[k][l] = normal[l][k]
-                }
+                for j in 0..<rows { a[k * rows + j] = prediction[j] * basis[k * rows + j] }
             }
-            guard let solved = solveLinear(normal, rhs) else { return nil }
-            coefficients = solved
-
-            var errors = [Double](repeating: 0, count: points)
-            var maximum = 0.0
-            for point in 0..<points {
-                var response = 0.0
-                let row = cosTable[point]
-                for k in 0...order { response += coefficients[k] * row[k] }
-                let error = abs(baseWeights[point] * (response - desired[point]))
-                errors[point] = error
-                maximum = max(maximum, error)
+            let capacity = Int32(workspace.count)
+            guard jacketSolveFIR(&a, &b, Int32(rows), Int32(columns), &workspace, capacity) == 1,
+                  b.prefix(columns).allSatisfy(\.isFinite) else { break }
+            for j in 0..<rows { prediction[j] = b[0] }
+            for k in 1...order {
+                for j in 0..<rows { prediction[j] += b[k] * basis[k * rows + j] }
             }
-            guard maximum > 0, maximum.isFinite else { break }
-            // Lawson update: concentrate weight on the largest errors.
-            for point in 0..<points {
-                weights[point] = baseWeights[point] * (0.02 + errors[point] / maximum)
+            var maxError = 0.0
+            for j in 0..<rows {
+                let err = j < perBand ? abs(prediction[j] - 2) / dp : abs(prediction[j]) / ds
+                prediction[j] = err
+                maxError = max(maxError, err)
             }
+            if maxError < score {
+                best = Array(b.prefix(columns))
+                score = maxError
+            }
+            if maxError < 0.5 || !maxError.isFinite { break }
+            for j in 0..<rows {
+                weights[j] = max(1e-6, weights[j] * sqrt(prediction[j] / maxError))
+            }
+            let peak = weights.max()!
+            for j in 0..<rows { weights[j] /= peak }
         }
-
-        var impulse = [Double](repeating: 0, count: length)
-        impulse[order] = coefficients[0]
+        guard !best.isEmpty else { return nil }
+        var impulse = [Double](repeating: 0, count: 2 * order + 1)
+        impulse[order] = best[0]
         for k in 1...order {
-            impulse[order + k] = coefficients[k] / 2
-            impulse[order - k] = coefficients[k] / 2
+            impulse[order - k] = best[k] / 2
+            impulse[order + k] = best[k] / 2
         }
         return impulse
     }
+}
 
-    /// Gaussian elimination with partial pivoting for a symmetric system.
-    private static func solveLinear(_ matrix: [[Double]], _ rhs: [Double]) -> [Double]? {
-        let count = rhs.count
-        guard matrix.count == count else { return nil }
-        var a = matrix
-        var b = rhs
-        for column in 0..<count {
-            var pivot = column
-            for row in (column + 1)..<count where abs(a[row][column]) > abs(a[pivot][column]) {
-                pivot = row
-            }
-            guard abs(a[pivot][column]) > 1e-300 else { return nil }
-            if pivot != column {
-                a.swapAt(pivot, column)
-                b.swapAt(pivot, column)
-            }
-            let divisor = a[column][column]
-            let pivotRow = a[column]
-            for row in (column + 1)..<count {
-                let factor = a[row][column] / divisor
-                guard factor.isFinite else { return nil }
-                var updated = a[row]
-                for col in column..<count {
-                    updated[col] -= factor * pivotRow[col]
-                }
-                a[row] = updated
-                b[row] -= factor * b[column]
+// One local vDSP plan per design or measurement. No shared FFT scratch buffers.
+final class FilterFFT {
+    let size: Int
+    private let order: vDSP_Length
+    private let plan: FFTSetupD
+
+    init?(minimum: Int) {
+        guard minimum > 0, minimum <= 1 << 21 else { return nil }
+        order = vDSP_Length(Int.bitWidth - (minimum - 1).leadingZeroBitCount)
+        size = 1 << order
+        guard let setup = vDSP_create_fftsetupD(order, FFTRadix(kFFTRadix2)) else { return nil }
+        plan = setup
+    }
+
+    deinit { vDSP_destroy_fftsetupD(plan) }
+
+    func transform(_ real: inout [Double], _ imag: inout [Double], inverse: Bool = false) {
+        precondition(real.count == size && imag.count == size)
+        real.withUnsafeMutableBufferPointer { r in
+            imag.withUnsafeMutableBufferPointer { i in
+                var split = DSPDoubleSplitComplex(realp: r.baseAddress!, imagp: i.baseAddress!)
+                vDSP_fft_zipD(plan, &split, 1, order, FFTDirection(inverse ? FFT_INVERSE : FFT_FORWARD))
             }
         }
-        var solution = [Double](repeating: 0, count: count)
-        for row in stride(from: count - 1, through: 0, by: -1) {
-            var value = b[row]
-            for col in (row + 1)..<count { value -= a[row][col] * solution[col] }
-            solution[row] = value / a[row][row]
+        if inverse {
+            let scale = 1 / Double(size)
+            for k in real.indices { real[k] *= scale; imag[k] *= scale }
         }
-        return solution.allSatisfy(\.isFinite) ? solution : nil
     }
 }
 
-// MARK: - Homomorphic phase shaping
-
-/// Converts a linear-phase interpolation kernel to mixed / minimum phase via
-/// the real cepstrum. Magnitude response is preserved; energy moves towards
-/// the start of the impulse response (pre-ringing is reduced).
+/// Input and output are chronological, including both end taps.
+/// For mixed phase, cascade a symmetric prototype with its minimum-phase
+/// counterpart. Each stage gets half the stopband attenuation in dB.
+/// This avoids the circular, two-sided tail of fractional cepstral liftering.
 public enum PhaseShaper {
-    public static func shape(_ impulse: [Double], mix: Double) -> [Double] {
-        guard mix > 0.0001, !impulse.isEmpty else { return impulse }
-        // Real-cepstrum minimum-phase conversion on the same L-point grid.
-        // |H| is preserved exactly on that grid; no truncation or folding.
-        let N = impulse.count
-        var real = [Double](repeating: 0, count: N)
-        let zeros = [Double](repeating: 0, count: N)
-        for index in impulse.indices { real[index] = impulse[index] }
-
-        let spectrum = dft(real: real, imaginary: zeros, inverse: false)
-        var magnitudes = [Double](repeating: 0, count: N)
-        var spectralPeak = 0.0
-        for k in 0..<N {
-            magnitudes[k] = hypot(spectrum.real[k], spectrum.imaginary[k])
-            spectralPeak = max(spectralPeak, magnitudes[k])
+    public static func shape(_ impulse: [Double], mix: Double, attenuation: Double = 150) -> [Double] {
+        guard mix > 0, !impulse.isEmpty else { return impulse }
+        guard let fft = FilterFFT(minimum: 128 * impulse.count) else { return [] }
+        var r = impulse + [Double](repeating: 0, count: fft.size - impulse.count)
+        var i = [Double](repeating: 0, count: fft.size)
+        fft.transform(&r, &i)
+        let mixed = mix < 1
+        let originalR = mixed ? r : []
+        let originalI = mixed ? i : []
+        // Regularize spectral zeros below the design floor before computing
+        // the real cepstrum. Zero padding separates positive/negative quefrencies.
+        let floor = abs(r[0]) * pow(10, -(attenuation + 12) / 20)
+        for k in r.indices {
+            r[k] = log(max(1e-30, hypot(hypot(r[k], i[k]), floor)))
+            i[k] = 0
         }
-        // The floor must sit far below the designed stopband (-160 dB ≈ 1e-8),
-        // otherwise spectral zeros are clamped and the reconstructed |H| is
-        // distorted. A relative floor of -280 dB keeps them intact.
-        let floor = max(spectralPeak * 1e-14, Double.leastNonzeroMagnitude)
-        var logMagnitude = [Double](repeating: 0, count: N)
-        for k in 0..<N {
-            logMagnitude[k] = log(max(magnitudes[k], floor))
+        fft.transform(&r, &i, inverse: true)
+        for k in r.indices {
+            if k > fft.size / 2 { r[k] = 0 }
+            else if k > 0 && k < fft.size / 2 { r[k] *= 2 }
+            i[k] = 0
         }
-
-        // Real cepstrum = IDFT of the even log-magnitude spectrum.
-        let cepstrum = dft(real: logMagnitude, imaginary: zeros, inverse: true)
-        var shaped = [Double](repeating: 0, count: N)
-        let half = N / 2
-        for m in 0..<N {
-            if m == 0 || m == half {
-                shaped[m] = cepstrum.real[m]
-            } else if m < half {
-                shaped[m] = (1 + mix) * cepstrum.real[m]
+        fft.transform(&r, &i)
+        for k in r.indices {
+            let a = exp(r[k])
+            let re = a * cos(i[k]), im = a * sin(i[k])
+            if mixed {
+                r[k] = (re * originalR[k] - im * originalI[k]) / 2
+                i[k] = (re * originalI[k] + im * originalR[k]) / 2
             } else {
-                shaped[m] = (1 - mix) * cepstrum.real[m]
+                r[k] = re
+                i[k] = im
             }
         }
-
-        let complexLog = dft(real: shaped, imaginary: zeros, inverse: false)
-        var shapedReal = [Double](repeating: 0, count: N)
-        var shapedImaginary = [Double](repeating: 0, count: N)
-        for k in 0..<N {
-            let scale = exp(min(50, max(-50, complexLog.real[k])))
-            shapedReal[k] = scale * cos(complexLog.imaginary[k])
-            shapedImaginary[k] = scale * sin(complexLog.imaginary[k])
-        }
-        let recovered = dft(real: shapedReal, imaginary: shapedImaginary, inverse: true)
-        let peak = impulse.reduce(0.0) { max($0, abs($1)) }
-        let recoveredPeak = recovered.real.reduce(0.0) { max($0, abs($1)) }
-        let scale = recoveredPeak > 0 ? peak / recoveredPeak : 1
-        return recovered.real.map { $0 * scale }
-    }
-
-    /// Twiddle-recurrence DFT (avoids millions of trig calls).
-    private static func dft(
-        real inputReal: [Double],
-        imaginary inputImaginary: [Double],
-        inverse: Bool
-    ) -> (real: [Double], imaginary: [Double]) {
-        let N = inputReal.count
-        var outputReal = [Double](repeating: 0, count: N)
-        var outputImaginary = [Double](repeating: 0, count: N)
-        let direction = inverse ? 1.0 : -1.0
-        let scale = inverse ? 1 / Double(N) : 1.0
-        for k in 0..<N {
-            let angle = direction * 2 * Double.pi * Double(k) / Double(N)
-            let stepReal = cos(angle)
-            let stepImaginary = sin(angle)
-            var twiddleReal = 1.0
-            var twiddleImaginary = 0.0
-            var sumReal = 0.0
-            var sumImaginary = 0.0
-            for n in 0..<N {
-                let xr = inputReal[n]
-                let xi = inputImaginary[n]
-                sumReal += xr * twiddleReal - xi * twiddleImaginary
-                sumImaginary += xr * twiddleImaginary + xi * twiddleReal
-                let nextReal = twiddleReal * stepReal - twiddleImaginary * stepImaginary
-                twiddleImaginary = twiddleReal * stepImaginary + twiddleImaginary * stepReal
-                twiddleReal = nextReal
-            }
-            outputReal[k] = sumReal * scale
-            outputImaginary[k] = sumImaginary * scale
-        }
-        return (outputReal, outputImaginary)
+        fft.transform(&r, &i, inverse: true)
+        return Array(r.prefix(mixed ? 2 * impulse.count - 1 : impulse.count))
     }
 }

@@ -21,6 +21,7 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
     public var sideSend = 1.0
     public var refine = false
     public var understand = false
+    /// Read only for migrating 0.10.0 preferences to dsp.srcMode.
     public var mastering = false
     public var room: RoomEngine = .jacket
     public var adaptiveRoom = false

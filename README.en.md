@@ -12,7 +12,7 @@
   &nbsp;|&nbsp; <a href="https://github.com/MAXYXAM12/Jacket/issues">Issues</a>
 </p>
 
-**0.10.0 · build 47** · Apple Silicon · macOS 14.2+
+**Released version 0.10.0 · build 47** · Apple Silicon · macOS 14.2+
 
 [Download DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.10.0/Jacket-0.10.0.dmg) · [Release notes and SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.10.0) · [Listening guide in Chinese](Docs/Listening.md) · [Benchmarks](Docs/Performance.md)
 
@@ -82,13 +82,25 @@ On macOS 27 with a compatible build, Music Understanding runs in a helper proces
 
 ## Upsampling and levels
 
-Choose **Jacket FIR** or **Apple Mastering** for local stereo and spatial playback. The 44.1 kHz family targets 88.2 or 176.4 kHz. The 48 kHz family targets 96 or 192 kHz. Filter and hardware support determine the available multipliers. Unchanged rates bypass conversion.
+Choose a converter under **Settings → Upsampling → Local converter**. This selection applies to local stereo and spatial playback on the next load. Use the apply button to reload the current track at the same position. For 44.1 or 48 kHz sources, the hardware and filter determine whether 2× or 4× is available. Identical rates bypass conversion.
 
-- **Jacket FIR** offers polyphase sinc, passband, attenuation and ripple targets, phase and filter design options. Linear and cubic interpolation are available for comparison.
-- **Apple Mastering** uses AVAudioConverter at maximum quality. At 44.1 → 88.2 kHz, Apple and the Jacket 20 kHz design measured close to 0 dB at 20 kHz. Jacket’s default 18 kHz design measured about −5.70 dB there.
-- **Levels** include waveform, loudness and peak estimates, static gain control and optional output limiting. A pre-render estimate cannot guarantee a true-peak ceiling after binaural processing.
+> The options below describe main. The v0.10.0 download above offers a single Apple preset and predates the phase and verification fixes.
 
-In a three-minute synthetic test on M4 Pro with refinement and instrument guidance enabled, native-rate first PCM was ready in 6.97 s globally and 0.91 s with windowed analysis. Windowed 2× preparation delivered the first audio in 1.85 s with Jacket and 2.06 s with Apple. See [measurements and methodology](Docs/Performance.md).
+| Converter | When to use it |
+|---|---|
+| Jacket FIR | Set bandwidth and rejection targets and inspect impulse response, ringing and group delay |
+| Apple Mastering · Max | Preserve more bandwidth near the source Nyquist frequency |
+| Apple Mastering · High | Use the High quality setting of the same algorithm for a slightly wider transition and shorter low-level ringing |
+| Apple Normal · Max | Shorten ringing at the cost of earlier high-frequency roll-off on 44.1 kHz sources |
+| Apple Minimum Phase · Max | Reduce pre-ringing while accepting longer post-ringing and frequency-dependent group delay |
+
+**Jacket FIR** defaults to linear-phase Kaiser at 18 kHz. Choose a 20 kHz passband to retain more treble. Equiripple uses weighted least squares to control passband and stopband errors. Gaussian uses a Gaussian window. Halfband preserves the original samples and computes only the intermediate samples, with a transition that crosses the input Nyquist frequency. Linear and cubic interpolation are available for comparison.
+
+Linear-phase Kaiser and Gaussian support 4×. Equiripple, Halfband, mixed phase and minimum phase are limited to 2×. Halfband requires linear phase. See the [measurements and test commands](Docs/SRC.md) for ringing, overshoot and imaging results.
+
+**Levels** include waveform, loudness and peak estimates, static gain control and optional output limiting. A pre-render estimate cannot guarantee a true-peak ceiling after binaural processing.
+
+The following timings are from v0.10.0. In a three-minute synthetic test on M4 Pro with refinement and instrument guidance enabled, native-rate first PCM was ready in 6.97 s globally and 0.91 s with windowed analysis. Windowed 2× preparation delivered the first audio in 1.85 s with Jacket and 2.06 s with Apple. See [measurements and methodology](Docs/Performance.md).
 
 ## Build and verify
 
@@ -124,5 +136,5 @@ Feedback, reproducible DSP tests, documentation improvements, and code contribut
 
 - Copyright © 2026 MAXYXAM12.
 - Jacket is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). The license does not transfer authors' copyright; distributed derivative works must comply with the applicable corresponding source, license, and notice requirements.
-- FIR development references RLPlayer-Mac, which is also licensed under GPL-3.0-or-later. See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for algorithm provenance and third-party rights notices.
+- Early Gaussian and Blackman–Harris filter parameters and the apodizing roll-off design drew on [RLPlayer-Mac](https://github.com/BH2VOQ/RLPlayer-Mac). Jacket computes FIR coefficients locally. AVAudioConverter provides the Apple options. See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attribution and provenance.
 - Use of the Jacket name and icon is described in [TRADEMARK.md](TRADEMARK.md). Jacket is not affiliated with or officially endorsed by Apple, HQPlayer, Roon, or RLPlayer.

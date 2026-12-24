@@ -145,13 +145,11 @@ struct SpatialSettingsView: View {
         }
         .onChange(of: player.spatialSettings) { old, new in
             if draft == old { draft = new }
-            else if old.next.mastering != new.next.mastering { draft.next.mastering = new.next.mastering }
         }
         .confirmationDialog("恢复空间音频默认参数？", isPresented: $confirmReset) {
             Button("恢复默认参数", role: .destructive) {
                 let old = draft
                 var reset = SpatialSettings()
-                reset.next.mastering = old.next.mastering
                 reset.enabled = old.enabled; reset.layout = old.layout
                 reset.trackingEnabled = old.trackingEnabled
                 reset.manualYawEnabled = old.manualYawEnabled
@@ -223,9 +221,7 @@ struct SpatialSettingsView: View {
     private var statusSection: some View {
         Section {
             Button("载入参考配置 · 前方 ±30° / 环境 ±110°") {
-                var reference = SpatialSettings.adaptiveReference
-                reference.next.mastering = draft.next.mastering
-                draft = reference
+                draft = .adaptiveReference
             }
             LabeledContent("已应用配置") {
                 Text(player.spatialRenderSummary)

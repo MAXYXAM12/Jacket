@@ -147,8 +147,8 @@ public enum WebAudioVerification {
         emit("WEBFREQ \(kernel.info.summary) in=\(Int(inputRate)) out=\(Int(outputRate))\n")
         emit(String(
             format: "WEBFREQ lookahead=%d taps latency=%.2f ms\n",
-            kernel.info.tapsPerPhase - kernel.info.tapsPerPhase / 2,
-            Double(kernel.info.tapsPerPhase - kernel.info.tapsPerPhase / 2) / inputRate * 1000
+            kernel.lookahead,
+            Double(kernel.lookahead) / inputRate * 1000
         ))
         emit("    freq      gain     thd+n    ripple   note\n")
 

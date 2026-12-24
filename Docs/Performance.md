@@ -2,6 +2,8 @@
 
 测试环境为 Apple M4 Pro，14 核 CPU、24 GiB 内存、macOS 27.4，arm64 Release。所有输入均由测试程序生成，未播放音乐或访问输出设备。用 `zsh Scripts/bench.sh` 重跑当前配置。参阅 [原始测量](Benchmarks/measurements.txt)、[CPU 并发对照](Benchmarks/cpu.txt) 和 [试听指南](Listening.md)。
 
+本页保留 v0.10.0 的测量基线。当前分支的滤波器和 Apple 预设详见 [SRC 实测](SRC.md)。
+
 ## 2× 升频
 
 Apple 路径使用 [AVAudioConverter](https://developer.apple.com/documentation/technotes/tn3136-avaudioconverter-performing-sample-rate-conversions) 的回调转换接口。显式设置 [Mastering](https://developer.apple.com/documentation/audiotoolbox/1559923-sample-rate-conversion-complexit)、最高质量、normal priming、关闭抖动。由转换器按需拉取输入，持续处理到目标帧数或文件结束。这里测量的是这个配置，无法推断系统混音器、音乐 App 或其他播放器的设置。

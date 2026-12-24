@@ -141,6 +141,24 @@ public struct FilterKernel {
     public let coefficients: [Double]
     public let upFactor: Int
     public let downFactor: Int
+    /// Future input frames required by the chronological prototype. Older
+    /// presets use their original centering, minimum phase is causal.
+    public let lookahead: Int
+    public var history: Int { info.tapsPerPhase - 1 - lookahead }
+
+    init(info: FilterKernelInfo, coefficients: [Double], upFactor: Int, downFactor: Int,
+         lookahead: Int? = nil) {
+        self.info = info
+        self.coefficients = coefficients
+        self.upFactor = upFactor
+        self.downFactor = downFactor
+        self.lookahead = lookahead ?? (info.tapsPerPhase - info.tapsPerPhase / 2)
+    }
+
+    public var chronologicalImpulse: [Double] {
+        let taps = info.tapsPerPhase
+        return coefficients.indices.map { coefficients[($0 % upFactor) * taps + taps - 1 - $0 / upFactor] }
+    }
 
     public func magnitudeDb(freqHz: Double, phase: Int = 0) -> Double {
         guard info.phaseCount > 0, info.tapsPerPhase > 0 else { return -.infinity }
@@ -174,40 +192,10 @@ public enum PolyphaseResampler {
         let outRate = max(1, Int(outputRate.rounded()))
         guard inRate > 0, outRate > 0 else { return nil }
 
-        if let spec = designSpec, spec.interpolation != .polyphaseSinc {
-            // Short interpolation kernels can never satisfy a 150 dB stopband
-            // target; skipping the length-search keeps them genuinely short
-            // and the response panel reports their measured imaging honestly.
-            return FilterDesign.makeKernel(
-                inputRate: inputRate,
-                outputRate: outputRate,
-                spec: spec
-            )
-        }
-
-        if filter == .parametricKaiser {
-            return FilterDesign.verifiedKernel(
-                inputRate: inputRate,
-                outputRate: outputRate,
-                spec: designSpec ?? .standard
-            ).kernel
-        }
-
-        if filter == .halfband {
-            let spec = designSpec ?? .standard
-            if let kernel = FilterDesign.verifiedHalfbandKernel(
-                inputRate: inputRate,
-                outputRate: outputRate,
-                spec: spec
-            ).kernel {
-                return kernel
-            }
-            // Not a 2x family ratio: fall back to the general low-pass design.
-            return FilterDesign.verifiedKernel(
-                inputRate: inputRate,
-                outputRate: outputRate,
-                spec: spec
-            ).kernel
+        if filter == .parametricKaiser || filter == .halfband || designSpec != nil {
+            var spec = designSpec ?? .standard
+            if filter == .halfband { spec.designMethod = .halfband }
+            return FilterDesign.verifiedKernel(inputRate: inputRate, outputRate: outputRate, spec: spec).kernel
         }
 
         let divisor = greatestCommonDivisor(inRate, outRate)
@@ -291,7 +279,7 @@ public enum PolyphaseResampler {
             throw AudioPipelineError.invalidSource
         }
         let inputFrames = channels[0].count
-        guard inputFrames > 0 else {
+        guard inputFrames > 0, channels.allSatisfy({ $0.count == inputFrames }) else {
             throw AudioPipelineError.invalidSource
         }
 
@@ -311,7 +299,7 @@ public enum PolyphaseResampler {
         }
         let outputFrames = max(
             1,
-            Int((Double(inputFrames) * Double(kernel.upFactor) / Double(kernel.downFactor)).rounded())
+            inputFrames * kernel.upFactor / kernel.downFactor
         )
         guard outputFrames < Int(AVAudioFrameCount.max) else {
             throw AudioPipelineError.trackTooLong
@@ -320,7 +308,7 @@ public enum PolyphaseResampler {
         let phaseCount = kernel.upFactor
         let taps = kernel.info.tapsPerPhase
         let down = kernel.downFactor
-        let half = taps / 2
+        let history = kernel.history
         let totalSamples = channels.count * outputFrames
         let flat = UnsafeMutablePointer<Double>.allocate(capacity: totalSamples)
         flat.initialize(repeating: 0, count: totalSamples)
@@ -336,7 +324,7 @@ public enum PolyphaseResampler {
                         let inputIndex = numerator / phaseCount
                         let phase = numerator % phaseCount
                         let coefficientOffset = phase * taps
-                        let sourceStart = inputIndex - half + 1
+                        let sourceStart = inputIndex - history
                         var value = 0.0
 
                         if sourceStart >= 0 && sourceStart + taps <= inputFrames {
@@ -376,7 +364,8 @@ public enum PolyphaseResampler {
         private let taps: Int
         private let phases: Int
         private let down: Int
-        private let half: Int
+        private let history: Int
+        private var finished = false
         private var pending: [[Double]]
         private var inputFrames = 0
         private var outputFrames = 0
@@ -387,7 +376,7 @@ public enum PolyphaseResampler {
             self.taps = kernel?.info.tapsPerPhase ?? 1
             self.phases = kernel?.upFactor ?? 1
             self.down = kernel?.downFactor ?? 1
-            self.half = taps / 2
+            self.history = kernel?.history ?? 0
             self.pending = Array(repeating: [], count: max(1, channelCount))
         }
 
@@ -399,7 +388,11 @@ public enum PolyphaseResampler {
         }
 
         public func process(_ block: [[Double]]) -> [[Double]] {
-            guard let kernel, let first = block.first, !first.isEmpty else {
+            guard !finished, let first = block.first, !first.isEmpty else {
+                return Array(repeating: [], count: channelCount)
+            }
+            guard block.allSatisfy({ $0.count == first.count }) else { return Array(repeating: [], count: channelCount) }
+            guard let kernel else {
                 inputFrames += block.first?.count ?? 0
                 outputFrames = inputFrames
                 return block
@@ -407,11 +400,8 @@ public enum PolyphaseResampler {
             let frameCount = first.count
             let outputStart = outputFrames
             let totalInput = inputFrames + frameCount
-            // A tap span of `taps` starting at inputIndex - half + 1 reaches
-            // inputIndex + (taps - half). Withhold the outputs that would need
-            // samples beyond this block; the next block (or the final flush)
-            // supplies them.
-            let requiredFuture = taps - half
+            // Withhold exactly the lookahead, including zero for causal filters.
+            let requiredFuture = kernel.lookahead
             let maxInputIndex = totalInput - 1 - requiredFuture
             let expectedTotal = totalInput * phases / down
             var producible = 0
@@ -424,7 +414,7 @@ public enum PolyphaseResampler {
             var result = [[Double]](repeating: [], count: channelCount)
             guard produced > 0 else {
                 for channel in 0..<channelCount {
-                    pending[channel] = Array((pending[channel] + block[channel]).suffix(max(0, taps - 1)))
+                    pending[channel] = Array((pending[channel] + (channel < block.count ? block[channel] : first)).suffix(max(0, taps - 1)))
                 }
                 inputFrames = totalInput
                 return result
@@ -468,7 +458,7 @@ public enum PolyphaseResampler {
                                     continue
                                 }
                                 let coefficientOffset = phase * taps
-                                let localStart = inputIndex - half + 1 - base
+                                let localStart = inputIndex - history - base
                                 var value = 0.0
                                 if localStart >= 0 && localStart + taps <= samples.count {
                                     vDSP_dotprD(
@@ -509,17 +499,19 @@ public enum PolyphaseResampler {
             return result
         }
 
-        /// Emits the outputs that were withheld because they needed samples
-        /// beyond the end of the file. Feeding `half` zeros reproduces the
-        /// reference kernel's boundary behaviour (missing taps are skipped).
+        /// Flush withheld frames exactly once. For non-integer ratios,
+        /// zero padding may generate one extra sample beyond the source duration.
         public func finish() -> [[Double]] {
-            let padding = taps - half
-            guard kernel != nil, padding > 0 else { return [] }
+            guard !finished, let kernel else { return [] }
+            defer { finished = true }
+            let padding = kernel.lookahead
+            let remaining = outputFrameCount(forInputFrames: inputFrames) - outputFrames
+            guard padding > 0, remaining > 0 else { return Array(repeating: [], count: channelCount) }
             let zeros = [[Double]](
                 repeating: [Double](repeating: 0, count: padding),
                 count: channelCount
             )
-            return process(zeros)
+            return process(zeros).map { Array($0.prefix(remaining)) }
         }
     }
 

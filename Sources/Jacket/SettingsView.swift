@@ -18,11 +18,16 @@ struct BasicSettingsView: View {
     @ViewState private var showsVerificationDetail = false
 
     var panel = "basic"
-    private var usesAppleSRC: Bool { player.spatialSettings.next.mastering }
+    private var usesAppleSRC: Bool { player.srcMode != .jacket }
     private var spec: FilterDesignSpec { player.designSpec }
 
+    @ViewState private var referenceRate = 44_100.0
     private var solution: FilterDesignSolution {
-        FilterDesign.solve(spec: spec, inputRate: 44_100)
+        FilterDesign.solve(spec: spec.prototype, inputRate: referenceRate)
+    }
+
+    private var referenceLabel: String {
+        String(format: "%.1f → %.1f", referenceRate / 1000, referenceRate / 1000 * Double(player.effectiveUpsamplingFactor))
     }
 
     private var responseKey: String {
@@ -30,6 +35,7 @@ struct BasicSettingsView: View {
             spec.designMethod.rawValue,
             spec.phaseResponse.rawValue,
             spec.interpolation.rawValue,
+            String(referenceRate),
             String(spec.passbandEdgeHz),
             String(spec.stopbandAttenuationDb),
             String(spec.passbandRippleDb),
@@ -177,17 +183,19 @@ struct BasicSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 Group {
-                    Picker("本地升频转换器",selection:Binding(
-                        get:{ player.spatialSettings.next.mastering },
-                        set:{ value in player.updateSpatialSettings { $0.next.mastering = value } }
-                    )) {
-                        Text("Jacket FIR").tag(false)
-                        Text("Apple Mastering").tag(true)
-                    }.pickerStyle(.segmented)
-                    Text("仅在本地音频需要改变采样率时生效。Apple 使用 Mastering 最高质量，Jacket 可自定义滤波器。")
+                    Picker("本地升频转换器", selection: $player.srcMode) {
+                        ForEach(SRCMode.allCases, id: \.self) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }.pickerStyle(.menu)
+                    Text(player.srcMode.summary)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !usesAppleSRC {
+                Picker("图表参考音源", selection: $referenceRate) {
+                    Text("44.1 kHz").tag(44_100.0)
+                    Text("48 kHz").tag(48_000.0)
+                }.pickerStyle(.segmented)
                 parameterRow("插值算法", note: spec.interpolation.summary) {
                 Picker("插值算法", selection: binding(\.interpolation)) {
                     ForEach(InterpolationAlgorithm.allCases) { algorithm in
@@ -201,7 +209,7 @@ struct BasicSettingsView: View {
             parameterRow("设计方法", note: spec.designMethod.summary) {
                 Picker("设计方法", selection: binding(\.designMethod)) {
                     ForEach(DesignMethod.allCases) { method in
-                        Text(method.rawValue).tag(method)
+                        Text(method.shortName).tag(method)
                     }
                 }
                 .pickerStyle(.menu)
@@ -211,7 +219,7 @@ struct BasicSettingsView: View {
                 "相位类型",
                 note: spec.designMethod.locksPhase
                     ? "半带结构要求线性相位，因此固定"
-                    : "线性相位保持恒定群延迟（脉冲可有前后振铃）；混合/最小相位减少前振铃，实测阻带可能变差",
+                    : "线性相位保持恒定群延迟（脉冲可有前后振铃）；混合与最小相位重新分配前后振铃，群延迟随频率变化",
                 locked: spec.designMethod.locksPhase,
                 lockedValue: "Linear Phase"
             ) {
@@ -293,7 +301,7 @@ struct BasicSettingsView: View {
         } header: {
             Label("升频滤波", systemImage: "slider.horizontal.3")
         } footer: {
-            Text("倍率和滤波参数在下次载入时生效。点击应用可在当前位置重新准备。")
+            Text("仅影响需要转换采样率的本地文件。转换器、倍率和滤波参数在下次载入时生效，点击应用可在当前位置重新准备。")
                 .font(.system(size: 9))
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .multilineTextAlignment(.leading)
@@ -363,7 +371,7 @@ struct BasicSettingsView: View {
             windowDetail = "窗形参数"
         }
         return VStack(alignment: .leading, spacing: 8) {
-            sectionDivider("自动求解 · 按 44.1 kHz 源")
+            sectionDivider("自动求解 · 参考音源")
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .leading), count: 3),
                 alignment: .leading,
@@ -386,7 +394,7 @@ struct BasicSettingsView: View {
                 )
                 derivedCell(windowName, windowValue, windowDetail)
                 derivedCell(
-                    "群延迟",
+                    "内核群延迟 · 1 kHz",
                     String(format: "%.2f ms", groupDelayMs),
                     spec.phaseResponse == .linear ? "线性相位" : "随频率变化"
                 )
@@ -419,7 +427,7 @@ struct BasicSettingsView: View {
     private var measurementBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                sectionDivider("实测 · 44.1→\((44.1 * Double(player.effectiveUpsamplingFactor)).formatted(.number.precision(.fractionLength(1)))) kHz（参考设计）")
+                sectionDivider("实测 · \(referenceLabel) kHz（参考设计）")
                 if isMeasuring {
                     ProgressView().controlSize(.mini).scaleEffect(0.8)
                 }
@@ -436,7 +444,7 @@ struct BasicSettingsView: View {
                         value: formatDeviation(response.passbandMaxDeviationDb),
                         unit: "dB",
                         target: spec.interpolation == .polyphaseSinc && !spec.designMethod.locksPassbandRipple ? String(format: "≤ %.3f", spec.passbandRippleDb) : "参考值",
-                        passed: spec.interpolation != .polyphaseSinc || spec.designMethod.locksPassbandRipple || response.passbandMaxDeviationDb <= spec.passbandRippleDb + 0.001
+                        passed: spec.interpolation != .polyphaseSinc || spec.designMethod.locksPassbandRipple || response.passbandMaxDeviationDb <= spec.passbandRippleDb + 1e-10
                     )
                     ResponseMetric(
                         title: "通带峰峰值",
@@ -450,7 +458,7 @@ struct BasicSettingsView: View {
                         value: String(format: "%.0f", response.worstStopbandDb),
                         unit: "dB",
                         target: spec.interpolation == .polyphaseSinc ? String(format: "≤ -%.0f", spec.stopbandAttenuationDb) : "参考值",
-                        passed: spec.interpolation != .polyphaseSinc || response.worstStopbandDb <= -spec.stopbandAttenuationDb + 0.001
+                        passed: spec.interpolation != .polyphaseSinc || response.worstStopbandDb <= -spec.stopbandAttenuationDb
                     )
                     ResponseMetric(
                         title: "实测抽头",
@@ -475,7 +483,7 @@ struct BasicSettingsView: View {
             } else {
                 HStack(spacing: 8) {
                     if isMeasuring { ProgressView().controlSize(.small) }
-                    Text(isMeasuring ? "正在计算参考内核响应…" : "暂无可用的参考内核响应")
+                    Text(isMeasuring ? "正在计算参考内核响应…" : "当前参考设计未通过校验，请调整通带或阻带参数")
                         .font(.system(size: 10))
                         .foregroundStyle(JacketTheme.secondaryText)
                 }
@@ -487,27 +495,8 @@ struct BasicSettingsView: View {
     }
 
     private func verdict(for measurement: FilterResponseMeasurement) -> (tone: VerdictTone, text: String) {
-        let passTarget = spec.passbandRippleDb
-        let stopTarget = -spec.stopbandAttenuationDb
-        let passOK = spec.designMethod.locksPassbandRipple || measurement.passbandMaxDeviationDb <= passTarget + 0.001
-        let stopOK = measurement.worstStopbandDb <= stopTarget + 0.001
-        let passNear = spec.designMethod.locksPassbandRipple || measurement.passbandMaxDeviationDb <= passTarget + 1.0
-        let stopNear = measurement.worstStopbandDb <= stopTarget + 1.0
-
-        if passOK && stopOK {
-            return (.ok, spec.designMethod.locksPassbandRipple ? "阻带达标 · 通带参考" : "通带与阻带均达标")
-        }
-        if passNear && stopNear {
-            var gaps: [String] = []
-            if !passOK {
-                gaps.append(String(format: "通带差 %.2f dB", measurement.passbandMaxDeviationDb - passTarget))
-            }
-            if !stopOK {
-                gaps.append(String(format: "阻带差 %.1f dB", measurement.worstStopbandDb - stopTarget))
-            }
-            return (.warn, "接近目标（未达标） · " + gaps.joined(separator: " · "))
-        }
-        return (.fail, "未达到所选设计目标")
+        guard measurement.meets(spec) else { return (.fail, "未达标，无法用于播放") }
+        return (.ok, "已通过频响校验")
     }
 
     /// Ripple values are often far below 1e-5 dB; printing 0.00000 would look
@@ -585,7 +574,7 @@ struct BasicSettingsView: View {
             return "解码 → Float32 → 32-bit Float 输出"
         }
         var parts = ["解码 → Float64"]
-        if player.upsamplingEnabled { parts.append(usesAppleSRC ? "Apple Mastering" : "\(player.effectiveUpsamplingFactor)× \(spec.interpolation == .polyphaseSinc ? "多相 FIR" : spec.interpolation.rawValue)") }
+        if player.upsamplingEnabled { parts.append(usesAppleSRC ? "\(player.effectiveUpsamplingFactor)× \(player.srcMode.title)" : "\(player.effectiveUpsamplingFactor)× \(spec.interpolation == .polyphaseSinc ? "多相 FIR" : spec.interpolation.rawValue)") }
         if player.normalizationEnabled { parts.append("响度归一化") }
         if player.peakProtection && player.canUsePeakHeadroom { parts.append("输出余量") }
         parts.append("Float32")
@@ -826,13 +815,14 @@ struct BasicSettingsView: View {
         guard player.upsamplingEnabled else { response = nil; isMeasuring = false; return }
         isMeasuring = true
         let spec = player.designSpec
-        let rate = 44_100.0 * Double(player.effectiveUpsamplingFactor)
+        let inputRate = referenceRate
+        let rate = inputRate * Double(player.effectiveUpsamplingFactor)
         // Debounce typing and selection changes before starting numerical work.
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled, token == measureToken else { return }
         let measured = await Task.detached(priority: .userInitiated) { () -> FilterResponseMeasurement? in
             FilterDesign.verifiedKernel(
-                inputRate: 44_100,
+                inputRate: inputRate,
                 outputRate: rate,
                 spec: spec
             ).measurement

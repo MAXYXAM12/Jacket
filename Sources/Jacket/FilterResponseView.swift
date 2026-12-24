@@ -28,7 +28,7 @@ struct FilterResponseView: View {
                 groupDelayPlot
                 impulsePlot
             }
-            Text("图表基于参考转换的真实多相系数；冲激按系数顺序绘制，群延迟不代表设备端到端延迟。阻带为采样网格内的最差点。")
+            Text("脉冲按播放顺序绘制。T60 为主峰两侧最后达到相对 −60 dB 的时间距离。内核群延迟不含播放器的时间对齐。")
                 .font(.system(size: 8))
                 .foregroundStyle(JacketTheme.tertiaryText)
         }
@@ -39,18 +39,11 @@ struct FilterResponseView: View {
     private var magnitudePlot: some View {
         let freqs = measurement.frequenciesHz
         let mags = measurement.magnitudeDb
-        var worst = -320.0
-        var worstHz = stopEdge
-        for index in freqs.indices where freqs[index] >= stopEdge {
-            if mags[index] > worst {
-                worst = mags[index]
-                worstHz = freqs[index]
-            }
-        }
+        let worst = measurement.worstStopbandDb
         return ResponsePlot(
             title: "幅频响应 · 全频段",
-            caption: hasTargets ? String(format: "阻带最差 %.0f dB @ %.1f kHz · 目标 %.0f dB",
-                            worst, worstHz / 1000, -spec.stopbandAttenuationDb) : String(format: "参考阻带最差 %.0f dB @ %.1f kHz", worst, worstHz / 1000),
+            caption: hasTargets ? String(format: "阻带最差 %.1f dB · 目标 %.0f dB",
+                worst, -spec.stopbandAttenuationDb) : String(format: "参考阻带最差 %.1f dB", worst),
             spec: PlotSpec(
                 xs: freqs,
                 ys: mags,
@@ -111,18 +104,19 @@ struct FilterResponseView: View {
     // MARK: - 群延迟
 
     private var groupDelayPlot: some View {
-        let cap = max(0.05, measurement.groupDelayMs(at: 1_000) * 1.6)
+        let cap = max(0.05, (measurement.groupDelayMs.max() ?? 0) * 1.1)
         let atOne = measurement.groupDelayMs(at: 1_000)
-        let atSeventeen = measurement.groupDelayMs(at: 17_000)
+        let high = min(passEdge, 17_000)
+        let upperDelay = measurement.groupDelayMs(at: high)
         return ResponsePlot(
-            title: "群延迟 · 0–\(frequencyLabel(stopEdge))",
-            caption: String(format: "1 kHz %.2f ms · 17 kHz %.2f ms", atOne, atSeventeen),
+            title: "群延迟 · 0–\(frequencyLabel(passEdge))",
+            caption: String(format: "1 kHz %.2f ms · %.1f kHz %.2f ms", atOne, high / 1000, upperDelay),
             spec: PlotSpec(
                 xs: measurement.frequenciesHz,
                 ys: measurement.groupDelayMs,
-                xRange: 0...max(1_000, stopEdge),
+                xRange: 0...max(1_000, passEdge),
                 yRange: 0...cap,
-                xTicks: tickValues(0, stopEdge, step: 5_000),
+                xTicks: tickValues(0, passEdge, step: 5_000),
                 yTicks: [0, cap / 2, cap],
                 vMarks: [(passEdge, JacketTheme.accent)],
                 hMarks: [(atOne, Color.white.opacity(0.16))],
@@ -146,10 +140,13 @@ struct FilterResponseView: View {
         let total = impulse.reduce(0.0) { $0 + $1 * $1 }
         let before = impulse.prefix(peakIndex).reduce(0.0) { $0 + $1 * $1 }
         let ratio = total > 0 ? before / total : 0
+        let first = impulse.firstIndex { abs($0) >= 0.001 } ?? peakIndex
+        let last = impulse.lastIndex { abs($0) >= 0.001 } ?? peakIndex
+        let ms = 500 / max(1, nyquist)
         let xs = impulse.indices.map(Double.init)
         return ResponsePlot(
-            title: "冲激响应 · 系数本身",
-            caption: String(format: "主峰 @ %d · 峰前系数能量 %.1f%%", peakIndex, ratio * 100),
+            title: "冲激响应 · 播放顺序",
+            caption: String(format: "前/后 T60 %.2f / %.2f ms · 峰前能量 %.1f%%", Double(peakIndex - first) * ms, Double(last - peakIndex) * ms, ratio * 100),
             spec: PlotSpec(
                 xs: xs,
                 ys: impulse,

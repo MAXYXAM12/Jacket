@@ -127,6 +127,10 @@ public final class AudioPlayer: ObservableObject {
         }
     }
 
+    @Published public var srcMode: SRCMode {
+        didSet { UserDefaults.standard.set(srcMode.rawValue, forKey: "dsp.srcMode") }
+    }
+
     /// Integer upsampling multiplier: 2× or 4× of the source clock family.
     /// Non-integer conversions are never generated.
     @Published public var upsamplingFactor: Int {
@@ -168,7 +172,7 @@ public final class AudioPlayer: ObservableObject {
     /// The kernel family is no longer a separate choice: it follows from the
     /// design method the user picked, so the two can never disagree.
     public var upsamplingFilter: UpsamplingFilter { designSpec.resolvedFilter }
-    public var effectiveUpsamplingFactor: Int { spatialSettings.next.mastering ? (upsamplingFactor == 4 ? 4 : 2) : designSpec.effectiveUpsamplingFactor(upsamplingFactor) }
+    public var effectiveUpsamplingFactor: Int { srcMode != .jacket ? (upsamplingFactor == 4 ? 4 : 2) : designSpec.effectiveUpsamplingFactor(upsamplingFactor) }
 
     @Published public var playbackMode: PlaybackMode {
         didSet {
@@ -270,10 +274,15 @@ public final class AudioPlayer: ObservableObject {
     private var tickCount = 0
 
     public init() {
+        let saved = UserDefaults.standard.data(forKey: "spatial.settings.v1")
+            .flatMap { try? JSONDecoder().decode(SpatialSettings.self, from: $0) }
+        let mode = SRCMode.restored(UserDefaults.standard.string(forKey: "dsp.srcMode"),
+                                    legacyMastering: saved?.next.mastering ?? false)
+        srcMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "dsp.srcMode")
         let storedVolume = UserDefaults.standard.object(forKey: "player.volume") as? Float
         volume = min(1, max(0, storedVolume ?? 0.6))
-        if let data = UserDefaults.standard.data(forKey: "spatial.settings.v1"),
-           var savedSpatial = try? JSONDecoder().decode(SpatialSettings.self, from: data) {
+        if var savedSpatial = saved {
             savedSpatial.normalize()
             spatialSettings = savedSpatial
         } else {
@@ -350,7 +359,7 @@ public final class AudioPlayer: ObservableObject {
             }
             UserDefaults.standard.set(true, forKey: "dsp.design.unified")
         }
-        designSpec = initialSpec
+        designSpec = initialSpec.normalized()
         playbackMode = UserDefaults.standard.string(forKey: "playback.mode")
             .flatMap(PlaybackMode.init(rawValue:)) ?? .sequential
 
@@ -953,11 +962,14 @@ public final class AudioPlayer: ObservableObject {
 
         let protection = peakProtection && canUsePeakHeadroom
         let ceiling = ceilingDb
-        let filter = upsamplingFilter
-        let spec = designSpec
         let normalization = normalizationEnabled
         let loudnessTarget = normalizationTargetLufs
-        let useApple = upsamplingEnabled && spatialSettings.next.mastering
+        let mode: SRCMode = upsamplingEnabled ? srcMode : .jacket
+        let useApple = mode != .jacket && abs(targetRate - track.sampleRate) > 0.5
+        // A failed Apple conversion must not activate a hidden comparison
+        // interpolator or a two-phase preference when the device is at 4×.
+        let spec = useApple ? FilterDesignSpec.standard : designSpec
+        let filter = spec.resolvedFilter
         let plan = PlaybackPlan(spatialSettings,peakProtection:protection,normalization:normalization)
         let spatialConfig = plan.spatial
         // 空间模式必须走带空间预处理的 prepare；直通快路径只留给纯立体声。
@@ -985,7 +997,7 @@ public final class AudioPlayer: ObservableObject {
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             guard !cancellation.isCancelled else { return }
             do {
-                func prepare(_ spatialConfig: SpatialPrepConfig?, apple: Bool) throws -> PreparedAudio {
+                func prepare(_ spatialConfig: SpatialPrepConfig?, converter: SRCMode) throws -> PreparedAudio {
                     direct
                     ? try AudioPipeline.prepareDirect(url: track.url, isCancelled: { cancellation.isCancelled })
                     : try AudioPipeline.prepare(
@@ -997,20 +1009,20 @@ public final class AudioPlayer: ObservableObject {
                         ceilingDb: ceiling,
                         normalizationEnabled: normalization,
                         targetLufs: loudnessTarget,
-                        spatial: spatialConfig, appleMastering: apple, work: work,
+                        spatial: spatialConfig, converter: converter, work: work,
                         isCancelled: { cancellation.isCancelled }
                     )
                 }
                 let result: PreparedAudio
                 let note: String
                 do {
-                    result = try prepare(spatialConfig, apple:useApple)
-                    note = useApple && abs(targetRate - result.sourceSampleRate) > 0.5 ? "Apple Mastering SRC" : ""
+                    result = try prepare(spatialConfig, converter:mode)
+                    note = useApple && abs(targetRate - result.sourceSampleRate) > 0.5 ? mode.title : ""
                 } catch {
                     guard useApple, !cancellation.isCancelled,
                           !work.startedSpatial else { throw error }
-                    result = try prepare(spatialConfig, apple:false)
-                    note = "Apple SRC 不可用，已回退 Jacket FIR"
+                    result = try prepare(spatialConfig, converter:.jacket)
+                    note = "Apple SRC 不可用，已回退 Jacket Kaiser 18 kHz 线性相位"
                 }
                 DispatchQueue.main.async {
                     guard let self, self.loadToken == token else { return }
@@ -1575,7 +1587,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func applySpatialSettingsChange(from old: SpatialSettings) {
-        let change: SpatialChange = upsamplingEnabled && old.next.mastering != spatialSettings.next.mastering ? .audio : spatialSettings.change(from:old,accumulating:prefixEnd != nil || isLoading)
+        let change: SpatialChange = spatialSettings.change(from:old,accumulating:prefixEnd != nil || isLoading)
         let s = spatialSettings
         if !s.enabled { guidanceStatus = ""; rendererNote = "" }
         if !s.enabled || s.layout != .adaptive || s.adaptiveAmbientBlend == 0 || old.layout != s.layout {

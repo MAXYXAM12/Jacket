@@ -16,7 +16,9 @@ func checkWindowedPreparation() throws {
     try expect(restored == s,"streaming preference")
     let url = try makeTestFile(rate:44100,seconds:17.135)
     defer { try? FileManager.default.removeItem(at:url) }
-    for (factor,apple,refine,route) in [(1,false,true,AmbientRoute.diffuse),(2,false,false,.quad),(2,true,false,.points)] {
+    let routes: [(Int, SRCMode, Bool, AmbientRoute)] = [(1,.jacket,true,.diffuse),(2,.jacket,false,.quad)]
+        + SRCMode.allCases.filter { $0 != .jacket }.map { (2,$0,false,.points) }
+    for (factor,mode,refine,route) in routes {
         s.next.refine = refine
         s.next.ambient = route
         s.next.understand = true
@@ -33,7 +35,7 @@ func checkWindowedPreparation() throws {
         let spec = FilterDesignSpec.standard
         let rate = 44100.0*Double(factor)
         let result = try AudioPipeline.prepare(url:url,targetSampleRate:rate,filter:spec.resolvedFilter,
-            designSpec:spec,peakProtection:false,ceilingDb:-1,spatial:plan.spatial,appleMastering:apple,work:work)
+            designSpec:spec,peakProtection:false,ceilingDb:-1,spatial:plan.spatial,converter:mode,work:work)
         work = nil
         let spatial = result.spatial!
         let n = Int(result.buffer.frameLength)
@@ -55,10 +57,10 @@ func checkWindowedPreparation() throws {
         let stop = PreparationWork(expectsMusic:false,prefix:{ _,_ in flag.signal() })
         do {
             _ = try AudioPipeline.prepare(url:url,targetSampleRate:rate,peakProtection:false,ceilingDb:-1,
-                spatial:plan.spatial,appleMastering:apple,work:stop,isCancelled:{ flag.wait(timeout:.now()) == .success })
+                spatial:plan.spatial,converter:mode,work:stop,isCancelled:{ flag.wait(timeout:.now()) == .success })
             throw CheckError(message:"cancelled stream completed")
         } catch AudioPipelineError.cancelled {}
-        print("PASS  streaming \(Int(rate)) Hz Apple=\(apple) refine=\(refine) immutable prefix, tail, late guidance, cancel; max error \(worst)")
+        print("PASS  streaming \(Int(rate)) Hz SRC=\(mode) refine=\(refine) immutable prefix, tail, late guidance, cancel; max error \(worst)")
     }
     let short = try makeTestFile(rate:44100,seconds:0.037)
     defer { try? FileManager.default.removeItem(at:short) }

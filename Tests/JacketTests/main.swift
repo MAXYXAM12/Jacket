@@ -632,7 +632,7 @@ func checkAdvancedDesign() throws {
         )
     )
     print(
-        "PASS  Parks–McClellan Equiripple · \(equirippleMeasurement.tapsPerPhase) taps · 纹波 \(String(format: "%.5f", equirippleMeasurement.passbandRippleDb)) dB · 阻带最差 \(String(format: "%.0f", equirippleMeasurement.worstStopbandDb)) dB"
+        "PASS  Lawson Equiripple · \(equirippleMeasurement.tapsPerPhase) taps · 纹波 \(String(format: "%.5f", equirippleMeasurement.passbandRippleDb)) dB · 阻带最差 \(String(format: "%.0f", equirippleMeasurement.worstStopbandDb)) dB"
     )
 
     var centroids: [PhaseResponse: Double] = [:]
@@ -643,17 +643,7 @@ func checkAdvancedDesign() throws {
             inputRate: 44_100, outputRate: 88_200, spec: spec
         )
         let measurement = try require(designed.measurement, "\(phase.rawValue) 测量缺失")
-        // Finite-length minimum-phase conversion cannot preserve the exact
-        // zero structure of a -160 dB linear-phase design; the UI reports the
-        // measured response rather than the nominal spec for these modes.
-        try expect(
-            measurement.worstStopbandDb < -40,
-            "\(phase.rawValue) 相位整形后阻带被破坏：\(measurement.worstStopbandDb) dB"
-        )
-        try expect(
-            measurement.passbandRippleDb < 0.5,
-            "\(phase.rawValue) 相位整形后通带不再平坦：\(measurement.passbandRippleDb) dB"
-        )
+        try expect(designed.kernel != nil && measurement.meets(spec), "Phase shaping missed design targets")
         centroids[phase] = energyCentroid(measurement)
         print(
             "PASS  \(phase.rawValue) · 能量质心 \(String(format: "%.3f", centroids[phase]!)) · 阻带最差 \(String(format: "%.0f", measurement.worstStopbandDb)) dB · \(measurement.tapsPerPhase) taps"
@@ -1041,6 +1031,12 @@ if CommandLine.arguments.contains("--profile-playback") {
     }
     dispatchMain()
 }
+if CommandLine.arguments.contains("--sweep-src") {
+    do { try sweepSRC(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--compare-all-src") {
+    do { try compareAllSRC(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
 if CommandLine.arguments.contains("--compare-src") {
     do { try compareSRC(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
@@ -1105,6 +1101,7 @@ do {
     try checkPlaybackChainOrder()
     print("PASS  Float64 链路顺序 · 峰值监测 · 可选静态增益 · 单次 Float32 转换")
     try checkAdvancedDesign()
+    try checkSRCAlignment()
     print("PASS  Equiripple 设计与混合/最小相位")
     try checkLoudness()
     try checkCompilationAlbumGrouping()

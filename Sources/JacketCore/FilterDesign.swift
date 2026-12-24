@@ -88,15 +88,13 @@ public struct FilterDesignSpec: Codable, Equatable, Sendable {
         phaseResponse: PhaseResponse = .linear,
         interpolation: InterpolationAlgorithm = .polyphaseSinc
     ) {
-        self.passbandEdgeHz = PassbandEdgeOption.allCases
-            .min(by: { abs($0.rawValue - passbandEdgeHz) < abs($1.rawValue - passbandEdgeHz) })?.rawValue ?? 18_000
-        self.stopbandAttenuationDb = StopbandAttenuationOption.allCases
-            .min(by: { abs($0.rawValue - stopbandAttenuationDb) < abs($1.rawValue - stopbandAttenuationDb) })?.rawValue ?? 150
-        self.passbandRippleDb = PassbandRippleOption.allCases
-            .min(by: { abs($0.rawValue - passbandRippleDb) < abs($1.rawValue - passbandRippleDb) })?.rawValue ?? 0.01
+        self.passbandEdgeHz = passbandEdgeHz
+        self.stopbandAttenuationDb = stopbandAttenuationDb
+        self.passbandRippleDb = passbandRippleDb
         self.designMethod = designMethod
         self.phaseResponse = phaseResponse
         self.interpolation = interpolation
+        normalize()
     }
 
     public init(from decoder: Decoder) throws {
@@ -109,6 +107,7 @@ public struct FilterDesignSpec: Codable, Equatable, Sendable {
         interpolation = try container.decodeIfPresent(
             InterpolationAlgorithm.self, forKey: .interpolation
         ) ?? .polyphaseSinc
+        normalize()
     }
 
     public var designMethodName: String { designMethod.rawValue }
@@ -136,12 +135,29 @@ public struct FilterDesignSpec: Codable, Equatable, Sendable {
     /// unsupported two-phase algorithm. Use a linear Kaiser general SRC.
     public func compatibleWithConversion(inputRate: Double, outputRate: Double) -> FilterDesignSpec {
         var copy = normalized()
+        if copy.interpolation != .polyphaseSinc &&
+            (outputRate < inputRate || abs(outputRate / inputRate - (outputRate / inputRate).rounded()) > 1e-8) {
+            copy.interpolation = .polyphaseSinc
+            copy.designMethod = .kaiser
+            copy.phaseResponse = .linear
+        }
         if copy.interpolation == .polyphaseSinc && !copy.supportsFourTimes &&
             abs(outputRate - inputRate * 2) > 0.5 {
             copy.designMethod = .kaiser
             copy.phaseResponse = .linear
         }
         return copy
+    }
+
+    /// Match the design and the settings preview, including each stage of a cascade.
+    public var prototype: FilterDesignSpec {
+        var stage = self
+        stage.phaseResponse = .linear
+        if phaseResponse == .intermediate {
+            stage.stopbandAttenuationDb = stopbandAttenuationDb / 2 + 4
+            stage.passbandRippleDb = passbandRippleDb / 2
+        }
+        return stage
     }
 
     /// Enforces the constraints a method imposes on its own parameters, so the
@@ -167,7 +183,7 @@ public struct FilterDesignSpec: Codable, Equatable, Sendable {
     /// wider, symmetric transition for the cheaper structure.
     public func stopbandEdgeHz(inputRate: Double) -> Double {
         if designMethod.derivesSymmetricStopband {
-            return max(1, inputRate) - min(passbandEdgeHz, inputRate / 2 - 500)
+            return max(1, inputRate) - min(passbandEdgeHz, inputRate / 2 - min(500, inputRate / 8))
         }
         return max(1, inputRate) / 2
     }
@@ -213,6 +229,7 @@ public struct FilterResponseMeasurement: Sendable {
     /// the two numbers are often confused.
     public let passbandPeakToPeakDb: Double
     public let worstStopbandDb: Double
+    public let maxTransitionDb: Double
     public let passbandEdgeHz: Double
     public let stopbandEdgeHz: Double
     public let tapsPerPhase: Int
@@ -221,8 +238,10 @@ public struct FilterResponseMeasurement: Sendable {
     public var passbandRippleDb: Double { passbandMaxDeviationDb }
 
     /// Worst-case numbers are taken over the whole band, not a single tone.
-    public func meets(_ spec: FilterDesignSpec, toleranceDb: Double = 1.0) -> Bool {
-        passbandMaxDeviationDb <= spec.passbandRippleDb + toleranceDb
+    public func meets(_ spec: FilterDesignSpec, toleranceDb: Double = 0) -> Bool {
+        let limit = spec.designMethod.locksPassbandRipple ? FilterDesignSpec.standard.passbandRippleDb : spec.passbandRippleDb
+        return passbandMaxDeviationDb <= limit + 1e-10
+            && maxTransitionDb <= limit + 1e-10
             && worstStopbandDb <= -spec.stopbandAttenuationDb + toleranceDb
     }
 
@@ -253,14 +272,14 @@ public enum FilterDesign {
         }
         let rate = max(1, inputRate)
         let stopEdge = rate / 2
-        let passEdge = min(spec.passbandEdgeHz, stopEdge - 1_000)
+        let passEdge = min(spec.passbandEdgeHz, stopEdge - min(1_000, stopEdge * 0.25))
         let transition = max(1, stopEdge - passEdge)
 
         let deltaStop = pow(10.0, -spec.stopbandAttenuationDb / 20.0)
         let deltaPass = pow(10.0, spec.passbandRippleDb / 20.0) - 1.0
         let delta = min(deltaStop, deltaPass)
         let effectiveA = -20.0 * log10(max(delta, 1e-300))
-        let beta = kaiserBeta(attenuationDb: effectiveA)
+        let beta = kaiserBeta(attenuationDb: effectiveA + 7)
 
         let deltaOmega = 2.0 * Double.pi * transition / rate
         var estimated = tapsOverride ?? Int(ceil((effectiveA - 8.0) / (2.285 * deltaOmega))) + 1
@@ -268,7 +287,7 @@ public enum FilterDesign {
         if tapsOverride == nil, spec.designMethod == .equiripple {
             estimated = Int((Double(estimated) * 0.82).rounded())
         }
-        let taps = oddTapCount(estimated)
+        let taps = oddTapCount(estimated, minimum: spec.designMethod == .equiripple ? 9 : 65)
 
         let cutoff = (passEdge + stopEdge) / 2
         let groupDelayMs = (Double(taps - 1) / 2) / rate * 1000
@@ -293,14 +312,14 @@ public enum FilterDesign {
         return 0
     }
 
-    public static func oddTapCount(_ value: Int) -> Int {
-        var taps = max(65, min(4096, value))
+    public static func oddTapCount(_ value: Int, minimum: Int = 65) -> Int {
+        var taps = max(minimum, min(4095, value))
         if taps % 2 == 0 { taps += 1 }
         return taps
     }
 
-    /// Builds a 2-phase linear-phase kernel. The window follows the chosen
-    /// design method: Kaiser (reference), Gaussian-Sinc (different time
+    /// Build a chronological impulse before packing for the dot product. The
+    /// choices are Kaiser (reference), Gaussian-Sinc (different time
     /// envelope) or the equiripple solver. Every phase is DC-normalised.
     public static func makeKernel(
         inputRate: Double,
@@ -329,87 +348,60 @@ public enum FilterDesign {
         let divisor = greatestCommonDivisor(inRate, outRate)
         let up = outRate / divisor
         let down = inRate / divisor
-        guard up > 0 else { return nil }
-
-        let solution = solve(spec: spec, inputRate: Double(inRate), tapsOverride: tapsOverride)
-        let taps = tapsOverride.map { oddTapCount($0) } ?? solution.tapsPerPhase
+        guard up <= 2048, spec.supportsFourTimes || (up == 2 && down == 1) else { return nil }
+        let mixed = spec.phaseResponse == .intermediate
+        let stage = spec.prototype
+        let clock = Double(min(inRate, outRate))
+        let solution = solve(spec: stage, inputRate: clock, tapsOverride: tapsOverride)
+        let taps = solution.tapsPerPhase
         let half = taps / 2
         let beta = solution.kaiserBeta
         let cutoff = solution.cutoffHz / Double(inRate)
         let denominator = besselI0(beta)
-        let gaussianDenominator = gaussianSigma.map { 1.0 / (2 * $0 * $0) }
-
-        // Base linear-phase coefficients (windowed sinc).
-        var table = [Double](repeating: 0, count: up * taps)
-        for phase in 0..<up {
-            let fraction = Double(phase) / Double(up)
-            for tap in 0..<taps {
-                // Keep the same alignment as the render path: phase p sits
-                // p/up input samples *after* the even output sample.
-                let offset = tap - half + 1
-                let distance = Double(offset) - fraction
+        let sigma = gaussianSigma ?? Double(half) / sqrt(2 * log(10) * (stage.stopbandAttenuationDb + 20) / 20)
+        let center = up * half
+        guard taps * up <= 1 << 19 else { return nil }
+        var h: [Double]
+        if spec.designMethod == .equiripple {
+            guard let designed = EquirippleDesign.design(
+                taps: taps - 1,
+                passbandEdgeHz: solution.passbandEdgeHz,
+                stopbandEdgeHz: solution.stopbandEdgeHz,
+                outputRate: Double(outRate),
+                passbandRippleDb: stage.passbandRippleDb,
+                stopbandAttenuationDb: stage.stopbandAttenuationDb
+            ) else { return nil }
+            h = designed
+        } else {
+            h = [Double](repeating: 0, count: 2 * center + 1)
+            for j in 0...center {
+                let distance = Double(j) / Double(up)
                 let ratio = distance / Double(half)
-                let clamped = max(-1.0, min(1.0, ratio))
-                let window: Double
-                if let gaussianDenominator {
-                    // Gaussian-Sinc: the envelope is evaluated on the
-                    // upsampled time axis so both phases share one window.
-                    window = exp(-(distance * distance) * gaussianDenominator)
-                } else {
-                    window = denominator > 0
-                        ? besselI0(beta * sqrt(max(0.0, 1.0 - clamped * clamped))) / denominator
-                        : 1.0
-                }
-                let sinc = abs(distance) < 1e-14
-                    ? 2 * cutoff
-                    : sin(2 * Double.pi * cutoff * distance) / (Double.pi * distance)
-                table[phase * taps + tap] = sinc * window
+                let window = spec.designMethod == .gaussian
+                    ? exp(-0.5 * pow(distance / sigma, 2))
+                    : besselI0(beta * sqrt(max(0, 1 - ratio * ratio))) / denominator
+                let sinc = j == 0 ? 2 * cutoff : sin(2 * .pi * cutoff * distance) / (.pi * distance)
+                h[center + j] = sinc * window
+                h[center - j] = h[center + j]
             }
         }
-
-        if up == 2, spec.designMethod == .equiripple || spec.phaseResponse != .linear {
-            // Equiripple replaces the whole interpolation kernel; phase
-            // shaping then moves energy towards its start (minimum phase).
-            var impulse: [Double]
-            if spec.designMethod == .equiripple {
-                guard let designed = EquirippleDesign.design(
-                    taps: taps - 1,
-                    passbandEdgeHz: solution.passbandEdgeHz,
-                    stopbandEdgeHz: solution.stopbandEdgeHz,
-                    outputRate: Double(outRate),
-                    passbandRippleDb: spec.passbandRippleDb,
-                    stopbandAttenuationDb: spec.stopbandAttenuationDb
-                ) else { return nil }
-                impulse = Array(designed.prefix(2 * taps))
-                while impulse.count < 2 * taps { impulse.append(0) }
-            } else {
-                impulse = interleave(table: table, taps: taps)
-            }
-
-            impulse = PhaseShaper.shape(impulse, mix: spec.phaseResponse.mixFactor)
-            table = deinterleave(impulse: impulse, taps: taps)
+        h = PhaseShaper.shape(h, mix: spec.phaseResponse.mixFactor, attenuation: stage.stopbandAttenuationDb)
+        guard !h.isEmpty else { return nil }
+        let stride = mixed ? 2 * taps - 1 : taps
+        var table = [Double](repeating: 0, count: up * stride)
+        for n in h.indices {
+            table[(n % up) * stride + (stride - 1 - n / up)] = h[n]
         }
-
-        // DC-normalise each phase of the final coefficients (the ones the
-        // player will actually use), including after phase shaping.
         for phase in 0..<up {
-            var sum = 0.0
-            for tap in 0..<taps { sum += table[phase * taps + tap] }
-            if abs(sum) > 1e-30 {
-                for tap in 0..<taps { table[phase * taps + tap] /= sum }
-            }
+            let range = (phase * stride)..<((phase + 1) * stride)
+            let sum = table[range].reduce(0, +)
+            guard sum.isFinite, abs(sum) > 1e-12 else { return nil }
+            for index in range { table[index] /= sum }
         }
-
-        let info = FilterKernelInfo(
-            filter: .parametricKaiser,
-            inputRate: inRate,
-            outputRate: outRate,
-            phaseCount: up,
-            tapsPerPhase: taps,
-            coefficientCount: table.count,
-            apodizing: false
-        )
-        return FilterKernel(info: info, coefficients: table, upFactor: up, downFactor: down)
+        let info = FilterKernelInfo(filter: .parametricKaiser, inputRate: inRate, outputRate: outRate,
+            phaseCount: up, tapsPerPhase: stride, coefficientCount: table.count, apodizing: false)
+        return FilterKernel(info: info, coefficients: table, upFactor: up, downFactor: down,
+                            lookahead: spec.phaseResponse == .minimum ? 0 : half)
     }
 
     /// Linear / cubic interpolation as short polyphase kernels. They are
@@ -471,25 +463,6 @@ public enum FilterDesign {
         return FilterKernel(info: info, coefficients: table, upFactor: up, downFactor: down)
     }
 
-    /// Reconstruct the interpolation kernel: h[2t] = c0[t], h[2t+1] = c1[t+1].
-    private static func interleave(table: [Double], taps: Int) -> [Double] {
-        var impulse = [Double](repeating: 0, count: 2 * taps)
-        for tap in 0..<taps {
-            impulse[2 * tap] = table[tap]
-            if tap + 1 < taps { impulse[2 * tap + 1] = table[taps + tap + 1] }
-        }
-        return impulse
-    }
-
-    private static func deinterleave(impulse: [Double], taps: Int) -> [Double] {
-        var table = [Double](repeating: 0, count: 2 * taps)
-        for tap in 0..<taps {
-            table[tap] = impulse[2 * tap]
-            table[taps + tap] = tap == 0 ? 0 : impulse[2 * tap - 1]
-        }
-        return table
-    }
-
     /// Solves the filter length, then verifies the *actual* coefficients and
     /// lengthens the kernel until the measured passband ripple and worst-case
     /// stopband response both satisfy the spec.
@@ -498,7 +471,11 @@ public enum FilterDesign {
         outputRate: Double,
         spec: FilterDesignSpec
     ) -> (kernel: FilterKernel?, measurement: FilterResponseMeasurement?) {
-        let spec = spec.compatibleWithConversion(inputRate: inputRate, outputRate: outputRate)
+        guard inputRate.isFinite, outputRate.isFinite,
+              (1000...1_536_000).contains(inputRate), (1000...1_536_000).contains(outputRate) else { return (nil, nil) }
+        var spec = spec.compatibleWithConversion(inputRate: inputRate, outputRate: outputRate)
+        // A disabled ripple field must not leak a previous method's preference.
+        if spec.designMethod.locksPassbandRipple { spec.passbandRippleDb = FilterDesignSpec.standard.passbandRippleDb }
         if spec.interpolation != .polyphaseSinc {
             guard let kernel = makeKernel(inputRate: inputRate, outputRate: outputRate, spec: spec) else {
                 return (nil, nil)
@@ -514,45 +491,26 @@ public enum FilterDesign {
                 spec: spec
             )
         }
-        var taps = solve(spec: spec, inputRate: inputRate).tapsPerPhase
-        var lastResult: (FilterKernel, FilterResponseMeasurement)?
-        // Longer kernels reduce the cyclic-boundary leakage of phase-shaped
-        // responses, so the same verified-lengthening loop applies to all modes.
-        let attempts = 6
-        for _ in 0..<attempts {
-            // Gaussian-Sinc has no closed-form sigma for a target attenuation;
-            // search a small set and keep the best measured result.
-            let sigmaFactors: [Double] = spec.designMethod == .gaussian
-                ? [0.10, 0.13, 0.16, 0.19, 0.22, 0.26]
-                : []
-            let candidates: [Double?] = sigmaFactors.isEmpty
-                ? [nil]
-                : sigmaFactors.map { Optional($0 * Double(taps / 2)) }
-            var best: (FilterKernel, FilterResponseMeasurement)?
-            for sigma in candidates {
-                guard let kernel = makeKernel(
-                    inputRate: inputRate,
-                    outputRate: outputRate,
-                    spec: spec,
-                    tapsOverride: taps,
-                    gaussianSigma: sigma
-                ) else { continue }
-                let measurement = measure(kernel: kernel, spec: spec)
-                if measurement.meets(spec) {
-                    return (kernel, measurement)
-                }
-                if best == nil || measurement.worstStopbandDb < best!.1.worstStopbandDb {
-                    best = (kernel, measurement)
-                }
-            }
-            if let best { lastResult = best }
-            let grown = oddTapCount(Int(Double(taps) * 1.3) + 2)
+        let clock = min(inputRate, outputRate)
+        let initial = solve(spec: spec.prototype, inputRate: clock).tapsPerPhase
+        // Over-fitting a wide transition gives the unconstrained cosine basis
+        // room to oscillate. Start at the estimated order, even below 65 taps.
+        let minimum = spec.designMethod == .equiripple ? 9 : 65
+        let scale = spec.designMethod == .gaussian ? 1.99 : (spec.designMethod == .kaiser ? 1.055 : 1)
+        var taps = oddTapCount(Int(ceil(Double(initial) * scale * inputRate / clock)), minimum: minimum)
+        var last: FilterResponseMeasurement?
+        for _ in 0..<8 {
+            guard let kernel = makeKernel(inputRate: inputRate, outputRate: outputRate,
+                                          spec: spec, tapsOverride: taps) else { break }
+            let measured = measure(kernel: kernel, spec: spec)
+            if measured.meets(spec) { return (kernel, measured) }
+            last = measured
+            let grown = oddTapCount(Int(Double(taps) * 1.12) + 2, minimum: minimum)
             if grown <= taps { break }
             taps = grown
         }
-        // Return the longest attempt even if the numerical target was not hit;
-        // the measurement is always reported so the UI never shows untested numbers.
-        return (lastResult?.0, lastResult?.1)
+        // Preserve the diagnostic for the UI, never publish a failed kernel.
+        return (nil, last)
     }
 
     // MARK: - Halfband (2x structural optimisation)
@@ -567,14 +525,14 @@ public enum FilterDesign {
         tapsOverride: Int? = nil
     ) -> FilterDesignSolution {
         let rate = max(1, inputRate)
-        let passEdge = min(spec.passbandEdgeHz, rate / 2 - 500)
+        let passEdge = min(spec.passbandEdgeHz, rate / 2 - min(500, rate / 8))
         let stopEdge = rate - passEdge
         let transition = max(1, stopEdge - passEdge)
 
         let deltaStop = pow(10.0, -spec.stopbandAttenuationDb / 20.0)
         let deltaPass = pow(10.0, spec.passbandRippleDb / 20.0) - 1.0
         let effectiveA = -20.0 * log10(max(min(deltaStop, deltaPass), 1e-300))
-        let beta = kaiserBeta(attenuationDb: effectiveA)
+        let beta = kaiserBeta(attenuationDb: effectiveA + 7)
         let deltaOmega = 2.0 * Double.pi * transition / rate
         let estimated = tapsOverride
             ?? Int(ceil((effectiveA - 8.0) / (2.285 * deltaOmega))) + 1
@@ -612,11 +570,12 @@ public enum FilterDesign {
         let half = taps / 2
         let denominator = besselI0(solution.kaiserBeta)
         var table = [Double](repeating: 0, count: 2 * taps)
-        table[half - 1] = 1.0
+        table[half] = 1.0
 
         var sum = 0.0
         for tap in 0..<taps {
-            let distance = Double(tap - half + 1) - 0.5
+            let distance = Double(tap - half) - 0.5
+            if abs(distance) > Double(half) { continue }
             let ratio = distance / Double(half)
             let clamped = max(-1.0, min(1.0, ratio))
             let window = denominator > 0
@@ -642,7 +601,7 @@ public enum FilterDesign {
             coefficientCount: table.count,
             apodizing: apodizing
         )
-        return FilterKernel(info: info, coefficients: table, upFactor: 2, downFactor: 1)
+        return FilterKernel(info: info, coefficients: table, upFactor: 2, downFactor: 1, lookahead: half)
     }
 
     public static func verifiedHalfbandKernel(
@@ -651,8 +610,8 @@ public enum FilterDesign {
         spec: FilterDesignSpec
     ) -> (kernel: FilterKernel?, measurement: FilterResponseMeasurement?) {
         var taps = solveHalfband(spec: spec, inputRate: inputRate).tapsPerPhase
-        let stopEdge = max(1, inputRate) - min(spec.passbandEdgeHz, inputRate / 2 - 500)
-        var lastResult: (FilterKernel, FilterResponseMeasurement)?
+        let stopEdge = max(1, inputRate) - min(spec.passbandEdgeHz, inputRate / 2 - min(500, inputRate / 8))
+        var last: FilterResponseMeasurement?
         for _ in 0..<6 {
             guard let kernel = makeHalfbandKernel(
                 inputRate: inputRate,
@@ -665,7 +624,7 @@ public enum FilterDesign {
                 spec: spec,
                 stopbandEdgeHz: stopEdge
             )
-            lastResult = (kernel, measurement)
+            last = measurement
             if measurement.meets(spec) {
                 return (kernel, measurement)
             }
@@ -673,12 +632,12 @@ public enum FilterDesign {
             if grown <= taps { break }
             taps = grown
         }
-        return (lastResult?.0, lastResult?.1)
+        return (nil, last)
     }
 
-    /// Measures the real polyphase coefficients in coefficient order (the
-    /// time-reverse of the renderer impulse), normalized by the phase count.
-    /// This describes the interpolation kernel, not device/pipeline latency.
+    /// Measure the same chronological impulse as playback. The prototype
+    /// clock is Fin * up (before any decimation). Verify on a dense grid plus
+    /// both exact band edges, independently of the plot resolution.
     public static func measure(
         kernel: FilterKernel,
         spec: FilterDesignSpec,
@@ -686,94 +645,69 @@ public enum FilterDesign {
         stopbandEdgeHz: Double? = nil
     ) -> FilterResponseMeasurement {
         let taps = kernel.info.tapsPerPhase
-        let phases = kernel.info.phaseCount
-        let outputRate = Double(kernel.info.outputRate)
-        let inputRate = Double(kernel.info.inputRate)
-        let length = taps * phases
-        var impulse = [Double](repeating: 0, count: length)
-        // The renderer advances inputIndex at each full phase cycle. For
-        // an impulse the tap index decreases by one per cycle. Reverse that
-        // sequence to retain coefficient order, including all boundary taps.
-        for phase in 0..<phases {
-            for tap in 0..<taps {
-                let index = tap * phases + (phases - 1 - phase)
-                impulse[index] = kernel.coefficients[phase * taps + tap]
+        let phases = kernel.upFactor
+        let rate = Double(kernel.info.inputRate) * Double(phases)
+        let clock = Double(min(kernel.info.inputRate, kernel.info.outputRate))
+        let halfband = kernel.info.filter == .halfband
+        let passEdge = min(spec.passbandEdgeHz, clock / 2 - min(halfband ? 500 : 1000, clock / 8))
+        let stopEdge = stopbandEdgeHz ?? (halfband ? clock - passEdge : clock / 2)
+        let impulse = kernel.chronologicalImpulse
+        let count = min(8192, max(64, points))
+        let fftSize = max(16384, 2 * count, min(1 << 21, 64 * impulse.count))
+        guard let fft = FilterFFT(minimum: fftSize), fft.size >= impulse.count else {
+            return FilterResponseMeasurement(frequenciesHz: [], magnitudeDb: [], groupDelayMs: [],
+                impulse: [], passbandMaxDeviationDb: .infinity, passbandPeakToPeakDb: .infinity,
+                worstStopbandDb: 0, maxTransitionDb: .infinity, passbandEdgeHz: passEdge, stopbandEdgeHz: stopEdge, tapsPerPhase: taps)
+        }
+        var r = impulse + [Double](repeating: 0, count: fft.size - impulse.count)
+        var i = [Double](repeating: 0, count: fft.size)
+        fft.transform(&r, &i)
+        let step = rate / Double(fft.size)
+        func db(_ re: Double, _ im: Double) -> Double {
+            20 * log10(max(1e-16, hypot(re, im) / Double(phases)))
+        }
+        func response(_ f: Double) -> Double {
+            let omega = -2 * .pi * f / rate
+            var x = 0.0, y = 0.0
+            for k in impulse.indices {
+                x += impulse[k] * cos(Double(k) * omega)
+                y += impulse[k] * sin(Double(k) * omega)
+            }
+            return db(x, y)
+        }
+        var minimumDb = response(passEdge)
+        var maximumDb = minimumDb
+        var worstStopband = response(stopEdge)
+        for k in 0...Int(floor(passEdge / step)) {
+            let value = db(r[k], i[k])
+            minimumDb = min(minimumDb, value)
+            maximumDb = max(maximumDb, value)
+        }
+        var maxTransition = -320.0
+        let transitionStart = Int(floor(passEdge / step)) + 1
+        let start = Int(ceil(stopEdge / step))
+        let transitionEnd = min(start, fft.size / 2 + 1)
+        for k in transitionStart..<max(transitionStart, transitionEnd) {
+            maxTransition = max(maxTransition, db(r[k], i[k]))
+        }
+        if start <= fft.size / 2 {
+            for k in start...fft.size / 2 {
+                worstStopband = max(worstStopband, db(r[k], i[k]))
             }
         }
-
-        let count = max(64, points)
-        var frequencies = [Double](repeating: 0, count: count)
-        var magnitudes = [Double](repeating: -320, count: count)
-        var phasesUnwrapped = [Double](repeating: 0, count: count)
-        var previousPhase = 0.0
-        var unwrapped = 0.0
-
-        for k in 0..<count {
-            let fOut = Double(k) / Double(count - 1) * 0.5
-            let omega = 2 * Double.pi * fOut
-            let stepReal = cos(omega)
-            let stepImag = -sin(omega)
-            var zReal = 1.0
-            var zImag = 0.0
-            var real = 0.0
-            var imaginary = 0.0
-            for j in 0..<length {
-                let h = impulse[j]
-                real += h * zReal
-                imaginary += h * zImag
-                let nextReal = zReal * stepReal - zImag * stepImag
-                zImag = zReal * stepImag + zImag * stepReal
-                zReal = nextReal
-            }
-            let magnitude = hypot(real, imaginary) / Double(max(1, phases))
-            frequencies[k] = fOut * outputRate
-            magnitudes[k] = 20 * log10(max(1e-160, magnitude))
-            let phase = atan2(imaginary, real)
-            if k > 0 {
-                var delta = phase - previousPhase
-                if delta > Double.pi { delta -= 2 * Double.pi }
-                if delta < -Double.pi { delta += 2 * Double.pi }
-                unwrapped += delta
-            }
-            phasesUnwrapped[k] = unwrapped
-            previousPhase = phase
+        let peakToPeak = maximumDb - minimumDb
+        let maxDeviation = max(abs(minimumDb), abs(maximumDb))
+        var frequencies = [Double](), magnitudes = [Double](), groupDelay = [Double]()
+        for j in 0..<count {
+            let k = j * (fft.size / 2) / (count - 1)
+            frequencies.append(Double(k) * step)
+            magnitudes.append(db(r[k], i[k]))
+            // Adjacent dense bins avoid phase wrapping on long prototypes.
+            let l = max(0, k - 1), u = min(fft.size / 2, k + 1)
+            let phase = atan2(i[u] * r[l] - r[u] * i[l], r[u] * r[l] + i[u] * i[l])
+            let delay = -phase * 1000 / (2 * .pi * Double(u - l) * step)
+            groupDelay.append(Double(k) * step <= passEdge * 1.05 ? delay : 0)
         }
-
-        // Group delay = -dφ/dω, converted to milliseconds. Phase is unreliable
-        // deep in the stopband, so only the passband / transition region is used.
-        let deltaOmega = 2 * Double.pi * 0.5 / Double(count - 1)
-        var groupDelay = [Double](repeating: 0, count: count)
-        let nominalDelayMs = (Double(length - 1) / 2) / outputRate * 1000
-        for k in 0..<count {
-            if k == 0 {
-                groupDelay[k] = nominalDelayMs
-            } else {
-                let derivative = (phasesUnwrapped[k] - phasesUnwrapped[k - 1]) / deltaOmega
-                groupDelay[k] = frequencies[k] <= spec.passbandEdgeHz * 1.05
-                    ? max(0, -derivative) / outputRate * 1000
-                    : nominalDelayMs
-            }
-        }
-
-        let passEdge = min(spec.passbandEdgeHz, inputRate / 2 - 1_000)
-        let stopEdge = stopbandEdgeHz ?? inputRate / 2
-        var maxDeviation = 0.0
-        var minimumDb = 320.0
-        var maximumDb = -320.0
-        var worstStopband = -320.0
-        for k in 0..<count {
-            if frequencies[k] <= passEdge {
-                // Report the maximum absolute deviation from 0 dB and the
-                // peak-to-peak ripple as separate, clearly named numbers.
-                maxDeviation = max(maxDeviation, abs(magnitudes[k]))
-                minimumDb = min(minimumDb, magnitudes[k])
-                maximumDb = max(maximumDb, magnitudes[k])
-            }
-            if frequencies[k] >= stopEdge {
-                worstStopband = max(worstStopband, magnitudes[k])
-            }
-        }
-        let peakToPeak = maximumDb >= minimumDb ? maximumDb - minimumDb : 0
 
         let peak = impulse.reduce(0.0) { max($0, abs($1)) }
         let normalizedImpulse = peak > 0 ? impulse.map { $0 / peak } : impulse
@@ -786,6 +720,7 @@ public enum FilterDesign {
             passbandMaxDeviationDb: maxDeviation,
             passbandPeakToPeakDb: peakToPeak,
             worstStopbandDb: worstStopband,
+            maxTransitionDb: maxTransition,
             passbandEdgeHz: passEdge,
             stopbandEdgeHz: stopEdge,
             tapsPerPhase: taps

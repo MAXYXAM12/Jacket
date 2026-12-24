@@ -21,7 +21,7 @@ final class RealtimeUpsampler: @unchecked Sendable {
     private let coefficients: UnsafeMutablePointer<Double>
     private let taps: Int
     private let phases: Int
-    private let half: Int
+    private let historyFrames: Int
     private let lookahead: Int
     private let channelCount: Int
 
@@ -68,8 +68,8 @@ final class RealtimeUpsampler: @unchecked Sendable {
         self.counters = counters
         self.taps = taps
         self.phases = phases
-        self.half = taps / 2
-        self.lookahead = taps - self.half
+        self.historyFrames = kernel.history
+        self.lookahead = kernel.lookahead
         self.channelCount = max(1, channels)
 
         func powerOfTwo(_ minimum: Int) -> Int {
@@ -164,7 +164,7 @@ final class RealtimeUpsampler: @unchecked Sendable {
         }
         written += Int64(frames)
 
-        // Input frame n needs samples up to n + lookahead - 1.
+        // Input frame n needs samples up to n + lookahead.
         let upper = written - Int64(lookahead)
         let count = Int(max(0, upper - produced))
         guard count > 0 else { return }
@@ -172,7 +172,7 @@ final class RealtimeUpsampler: @unchecked Sendable {
 
         for offset in 0..<count {
             let inputIndex = produced + Int64(offset)
-            let windowStart = inputIndex - Int64(half) + 1
+            let windowStart = inputIndex - Int64(historyFrames)
             for channel in 0..<channelCount {
                 for tap in 0..<taps {
                     let index = windowStart + Int64(tap)

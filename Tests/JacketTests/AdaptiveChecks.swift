@@ -148,13 +148,19 @@ func checkMastering() throws {
     for (rate, factor) in [(44100.0,2.0),(48000,2),(44100,4),(48000,4),(96000,1)] {
         let url = try makeTestFile(rate:rate,seconds:1.75)
         defer { try? FileManager.default.removeItem(at:url) }
-        var s = SpatialSettings.adaptiveReference
-        s.next.mastering = true
-        let audio = try AudioPipeline.prepare(url:url,targetSampleRate:rate*factor,peakProtection:true,ceilingDb:-1,spatial:.init(settings:s),appleMastering:true)
-        let n = Int(audio.buffer.frameLength)
-        try expect(abs(n-Int(rate*1.75*factor))<=1 && audio.analysis.truePeakDb.isFinite && audio.filterInfo==nil,"Mastering 帧数或峰值异常")
-        try expect(audio.analysis.truePeakDb > -30 && audio.analysis.truePeakDb < 0,"Mastering 静音或过载")
-        print("PASS  Apple SRC / native \(Int(rate)) → \(Int(rate*factor)) Hz, \(n) frames, \(audio.analysis.truePeakDb) dBTP")
+        for mode in SRCMode.allCases where mode != .jacket {
+            let audio = try AudioPipeline.prepare(url:url,targetSampleRate:rate*factor,peakProtection:true,
+                ceilingDb:-1,spatial:.init(settings:.adaptiveReference),converter:mode)
+            let n = Int(audio.buffer.frameLength)
+            try expect(abs(n-Int(rate*1.75*factor))<=1 && audio.analysis.truePeakDb.isFinite && audio.filterInfo==nil,"Apple SRC 帧数或峰值异常")
+            try expect(audio.analysis.truePeakDb > -30 && audio.analysis.truePeakDb < 0,"Apple SRC 静音或过载")
+            print("PASS  \(mode.title) / native \(Int(rate)) → \(Int(rate*factor)) Hz, \(n) frames")
+        }
+        try expect(SRCMode.restored(nil,legacyMastering:true) == .mastering,"legacy Mastering")
+        try expect(SRCMode.restored(nil,legacyMastering:false) == .jacket,"legacy FIR")
+        for mode in SRCMode.allCases {
+            try expect(SRCMode.restored(mode.rawValue,legacyMastering:true) == mode,"SRC mode persistence")
+        }
     }
 }
 

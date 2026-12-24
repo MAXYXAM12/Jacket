@@ -12,7 +12,7 @@
   &nbsp;|&nbsp; <a href="https://github.com/MAXYXAM12/Jacket/issues">Issues</a>
 </p>
 
-**0.10.0 · build 47**　Apple Silicon · macOS 14.2+
+**已发布版本 0.10.0 · build 47**　Apple Silicon · macOS 14.2+
 
 [下载 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.10.0/Jacket-0.10.0.dmg) · [发布说明与 SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.10.0) · [试听指南](Docs/Listening.md) · [升频与性能实测](Docs/Performance.md)
 
@@ -82,13 +82,25 @@ Apple Music Understanding 在支持此框架的 macOS 27 及相应构建上可�
 
 ## 升频与电平
 
-本地立体声和空间播放均可选择 **Jacket FIR** 或 **Apple Mastering**。44.1 kHz 对应 88.2 或 176.4 kHz，48 kHz 对应 96 或 192 kHz。可选倍率受滤波器和硬件限制，无需转换时跳过升频。
+在 **设置 → 升频 → 本地升频转换器** 中选择处理方式。设置适用于本地立体声和空间播放，在下次载入时生效。要从当前位置试听，点击“将升频设置应用到当前曲目”。44.1 和 48 kHz 音源可按设备能力升至 2× 或 4×，采样率相同时直接跳过转换。
 
-- **Jacket FIR** 支持多相 sinc、自定义通带边缘、阻带与纹波目标、相位、窗函数及其他设计方法，另有线性与三次插值可供比较。
-- **Apple Mastering** 通过 AVAudioConverter 请求最高质量，滤波参数由 Apple 管理。在 44.1 → 88.2 kHz 的测试中，Apple 和 Jacket 20 kHz 通带在 20 kHz 均接近 0 dB，Jacket 默认 18 kHz 通带在该点约为 −5.70 dB。
-- **电平** 提供波形、响度、峰值估计、静态增益控制及可选的输出限幅。渲染之前的估计不能保证最终双耳真峰值上限。
+> 以下为 main 分支的功能。上方 v0.10.0 安装包只提供一种 Apple 配置，尚未包含相位与校验修复。
 
-在 M4 Pro 上，三分钟合成样本开启精修及乐器辅助后，原采样率下的首批就绪时间从全局分析的 6.97 秒降至流式的 0.91 秒。开启 Jacket 2× 和 Apple 2× 时流式首批分别为 1.85 和 2.06 秒。详见 [测试方法和完整数据](Docs/Performance.md)。
+| 转换器 | 适用场景 |
+|---|---|
+| Jacket FIR | 自定义通带和阻带，查看实际脉冲、前后振铃与群延迟 |
+| Apple Mastering · Max | 优先保留接近原始奈奎斯特频率的成分 |
+| Apple Mastering · High | 采用同一算法的 High 质量档，过渡带稍宽，低电平振铃较短 |
+| Apple Normal · Max | 振铃较短，44.1 kHz 音源的高频衰减较早 |
+| Apple Minimum Phase · Max | 减少主峰前振铃，接受较长的后振铃与随频率变化的群延迟 |
+
+**Jacket FIR** 默认使用 Kaiser 18 kHz 线性相位。想保留 20 kHz 带宽，可将通带边缘设为 20 kHz。Equiripple 用加权最小二乘法控制通带与阻带误差，Gaussian 采用高斯窗，Halfband 保留原样本并只计算中间点。Halfband 的过渡带跨越原奈奎斯特频率。线性与三次插值仅供比较。
+
+Kaiser 和 Gaussian 在线性相位下支持 4×。Equiripple、Halfband、混合与最小相位限 2×，Halfband 固定为线性相位。前后振铃时长、阶跃过冲和镜像抑制的取舍见[升频实测与复测方法](Docs/SRC.md)。
+
+**电平** 提供波形、响度和峰值估计、静态增益控制及可选的输出限幅。渲染前的估计无法保证最终双耳真峰值上限。
+
+以下时间来自 v0.10.0。在 M4 Pro 上，三分钟合成样本开启精修及乐器辅助后，原采样率下的首批就绪时间从全局分析的 6.97 秒降至流式的 0.91 秒。开启 Jacket 2× 和 Apple 2× 时流式首批分别为 1.85 和 2.06 秒。详见 [测试方法和完整数据](Docs/Performance.md)。
 
 ## 构建与验证
 
@@ -124,5 +136,5 @@ Jacket 按所使用的功能请求文件与音乐库访问、摄像头、运动�
 
 - Copyright © 2026 MAXYXAM12.
 - Jacket 采用 [GNU General Public License v3.0 or later](LICENSE)（`GPL-3.0-or-later`）。许可证不转移作者的版权；对外分发的衍生作品须遵守相应源码、许可证及声明要求。
-- FIR 开发参考了同样采用 GPL-3.0-or-later 的 RLPlayer-Mac。算法来源与第三方权利声明详见 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- Jacket 早期的 Gaussian、Blackman–Harris 滤波器参数和 apodizing 滚降设计参考了 [RLPlayer-Mac](https://github.com/BH2VOQ/RLPlayer-Mac)。Jacket 在本地计算 FIR 系数，Apple 转换器由 AVAudioConverter 提供。具体来源及署名见 [NOTICE](NOTICE) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - Jacket 名称及图标的使用见 [TRADEMARK.md](TRADEMARK.md)。Jacket 与 Apple、HQPlayer、Roon 或 RLPlayer 无隶属或官方背书关系。

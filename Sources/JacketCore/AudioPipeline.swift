@@ -130,6 +130,7 @@ public enum AudioPipeline {
         targetLufs: Double = -14,
         spatial: SpatialPrepConfig? = nil,
         appleMastering: Bool = false,
+        converter: SRCMode? = nil,
         music: MusicGuidance = .init(),
         work: PreparationWork? = nil,
         isCancelled: @escaping @Sendable () -> Bool = { false }
@@ -143,8 +144,9 @@ public enum AudioPipeline {
         }
 
         let needsResampling = abs(sourceRate - targetSampleRate) > 0.5
-        let mastering = needsResampling && appleMastering
-        let kernel: FilterKernel? = needsResampling && !mastering
+        let mode: SRCMode = needsResampling ? (converter ?? (appleMastering ? .mastering : .jacket)) : .jacket
+        let useApple = mode != .jacket
+        let kernel: FilterKernel? = needsResampling && !useApple
             ? PolyphaseResampler.makeKernel(
                 inputRate: sourceRate,
                 outputRate: targetSampleRate,
@@ -152,12 +154,12 @@ public enum AudioPipeline {
                 designSpec: designSpec
             )
             : nil
-        if needsResampling, !mastering, kernel == nil {
-            throw AudioPipelineError.conversionFailed("无法生成多相滤波器")
+        if needsResampling, !useApple, kernel == nil {
+            throw AudioPipelineError.conversionFailed("滤波器未通过通带或阻带校验，请调整设计参数或改用 Apple 转换器")
         }
         let up = kernel?.upFactor ?? 1
         let down = kernel?.downFactor ?? 1
-        let totalFrames = mastering ? Int(Double(probe.length)*targetSampleRate/sourceRate) : Int(probe.length) * up / down
+        let totalFrames = useApple ? Int(Double(probe.length)*targetSampleRate/sourceRate) : Int(probe.length) * up / down
         guard totalFrames > 0, totalFrames < Int(AVAudioFrameCount.max) else {
             throw AudioPipelineError.trackTooLong
         }
@@ -183,7 +185,7 @@ public enum AudioPipeline {
             let measured = try renderPass(
                 url: url,
                 targetRate: targetSampleRate,
-                kernel: kernel, mastering: mastering,
+                kernel: kernel, converter: mode,
                 destination: nil,
                 gainDb: 0,
                 totalFrames: totalFrames,
@@ -218,7 +220,7 @@ public enum AudioPipeline {
         let rendered = try renderPass(
             url: url,
             targetRate: targetSampleRate,
-            kernel: kernel, mastering: mastering,
+            kernel: kernel, converter: mode,
             destination: buffer,
             onFrames: { try rolling?.consume($0,final:false,publish:publish) },
             gainDb: gainDb,
@@ -444,7 +446,7 @@ public enum AudioPipeline {
         url: URL,
         targetRate: Double,
         kernel: FilterKernel?,
-        mastering: Bool = false,
+        converter: SRCMode = .jacket,
         destination: AVAudioPCMBuffer?,
         onFrames: ((Int) throws -> Void)? = nil,
         gainDb: Double,
@@ -511,8 +513,8 @@ public enum AudioPipeline {
             try onFrames?(written)
         }
 
-        if mastering {
-            try AppleMastering.render(url:url,rate:targetRate,limit:totalFrames,cancelled:isCancelled,emit:emit)
+        if converter != .jacket {
+            try AppleSRC.render(mode:converter,url:url,rate:targetRate,limit:totalFrames,cancelled:isCancelled,emit:emit)
             return PassResult(analysis:analyzer.finish(),writtenFrames:written,truncatedFrames:0)
         }
         while let input = try decoder.next() {
