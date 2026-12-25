@@ -5,6 +5,7 @@ struct ArtistPageView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var playback: PlaybackFacade
     let artist: ArtistGroup
+    let backTitle: String
     let onBack: () -> Void
     let openAlbum: (AlbumGroup) -> Void
     let showTrack: (Track) -> Void
@@ -36,7 +37,7 @@ struct ArtistPageView: View {
 
     private var topBar: some View {
         HStack {
-            DetailBackButton(title: "返回艺术家", action: onBack)
+            DetailBackButton(title: backTitle, action: onBack)
             Spacer()
             Text("艺术家")
                 .font(.system(size: 10, weight: .semibold))

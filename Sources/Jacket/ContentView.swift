@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import JacketCore
 import SwiftUI
 
@@ -39,6 +40,21 @@ enum LibrarySection: String, CaseIterable, Identifiable {
     }
 }
 
+private enum LibraryDetail {
+    case album(AlbumGroup)
+    case artist(ArtistGroup)
+
+    var album: AlbumGroup? {
+        if case let .album(value) = self { return value }
+        return nil
+    }
+    var artist: ArtistGroup? {
+        if case let .artist(value) = self { return value }
+        return nil
+    }
+    var title: String { album == nil ? "艺术家" : "专辑" }
+}
+
 struct ContentView: View {
     // Deliberately only the library store is observed here. AudioPlayer
     // publishes currentTime many times a second, and AppleMusicSession
@@ -50,12 +66,12 @@ struct ContentView: View {
     @ViewState private var selection: LibrarySection = ContentView.initialSection
     @ViewState private var searchText = ""
     @ViewState private var selectedTrack: Track?
-    @ViewState private var openAlbum: AlbumGroup?
-    @ViewState private var openArtist: ArtistGroup?
-    @ViewState private var albumBackTitle = "返回专辑"
-    @ViewState private var albumVisible = false
-    @ViewState private var artistVisible = false
-    @ViewState private var albumReturnsToArtist = false
+    @ViewState private var details: [LibraryDetail] = []
+    private var albumVisible: Bool { details.last?.album != nil }
+    private var artistVisible: Bool { details.last?.artist != nil }
+    private var backTitle: String {
+        "返回" + (details.dropLast().last?.title ?? selection.rawValue)
+    }
     @ViewState private var mountedSections: Set<LibrarySection> = [.home]
     @ViewState private var columnVisibility: NavigationSplitViewVisibility = .all
     @ViewState private var showsLyrics = ProcessInfo.processInfo.environment["JACKET_FORCE_LYRICS"] == "1"
@@ -90,9 +106,7 @@ struct ContentView: View {
                 }
 
                 ZStack {
-                    // Visited sections and detail pages stay mounted. Only
-                    // opacity / hit-testing change, so coming back never
-                    // re-creates a ScrollView at the top.
+                    // Keep visited sections and the preceding detail mounted for back navigation.
                     ZStack {
                         JacketBackdrop()
                         ForEach(LibrarySection.allCases.filter { mountedSections.contains($0) }) { section in
@@ -105,31 +119,31 @@ struct ContentView: View {
                     .opacity(albumVisible || artistVisible ? 0 : 1)
                     .allowsHitTesting(!albumVisible && !artistVisible)
 
-                    if let album = openAlbum {
+                    if let album = details.suffix(2).compactMap(\.album).last {
                         AlbumPageView(
                             album: album,
-                            backTitle: albumBackTitle,
-                            onBack: backFromAlbum,
+                            backTitle: backTitle,
+                            onBack: goBack,
+                            openArtist: openArtistFromLibrary,
                             showTrack: { selectedTrack = $0 }
                         )
+                        .id(album.id)
                         .opacity(albumVisible ? 1 : 0)
+                        .disabled(!albumVisible)
                         .allowsHitTesting(albumVisible)
                         .accessibilityHidden(!albumVisible)
                     }
-                    if let artist = openArtist {
+                    if let artist = details.suffix(2).compactMap(\.artist).last {
                         ArtistPageView(
                             artist: artist,
-                            onBack: { artistVisible = false },
-                            openAlbum: { album in
-                                openAlbum = album
-                                albumBackTitle = "返回艺术家"
-                                albumReturnsToArtist = true
-                                artistVisible = false
-                                albumVisible = true
-                            },
+                            backTitle: backTitle,
+                            onBack: goBack,
+                            openAlbum: openAlbumFromLibrary,
                             showTrack: { selectedTrack = $0 }
                         )
+                        .id(artist.id)
                         .opacity(artistVisible ? 1 : 0)
+                        .disabled(!artistVisible)
                         .allowsHitTesting(artistVisible)
                         .accessibilityHidden(!artistVisible)
                     }
@@ -190,9 +204,7 @@ struct ContentView: View {
             library.startAutoRescan()
         }
         .onChange(of: selection) { _, _ in
-            // Hide, do not destroy: returning later keeps scroll positions.
-            albumVisible = false
-            artistVisible = false
+            details.removeAll()
         }
         .background(JacketBackdrop())
         .tint(JacketTheme.accent)
@@ -255,7 +267,8 @@ struct ContentView: View {
                 AlbumsView(
                     tracks: filteredTracks,
                     importFolder: importFolder,
-                    openAlbum: openAlbumFromLibrary
+                    openAlbum: openAlbumFromLibrary,
+                    openArtist: openArtistFromLibrary
                 )
             case .artists:
                 ArtistsView(tracks: filteredTracks, openArtist: openArtistFromLibrary)
@@ -307,27 +320,17 @@ struct ContentView: View {
     }
 
     private func openAlbumFromLibrary(_ album: AlbumGroup) {
-        openAlbum = album
-        albumBackTitle = "返回专辑"
-        albumReturnsToArtist = false
-        artistVisible = false
-        albumVisible = true
+        if details.dropLast().last?.album?.id == album.id { goBack() }
+        else { details.append(.album(album)) }
     }
 
     private func openArtistFromLibrary(_ artist: ArtistGroup) {
-        albumBackTitle = "返回专辑"
-        albumReturnsToArtist = false
-        openArtist = artist
-        albumVisible = false
-        artistVisible = true
+        if details.dropLast().last?.artist?.id == artist.id { goBack() }
+        else { details.append(.artist(artist)) }
     }
 
-    private func backFromAlbum() {
-        albumVisible = false
-        if albumReturnsToArtist {
-            albumReturnsToArtist = false
-            artistVisible = true
-        }
+    private func goBack() {
+        if !details.isEmpty { details.removeLast() }
     }
 
     private func importFolder() {
@@ -342,7 +345,6 @@ private struct SidebarView: View {
     @Environment(\.openSettings) private var openSettings
     @Binding var selection: LibrarySection
     @Binding var searchText: String
-    @ViewState private var hoveredSection: LibrarySection?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -384,33 +386,28 @@ private struct SidebarView: View {
             .padding(.horizontal, 14)
             .padding(.top, 25)
 
-            sectionGroup(
-                title: "音乐库",
-                sections: LibrarySection.allCases.filter { $0.group == .library },
-                topPadding: 26
-            )
+            // Keep Settings and device information reachable at minimum window height.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    sectionGroup(
+                        title: "音乐库",
+                        sections: LibrarySection.allCases.filter { $0.group == .library },
+                        topPadding: 26
+                    )
 
-            sectionGroup(
-                title: "流媒体",
-                sections: LibrarySection.allCases.filter { $0.group == .streaming },
-                topPadding: 20
-            )
-
-            Spacer()
-
-            Button { openSettings() } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "gearshape").frame(width: 20)
-                    Text("设置")
-                    Spacer()
-                    Text("⌘,").foregroundStyle(.secondary)
+                    sectionGroup(
+                        title: "流媒体",
+                        sections: LibrarySection.allCases.filter { $0.group == .streaming },
+                        topPadding: 20
+                    )
                 }
-                .font(.system(size: 13, weight: .medium))
-                .frame(height: 40).padding(.horizontal, 21)
-                .contentShape(Rectangle())
+                .padding(.bottom, 6)
             }
-            .buttonStyle(.plain).handCursor()
-            .padding(.bottom, 8)
+            .scrollBounceBehavior(.basedOnSize)
+
+            SidebarRow(title: "设置", icon: "gearshape", selected: false) { openSettings() }
+                .help("设置（⌘,）")
+                .padding(.bottom, 8)
 
             if let status = library.statusMessage {
                 Text(status)
@@ -447,28 +444,34 @@ private extension SidebarView {
 
         VStack(spacing: 3) {
             ForEach(sections) { section in
-                row(for: section)
+                SidebarRow(title: section.rawValue, icon: section.icon, selected: selection == section) {
+                    selection = section
+                }
             }
         }
     }
+}
 
-    @ViewBuilder
-    func row(for section: LibrarySection) -> some View {
-        let hovering = hoveredSection == section
-        Button {
-            selection = section
-        } label: {
+private struct SidebarRow: View {
+    let title: String
+    let icon: String
+    let selected: Bool
+    let action: () -> Void
+    @ViewState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: section.icon)
+                Image(systemName: icon)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(JacketTheme.accent)
                     .frame(width: 20)
-                Text(section.rawValue)
-                    .font(.system(size: 13, weight: selection == section ? .semibold : .regular))
+                Text(title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
                 Spacer()
             }
             .foregroundStyle(
-                selection == section
+                selected
                     ? Color.primary
                     : (hovering ? Color.primary.opacity(0.90) : JacketTheme.secondaryText)
             )
@@ -478,27 +481,25 @@ private extension SidebarView {
             .background {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(
-                        selection == section
+                        selected
                             ? Color.primary.opacity(0.075)
                             : (hovering ? Color.primary.opacity(0.04) : Color.clear)
                     )
             }
             .overlay {
-                if hovering && selection != section {
+                if hovering && !selected {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(.white.opacity(0.10), lineWidth: 0.7)
                 }
             }
             .scaleEffect(hovering ? 1.012 : 1)
-            .animation(.easeOut(duration: 0.15), value: hoveredSection)
+            .animation(.easeOut(duration: 0.15), value: hovering)
         }
         .buttonStyle(.plain)
         .handCursor()
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .onHover { inside in
-            hoveredSection = inside ? section : nil
-        }
+        .onHover { hovering = $0 }
         .padding(.horizontal, 9)
     }
 }
@@ -506,31 +507,25 @@ private extension SidebarView {
 struct AppIconBadge: View {
     /// Uses the real bundled app icon (same artwork as the Dock / Finder),
     /// cropped out of the transparent macOS icon margin so it fills the badge.
-    private var icon: NSImage {
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let source = NSImage(contentsOf: url),
-           let bitmap = source.representations
-               .compactMap({ $0 as? NSBitmapImageRep })
-               .max(by: { $0.pixelsWide < $1.pixelsWide }),
-           let cgImage = bitmap.cgImage {
-            let side = min(cgImage.width, cgImage.height)
-            let inset = Int((Double(side) * 100.0 / 1024.0).rounded())
-            let crop = CGRect(
-                x: (cgImage.width - side) / 2 + inset,
-                y: (cgImage.height - side) / 2 + inset,
-                width: side - inset * 2,
-                height: side - inset * 2
-            )
-            if crop.width > 0, let cropped = cgImage.cropping(to: crop) {
-                return NSImage(cgImage: cropped, size: NSSize(width: crop.width, height: crop.height))
-            }
-            return source
+    private static let icon: NSImage = {
+        guard let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return NSApp.applicationIconImage ?? NSImage()
         }
-        return NSApp.applicationIconImage ?? NSImage()
-    }
+        for index in 0..<CGImageSourceGetCount(source) {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+                  properties[kCGImagePropertyPixelWidth] as? Int == 256,
+                  let image = CGImageSourceCreateImageAtIndex(source, index, nil) else { continue }
+            let bounds = CGRect(x: 25, y: 25, width: 206, height: 206)
+            if let crop = image.cropping(to: bounds) {
+                return NSImage(cgImage: crop, size: bounds.size)
+            }
+        }
+        return NSImage(contentsOf: url) ?? NSImage()
+    }()
 
     var body: some View {
-        Image(nsImage: icon)
+        Image(nsImage: Self.icon)
             .resizable()
             .aspectRatio(contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -544,30 +539,80 @@ struct AppIconBadge: View {
 private struct OutputStatusView: View {
     @EnvironmentObject private var player: AudioPlayer
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Circle()
-                    .fill(player.outputDevice.isHogOwnedByThisProcess ? .green : .orange)
-                    .frame(width: 7, height: 7)
-                Text(player.outputDevice.isHogOwnedByThisProcess ? "Hog 独占输出" : "未锁定输出")
-                    .font(.system(size: 10, weight: .medium))
-                Spacer()
-                Text(String(format: "%.1f kHz", player.playbackSampleRate / 1000))
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(JacketTheme.accent)
-            }
-            Text(player.outputDevice.name)
-                .font(.system(size: 10))
-                .foregroundStyle(JacketTheme.secondaryText)
-                .lineLimit(1)
-            Text(player.dspStatsSummary)
-                .font(.system(size: 8, design: .monospaced))
-                .foregroundStyle(JacketTheme.tertiaryText)
-                .lineLimit(1)
+    @EnvironmentObject private var web: AppleMusicSession
+
+    @ObservedObject private var bridge = WebAudioBridge.shared
+    private var webPlaying: Bool { web.isPlaying && !player.isPlaying }
+
+    private var mode: String {
+        let spatial = player.spatialSettings
+        guard spatial.enabled else { return "立体声" }
+        switch spatial.layout {
+        case .adaptive: return "自适应 P/A"
+        case .crossfeed: return "Crossfeed"
+        case .stereoMonitor, .speakerNatural: return "虚拟双音箱"
+        default: return spatial.layout.title
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+    }
+
+    private var source: String {
+        guard let track = player.currentTrack else { return "等待播放" }
+        var fields = [track.format.uppercased()]
+        if let bits = track.bitDepth, bits > 0 { fields.append("\(bits) bit") }
+        let rate = player.sourceSampleRate > 0 ? player.sourceSampleRate : track.sampleRate
+        if rate > 0 { fields.append(Self.rate(rate)) }
+        return fields.joined(separator: " · ")
+    }
+
+    private static func rate(_ hz: Double) -> String {
+        (hz.truncatingRemainder(dividingBy: 1000) == 0
+            ? String(format: "%.0f", hz / 1000)
+            : String(format: "%.1f", hz / 1000)) + " kHz"
+    }
+
+    var body: some View {
+        let device = player.outputDevice
+        let mismatch = !webPlaying && player.hasActiveEngineRate && !player.isLoading
+            && device.sampleRate > 0 && !player.deviceRateMatchesEngine
+        VStack(alignment: .leading, spacing: 6) {
+            if webPlaying {
+                Label("Apple Music", systemImage: "music.note")
+                Text(bridge.summary).foregroundStyle(JacketTheme.secondaryText)
+            } else {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(mismatch ? Color.orange : (device.isHogOwnedByThisProcess ? .green : .secondary))
+                        .frame(width: 6, height: 6)
+                    Text(device.isHogOwnedByThisProcess ? "独占输出" : "未独占")
+                    Spacer(minLength: 2)
+                    if device.sampleRate > 0 {
+                        Text(Self.rate(device.sampleRate))
+                            .monospacedDigit()
+                            .foregroundStyle(mismatch ? .orange : JacketTheme.accent)
+                    }
+                }
+                .font(.system(size: 11, weight: .semibold))
+                Text(device.name).truncationMode(.middle)
+                Text(source).foregroundStyle(JacketTheme.secondaryText)
+                if mismatch {
+                    Label("引擎 " + Self.rate(player.playbackSampleRate) + " · 时钟不匹配",
+                          systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                } else if player.isLoading {
+                    Text(player.preparationStage.isEmpty ? "正在准备…" : player.preparationStage)
+                } else if player.currentTrack != nil {
+                    Label(mode, systemImage: player.spatialSettings.enabled ? "waveform" : "hifispeaker.2")
+                        .foregroundStyle(JacketTheme.secondaryText)
+                }
+            }
+        }
+        .font(.system(size: 10))
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .help(webPlaying ? bridge.summary :
+              [device.name + " · " + device.physicalFormatName, source, player.spatialRenderSummary,
+               player.rendererNote, player.dspStatsSummary].filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 }
 
@@ -606,12 +651,10 @@ private struct DetailHeader: View {
             Button(action: importFolder) {
                 Label("添加音乐", systemImage: "plus")
                     .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .fixedSize()
             }
-            .buttonStyle(JacketGlassButtonStyle(prominent: true))
+            .buttonStyle(JacketGlassButtonStyle(prominent: true, compact: true))
             .handCursor()
-            .controlSize(.large)
         }
         .padding(.horizontal, 28)
         .padding(.top, 16)

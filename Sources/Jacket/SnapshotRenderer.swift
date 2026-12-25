@@ -232,6 +232,15 @@ enum SnapshotRenderer {
 extension SnapshotRenderer {
     // Deterministic fixture without the audio engine or user library.
     @MainActor static func renderAlbumGrid(to path: String) -> Bool {
+        let solo = Track(path: "/solo", title: "Solo", artist: "Ada", album: "Solo", format: "wav")
+        let guest = Track(path: "/guest", title: "Guest", artist: "ADA", album: "Live",
+                          albumArtist: "Ensemble", format: "wav")
+        let other = Track(path: "/other", title: "Other", artist: "Adams", album: "Live",
+                          albumArtist: "Ensemble", format: "wav")
+        let fixture = [solo, guest, other]
+        guard artistGroup(named: "Ada", in: fixture)?.tracks.map(\.id) == [guest.id, solo.id],
+              artistGroup(named: "Ensemble", in: fixture)?.tracks.count == 2,
+              artistGroup(named: "Missing", in: fixture) == nil else { return false }
         func art(_ w: Int, _ h: Int) -> Data? {
             guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -246,7 +255,10 @@ extension SnapshotRenderer {
         let grid = LazyVGrid(columns: [GridItem(.adaptive(minimum:175, maximum:220),
             spacing:22, alignment:.topLeading)], spacing:24) {
             ForEach(0..<4, id:\.self) { i in
-                AlbumTile(title:titles[i],artist:"Jacket",trackCount:12,artwork:images[i],hovering:i == 3)
+                VStack(alignment: .leading, spacing: AlbumTile.artistSpacing) {
+                    AlbumTile(title: titles[i], artwork: images[i], hovering: i == 3)
+                    Text("Jacket").font(.system(size: 12)).foregroundStyle(JacketTheme.secondaryText)
+                }
             }
         }
         .frame(width: 838).padding(24).background(Color.white).preferredColorScheme(.light)

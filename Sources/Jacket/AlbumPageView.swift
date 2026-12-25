@@ -7,6 +7,7 @@ struct AlbumPageView: View {
     let album: AlbumGroup
     var backTitle: String = "返回专辑"
     let onBack: () -> Void
+    let openArtist: (ArtistGroup) -> Void
     let showTrack: (Track) -> Void
 
     private var tracks: [Track] {
@@ -43,10 +44,6 @@ struct AlbumPageView: View {
         HStack {
             DetailBackButton(title: backTitle, action: onBack)
             Spacer()
-            Text("专辑")
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(1.2)
-                .foregroundStyle(JacketTheme.tertiaryText)
         }
         .padding(.leading, 26)
         .padding(.trailing, 22)
@@ -61,16 +58,12 @@ struct AlbumPageView: View {
                 .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
 
             VStack(alignment: .leading, spacing: 9) {
-                Text("ALBUM")
-                    .font(.system(size: 9, weight: .bold))
-                    .tracking(1.7)
-                    .foregroundStyle(JacketTheme.accent)
                 Text(album.title)
                     .font(.system(size: 30, weight: .bold))
                     .lineLimit(2)
-                Text(album.artist)
+                ArtistLink(name: album.artist, openArtist: openArtist)
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(JacketTheme.secondaryText)
+                    .lineLimit(2)
                 Text("\(tracks.count) 首曲目 · \(formatTime(tracks.reduce(0) { $0 + $1.duration }))")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(JacketTheme.tertiaryText)
@@ -121,6 +114,7 @@ struct AlbumPageView: View {
                     number: track.trackNumber ?? index + 1,
                     queue: tracks,
                     playCount: library.playCount(for: track),
+                    openArtist: openArtist,
                     showTrack: showTrack
                 )
             }
@@ -135,6 +129,7 @@ private struct AlbumTrackRow: View {
     let number: Int
     let queue: [Track]
     let playCount: Int
+    let openArtist: (ArtistGroup) -> Void
     let showTrack: (Track) -> Void
     @ViewState private var hovering = false
 
@@ -158,13 +153,15 @@ private struct AlbumTrackRow: View {
             .font(.system(size: 11, weight: .medium, design: .monospaced))
             .foregroundStyle(isCurrent ? JacketTheme.accent : JacketTheme.tertiaryText)
             .frame(width: 30, alignment: .leading)
+            .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
                     .font(.system(size: 13, weight: isCurrent ? .semibold : .medium))
                     .foregroundStyle(isCurrent ? JacketTheme.accent : .primary)
                     .lineLimit(1)
-                Text(track.artist)
+                    .allowsHitTesting(false)
+                ArtistLink(name: track.artist, openArtist: openArtist)
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
                     .lineLimit(1)
@@ -186,11 +183,13 @@ private struct AlbumTrackRow: View {
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(JacketTheme.secondaryText)
                 .frame(width: 52, alignment: .trailing)
+                .allowsHitTesting(false)
 
             Text("\(playCount)")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .frame(width: 70, alignment: .trailing)
+                .allowsHitTesting(false)
 
             Button {
                 showTrack(track)
@@ -209,12 +208,17 @@ private struct AlbumTrackRow: View {
         .background {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(isCurrent ? JacketTheme.accent.opacity(0.09) : (hovering ? .primary.opacity(0.035) : .clear))
+                .allowsHitTesting(false)
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            playback.play(track, queue: queue)
+        .background {
+            // Keep transport behind the links so an artist click cannot start playback.
+            Button { playback.play(track, queue: queue) } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("播放 " + track.title)
+            .handCursor()
         }
-        .handCursor()
         .onHover { hovering = $0 }
     }
 }

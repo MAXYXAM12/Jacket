@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Resources/AppIcon.iconset/icon_128x128.png" width="100" alt="Jacket app icon">
+  <img src="Resources/AppIcon.iconset/icon_256x256.png" width="100" alt="Jacket app icon">
 </p>
 
 <h1 align="center">Jacket</h1>
@@ -12,15 +12,23 @@
   &nbsp;|&nbsp; <a href="https://github.com/MAXYXAM12/Jacket/issues">Issues</a>
 </p>
 
-**Released version 0.10.1 · build 48** · Apple Silicon · macOS 14.2+
+**Released version 0.11.0 · build 50** · Apple Silicon · macOS 14.2+
 
-[Download DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.10.1/Jacket-0.10.1.dmg) · [Release notes and SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.10.1) · [Listening guide in Chinese](Docs/Listening.md) · [Benchmarks](Docs/Performance.md)
+[Download DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.11.0/Jacket-0.11.0.dmg) · [Release notes and SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.11.0) · [Listening guide in Chinese](Docs/Listening.md) · [Benchmarks](Docs/Performance.md)
 
 ## From the MacBook headphone jack
 
 Jacket takes its name from the **MacBook headphone jack**. Play a stereo recording through headphones, place two virtual speakers in front of you, or send part of the recording’s ambience to the sides and rear. You can compare each change against the original stereo mix.
 
 Browse a local library by album or artist, manage a queue, follow lyrics and review listening history. Choose the built-in headphone output or an external DAC and inspect engine rate, hardware format and exclusive access. Actual output capabilities depend on the device. Exclusive access alone cannot guarantee bit-perfect playback.
+
+## Changes in 0.11.0
+
+A gold 3.5 mm plug and pale blue sound waves on frosted glass connect the new icon to the MacBook headphone jack. The Dock, sidebar and About panel share the same artwork.
+
+- **Browse albums.** Covers align at the top, with the artist directly below each title. Open the album for its track count and duration. Settings now matches the other sidebar rows, and Add Music takes up less space.
+- **Go to an artist.** Hover over an artist on an album card, in an album header or in a track row on the album page. The name becomes underlined and the pointer changes to a hand. Click to open the artist, then press Esc or use the back arrow to return.
+- **Check the output.** The sidebar shows exclusive access, device rate, device name, source format and processing mode for local playback. A warning appears if the engine and device rates differ. Hover for rendering details and preparation time.
 
 ## Changes in 0.10.1
 

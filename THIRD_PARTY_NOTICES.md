@@ -68,4 +68,4 @@ Jacket 调用 macOS 提供的 AVFAudio、AVFoundation、Vision、Core Audio、Co
 
 开发过程中参考过 Apple Music、HQPlayer 和 Roon 的功能命名或界面布局。Jacket 仓库不包含这些产品的私有代码、字体、音乐或专辑封面。相似的功能名称不表示代码来源、兼容承诺或官方关系。
 
-Jacket 图标以本仓库 `Resources/Icon.svg` 为源文件。Jacket 与上述产品及其公司没有隶属或官方背书关系。
+Jacket 0.11.0 的图标采用 AI 辅助设计，母版为 `Resources/Icon.png`，可用 `zsh Scripts/render-icon.sh` 重新生成各尺寸图标。Jacket 与上述产品及其公司没有隶属或官方背书关系。

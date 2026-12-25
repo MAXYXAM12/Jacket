@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Resources/AppIcon.iconset/icon_128x128.png" width="100" alt="Jacket app icon">
+  <img src="Resources/AppIcon.iconset/icon_256x256.png" width="100" alt="Jacket app icon">
 </p>
 
 <h1 align="center">Jacket</h1>
@@ -12,9 +12,17 @@
   &nbsp;|&nbsp; <a href="https://github.com/MAXYXAM12/Jacket/issues">Issues</a>
 </p>
 
-**已发布版本 0.10.1 · build 48**　Apple Silicon · macOS 14.2+
+**已发布版本 0.11.0 · build 50**　Apple Silicon · macOS 14.2+
 
-[下载 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.10.1/Jacket-0.10.1.dmg) · [发布说明与 SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.10.1) · [试听指南](Docs/Listening.md) · [升频与性能实测](Docs/Performance.md)
+[下载 DMG](https://github.com/MAXYXAM12/Jacket/releases/download/v0.11.0/Jacket-0.11.0.dmg) · [发布说明与 SHA-256](https://github.com/MAXYXAM12/Jacket/releases/tag/v0.11.0) · [试听指南](Docs/Listening.md) · [升频与性能实测](Docs/Performance.md)
+
+## 0.11.0 更新
+
+新图标把金色 3.5 mm 插头和两侧的浅蓝声波放在磨砂玻璃底板上。Dock、侧栏和「关于」共用同一套图标。
+
+- **浏览专辑**　封面顶部对齐，艺术家紧跟专辑名。曲目数和总时长保留在详情页。侧栏「设置」与其他导航项样式统一，「添加音乐」按钮更紧凑。
+- **转到艺术家**　将指针移到专辑卡片、专辑标题下方或曲目行的艺术家姓名上，出现下划线和手形指针后即可点击。按 Esc 或点击返回箭头回到上一页。
+- **查看输出**　左下角显示本地播放的独占状态、设备采样率、设备名、音源规格和处理模式。设备和引擎采样率不一致时会显示提示。悬停可查看渲染信息与准备耗时。
 
 ## 0.10.1 更新
 

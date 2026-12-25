@@ -7,6 +7,8 @@ func checkRelease101() throws {
         let json = #"{"tag_name":"\#(tag)","draft":false,"prerelease":\#(preview)}"#
         return try JSONDecoder().decode(JacketRelease.self,from:Data(json.utf8)).isNewer(than:current)
     }
+    try expect(try compare("v0.11.0","0.10.1") == true, "0.11.0 stable upgrade")
+    try expect(try compare("v0.11.0","0.11.0") == false, "0.11.0 installed")
     try expect(try compare("v0.10.1","0.9.9") == true, "minor version")
     try expect(try compare("v0.10.10","0.10.2") == true, "patch comparison")
     try expect(try compare("v0.10.1","0.10.1") == false, "self update")

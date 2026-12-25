@@ -77,7 +77,7 @@ struct HomeView: View {
                                 .font(.system(size: 21, weight: .bold))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 24, alignment: .topLeading)], spacing: 26) {
                                 ForEach(recent) { album in
-                                    AlbumCard(album: album) { openAlbum(album) }
+                                    AlbumCard(album: album, openArtist: openArtist) { openAlbum(album) }
                                 }
                             }
                         }
@@ -91,7 +91,7 @@ struct HomeView: View {
                             .foregroundStyle(JacketTheme.secondaryText)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 230), spacing: 24, alignment: .topLeading)], spacing: 26) {
                             ForEach(all) { album in
-                                AlbumCard(album: album) { openAlbum(album) }
+                                AlbumCard(album: album, openArtist: openArtist) { openAlbum(album) }
                             }
                         }
                     }
@@ -370,6 +370,7 @@ struct AlbumsView: View {
     let tracks: [Track]
     let importFolder: () -> Void
     let openAlbum: (AlbumGroup) -> Void
+    let openArtist: (ArtistGroup) -> Void
 
     var body: some View {
         if tracks.isEmpty {
@@ -378,7 +379,7 @@ struct AlbumsView: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 22, alignment: .topLeading)], spacing: 24) {
                     ForEach(makeAlbums(from: tracks)) { album in
-                        AlbumCard(album: album) { openAlbum(album) }
+                        AlbumCard(album: album, openArtist: openArtist) { openAlbum(album) }
                     }
                 }
                 .padding(.horizontal, 28)
@@ -389,28 +390,79 @@ struct AlbumsView: View {
     }
 }
 
+struct ArtistLink: View {
+    @EnvironmentObject private var library: LibraryStore
+    let name: String
+    let openArtist: (ArtistGroup) -> Void
+    @ViewState private var hovering = false
+
+    var body: some View {
+        if name.isEmpty || name == "未知艺术家" || name == "多位艺术家" {
+            Text(name.isEmpty ? "未知艺术家" : name).foregroundStyle(JacketTheme.secondaryText)
+        } else {
+            Button {
+                if let artist = artistGroup(named: name, in: library.tracks) { openArtist(artist) }
+            } label: {
+                Text(name)
+                    .underline(hovering)
+                    .foregroundStyle(hovering ? JacketTheme.accent : JacketTheme.secondaryText)
+                    .padding(.horizontal, 4).padding(.vertical, 2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .handCursor()
+            .onHover { hovering = $0 }
+            .onDisappear { hovering = false }
+            .help("查看艺术家 · " + name)
+            .padding(.horizontal, -4).padding(.vertical, -2)
+        }
+    }
+}
+
+// Resolve only on click. Compilation appearances may have a different album artist.
+func artistGroup(named name: String, in tracks: [Track]) -> ArtistGroup? {
+    let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    func matches(_ value: String) -> Bool {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(key) == .orderedSame
+    }
+    let items = tracks.filter { matches($0.displayAlbumArtist) || matches($0.artist) }
+    guard !items.isEmpty else { return nil }
+    return ArtistGroup(id: key, name: key, artworkID: items.compactMap(\.artworkID).first,
+                       tracks: items.sorted(by: artistTrackOrder))
+}
+
+private func artistTrackOrder(_ lhs: Track, _ rhs: Track) -> Bool {
+    if lhs.album != rhs.album { return lhs.album.localizedStandardCompare(rhs.album) == .orderedAscending }
+    if (lhs.discNumber ?? 1) != (rhs.discNumber ?? 1) { return (lhs.discNumber ?? 1) < (rhs.discNumber ?? 1) }
+    return (lhs.trackNumber ?? Int.max) < (rhs.trackNumber ?? Int.max)
+}
+
 private struct AlbumCard: View {
     let album: AlbumGroup
+    let openArtist: (ArtistGroup) -> Void
     let action: () -> Void
     @ViewState private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            AlbumTile(title: album.title, artist: album.artist, trackCount: album.tracks.count,
-                      artwork: album.artworkData, hovering: hovering)
-                .animation(.easeOut(duration: 0.18), value: hovering)
+        VStack(alignment: .leading, spacing: AlbumTile.artistSpacing) {
+            Button(action: action) {
+                AlbumTile(title: album.title, artwork: album.artworkData, hovering: hovering)
+            }
+            .buttonStyle(.plain)
+            .help(album.title)
+            .handCursor()
+            ArtistLink(name: album.artist, openArtist: openArtist)
+                .font(.system(size: 12))
+                .lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .help(album.title + " · " + album.artist)
-        .handCursor()
+        .animation(.easeOut(duration: 0.18), value: hovering)
         .onHover { hovering = $0 }
     }
 }
 
 struct AlbumTile: View {
+    static let artistSpacing: CGFloat = 3
     let title: String
-    let artist: String
-    let trackCount: Int
     let artwork: Data?
     let hovering: Bool
 
@@ -422,14 +474,11 @@ struct AlbumTile: View {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
-                .lineLimit(2, reservesSpace: true)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-            Text("\(artist) · \(trackCount) 首")
-                .font(.system(size: 12))
-                .foregroundStyle(JacketTheme.secondaryText)
-                .lineLimit(1, reservesSpace: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -904,8 +953,7 @@ struct EmptyLibraryView: View {
                     .lineSpacing(4)
             }
             Button(action: importFolder) {
-                Label("添加音乐…", systemImage: "plus.circle")
-                    .padding(.horizontal, 12)
+                Label("添加音乐…", systemImage: "plus.circle").fixedSize()
             }
             .buttonStyle(JacketGlassButtonStyle(prominent: true))
             .handCursor()
@@ -925,12 +973,7 @@ func makeArtists(from tracks: [Track]) -> [ArtistGroup] {
                 id: name,
                 name: name,
                 artworkID: artistTracks.first(where: { $0.artworkID != nil })?.artworkID,
-                tracks: artistTracks.sorted { lhs, rhs in
-                    if lhs.album != rhs.album {
-                        return lhs.album.localizedStandardCompare(rhs.album) == .orderedAscending
-                    }
-                    return (lhs.trackNumber ?? Int.max) < (rhs.trackNumber ?? Int.max)
-                }
+                tracks: artistTracks.sorted(by: artistTrackOrder)
             )
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
