@@ -9,11 +9,13 @@ permissions:
   contents: read
 concurrency:
   group: jacket-v0.12.0
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

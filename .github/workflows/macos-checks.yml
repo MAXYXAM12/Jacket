@@ -3,16 +3,18 @@ name: macOS checks
 on:
   push:
     branches: [main, 'fix/**']
-    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', '.github/workflows/publish-0.11.2.yml']
+    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', '.github/workflows/publish-0.12.0.yml']
   pull_request:
-    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', '.github/workflows/publish-0.11.2.yml']
+    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', '.github/workflows/publish-0.12.0.yml']
 
 permissions:
   contents: read
 
 jobs:
   spatial-dsp:
-    runs-on: macos-26
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
