@@ -25,18 +25,17 @@ func checkWindowedPreparation() throws {
         let plan = PlaybackPlan(s,peakProtection:false)
         let flag = DispatchSemaphore(value:0)
         var prefix = [Float]()
-        var work: PreparationWork!
-        work = PreparationWork(expectsMusic:true,prefix:{ audio,end in
+        let guide = MusicGuidance(vocal:[.init(0,0.5),.init(18,0.9)],status:"test")
+        let work = PreparationWork(expectsMusic:true,prefix:{ audio,end in
             let a = audio.spatial!.buffers[0].floatChannelData![0]
             precondition(end > prefix.count && end < audio.buffer.frameLength)
             prefix.append(contentsOf:UnsafeBufferPointer(start:a+prefix.count,count:end-prefix.count))
-            work.supply(.init(vocal:[.init(0,0.5),.init(18,0.9)],status:"test"))
         })
+        work.supply(guide)
         let spec = FilterDesignSpec.standard
         let rate = 44100.0*Double(factor)
         let result = try AudioPipeline.prepare(url:url,targetSampleRate:rate,filter:spec.resolvedFilter,
             designSpec:spec,peakProtection:false,ceilingDb:-1,spatial:plan.spatial,converter:mode,work:work)
-        work = nil
         let spatial = result.spatial!
         let n = Int(result.buffer.frameLength)
         try expect(n == Int(17.135*44100)*factor && !prefix.isEmpty && prefix.count < n,"stream end")
@@ -54,6 +53,18 @@ func checkWindowedPreparation() throws {
         }
         try expect(worst < 1e-6,"complement across stream seams")
         try expect(spatial.routed.allSatisfy { Int($0.frameLength) == n },"route length")
+        if factor == 1 {
+            let delayed = PreparationWork(expectsMusic: true, prefix: { _,_ in })
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.9) { delayed.supply(guide) }
+            let late = try AudioPipeline.prepare(url:url,targetSampleRate:rate,filter:spec.resolvedFilter,
+                designSpec:spec,peakProtection:false,ceilingDb:-1,spatial:plan.spatial,converter:mode,work:delayed)
+            for c in 0..<2 {
+                let a = spatial.stereoBuffer!.floatChannelData![c]
+                let b = late.spatial!.stereoBuffer!.floatChannelData![c]
+                try expect(UnsafeBufferPointer(start:a,count:n).elementsEqual(UnsafeBufferPointer(start:b,count:n)),
+                           "guidance timing changed samples")
+            }
+        }
         let stop = PreparationWork(expectsMusic:false,prefix:{ _,_ in flag.signal() })
         do {
             _ = try AudioPipeline.prepare(url:url,targetSampleRate:rate,peakProtection:false,ceilingDb:-1,

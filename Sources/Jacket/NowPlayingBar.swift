@@ -7,8 +7,6 @@ struct NowPlayingBar: View {
     @EnvironmentObject private var web: AppleMusicSession
     @ViewState private var showsPlaylist = false
     @ViewState private var showsInfo = false
-    @ViewState private var listeningTrackID: UUID?
-    @ViewState private var listeningStart: Date?
 
     /// Which section is on screen. On the Apple Music pane this bar stands in
     /// for the web player's own transport, which is hidden by injected CSS.
@@ -291,35 +289,6 @@ struct NowPlayingBar: View {
             Text(player.errorMessage ?? "")
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .onChange(of: player.currentTrack?.id) { _, trackID in
-            finishListening()
-            if let trackID {
-                library.recordPlay(trackID: trackID)
-                if player.isPlaying { startListening(trackID) }
-            }
-        }
-        .onChange(of: player.isPlaying) { _, playing in
-            if playing {
-                if let id = player.currentTrack?.id { startListening(id) }
-            } else {
-                finishListening()
-            }
-        }
-    }
-
-    private func startListening(_ id: UUID) {
-        guard listeningTrackID != id || listeningStart == nil else { return }
-        listeningTrackID = id
-        listeningStart = Date()
-    }
-
-    private func finishListening() {
-        guard let id = listeningTrackID, let start = listeningStart else { return }
-        let elapsed = Date().timeIntervalSince(start)
-        let cap = player.duration > 0 ? player.duration : elapsed
-        library.recordListening(trackID: id, seconds: min(max(0, elapsed), cap))
-        listeningTrackID = nil
-        listeningStart = nil
     }
 
     private var errorPresented: Binding<Bool> {

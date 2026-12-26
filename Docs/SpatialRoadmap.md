@@ -54,4 +54,4 @@ Run on macOS:
 
 The GitHub P0/P1 snapshot was reconstructed locally with matching Git blob hashes for all build inputs. The arm64 Release build and both --spatial-dsp and --dsp-only checks passed, using Swift 6.4.4 with debug-info generation disabled in the restricted build environment. System AVAudioEnvironmentNode could not be initialized in the restricted environment, so actual Apple HRTF output, camera, motion sensors and hardware playback remain unverified.
 
-The standard checks and --spatial-live exercise system audio and hardware. Run only in an appropriate environment; avoid disrupting other playback.
+The standard checks are offline. Explicit --hardware, --hog, and --spatial-live exercise system audio and hardware. Run only in an appropriate environment; avoid disrupting other playback.

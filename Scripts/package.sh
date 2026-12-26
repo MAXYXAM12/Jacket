@@ -4,11 +4,15 @@ cd "$(dirname "$0")/.."
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/local-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
 flags=(--disable-sandbox -c release -debug-info-format none)
+if [[ -n "${JACKET_BUILD_PATH:-}" ]]; then flags+=(--scratch-path "$JACKET_BUILD_PATH"); fi
 swift build "${flags[@]}"
 bin="$(swift build "${flags[@]}" --show-bin-path)"
 "$bin/JacketChecks" --dsp-only
 "$bin/JacketChecks" --apple-src
 "$bin/JacketChecks" --release-101
+"$bin/JacketChecks" --library-clock
+"$bin/JacketChecks" --lrcself
+"$bin/JacketChecks" --webdsp
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")

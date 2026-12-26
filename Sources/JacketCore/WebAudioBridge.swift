@@ -420,11 +420,11 @@ public final class WebAudioBridge: ObservableObject, @unchecked Sendable {
     private var dumpRate: Double = 88_200
 
     public init() {
-        isEnabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? false
+        isEnabled = false
     }
 
     public var summary: String {
-        guard isEnabled else { return "网页 DSP 未启用" }
+        guard isEnabled else { return "网页使用系统输出 · 网页 DSP 暂停" }
         if isActive { return "44.1 → 88.2 kHz · 2× FIR · 独占" }
         if let lastError { return lastError }
         return "网页播放时自动接管"
@@ -434,50 +434,11 @@ public final class WebAudioBridge: ObservableObject, @unchecked Sendable {
     /// whole chain runs off the main thread and only the observable state is
     /// published back on main.
     public func start() {
-        guard isEnabled, !isActive, !isStarting else { return }
-        isStarting = true
-        // A pending system-audio-recording prompt makes the HAL call block
-        // indefinitely. Surface that instead of leaving the UI silently idle.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-            if self.isStarting {
-                self.status = "等待系统音频录制授权…"
-                self.lastError = "若没有弹出授权窗口，请到「系统设置 → 隐私与安全性 → 音频录制」允许 Jacket，然后重新点 2×。"
-            }
-        }
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                guard let topology = WebAudioCapture.resolveTopology() else {
-                    throw ChainError.noTopology
-                }
-                // A device-scoped *include* tap is the configuration that has
-                // been verified end-to-end. A global/exclusive tap can block
-                // the HAL when the IOProc is registered.
-                let others = WebAudioCapture.audioProcesses()
-                    .filter { $0.pid != getpid() }
-                    .map(\.object)
-                guard !others.isEmpty else { throw ChainError.noProcesses }
-                try self.startChain(
-                    topology: topology,
-                    scope: .device(processes: others),
-                    diagnosticMute: false
-                )
-                DispatchQueue.main.async {
-                    self.isStarting = false
-                    self.isActive = true
-                    self.lastError = nil
-                    self.status = "44.1 → 88.2 kHz · 2× FIR · 独占"
-                }
-            } catch {
-                self.teardown()
-                DispatchQueue.main.async {
-                    self.isStarting = false
-                    self.isActive = false
-                    self.level = 0
-                    self.lastError = error.localizedDescription
-                    self.status = "启动失败"
-                }
-            }
-        }
+        // The former device-wide include list could contain unrelated apps.
+        // Fail closed until the embedded web session has verified process ownership.
+        isEnabled = false
+        status = "网页使用系统输出"
+        lastError = "网页 DSP 暂停：尚无法可靠隔离本应用的网页音频进程"
     }
 
     public func stop() {

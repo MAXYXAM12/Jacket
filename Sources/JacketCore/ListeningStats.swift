@@ -88,6 +88,10 @@ public struct ListeningStats: Sendable {
             weekday[index] += seconds
         }
 
+        var artistTrackCounts: [String: Int] = [:]
+        for id in secondsByID.keys {
+            if let track = tracksByID[id] { artistTrackCounts[track.displayAlbumArtist, default: 0] += 1 }
+        }
         for (id, seconds) in secondsByID {
             guard let item = tracksByID[id] else { continue }
             let plays = playsByID[id] ?? 0
@@ -104,7 +108,7 @@ public struct ListeningStats: Sendable {
                 artist[artistKey] = Ranked(
                     key: artistKey,
                     title: artistKey,
-                    subtitle: "\(secondsByID.filter { id in tracksByID[id.key]?.displayAlbumArtist == artistKey }.count) 首曲目",
+                    subtitle: "\(artistTrackCounts[artistKey, default: 0]) 首曲目",
                     artworkID: item.artworkID
                 )
             }

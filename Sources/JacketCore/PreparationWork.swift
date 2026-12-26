@@ -6,7 +6,6 @@ public final class PreparationWork: @unchecked Sendable {
     private let condition = NSCondition()
     // Owned by the serial preparation driver. Do not retry SRC after publication.
     var startedSpatial = false
-    var usedUnguidedIntro = false
     private var timeline: MusicGuidance?
     private let onStage: @Sendable (String) -> Void
     public let prefix: ((PreparedAudio, Int) -> Void)?
@@ -20,7 +19,7 @@ public final class PreparationWork: @unchecked Sendable {
     public func stage(_ name: String) { onStage(name) }
     public func supply(_ music: MusicGuidance) {
         condition.lock()
-        timeline = music
+        if timeline == nil { timeline = music }
         condition.broadcast()
         condition.unlock()
     }
@@ -28,15 +27,8 @@ public final class PreparationWork: @unchecked Sendable {
         condition.lock(); defer { condition.unlock() }
         return timeline != nil
     }
-    func availableMusic() -> MusicGuidance? {
-        condition.lock(); defer { condition.unlock() }
-        return timeline
-    }
     public var status: String {
         condition.lock(); defer { condition.unlock() }
-        if usedUnguidedIntro {
-            return "开头使用纯 DSP · " + (timeline?.status ?? "本次未接入乐器辅助")
-        }
         return timeline?.status ?? ""
     }
     /// Only invoked on a non-realtime GCD worker, never a render thread.

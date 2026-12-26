@@ -27,9 +27,10 @@ enum Analyzer {
             report.append("PHASE 管线 \(p.entries.count) 层，PCM \(Int(fmt.sampleRate)) Hz。此项只检查定义。")
         }
         guard AppleCapabilities.spatialMixer else {
-            return (report+["系统未提供 Spatial Mixer，未生成双耳测量数据。"]).joined(separator:"\n")
+            return (report+["系统未提供 Spatial Mixer，未生成双耳测量数据。","有效测量：0/72"]).joined(separator:"\n")
         }
         report.append("Hz / 引擎 / 路径 / 偏航 / dBTP / ILD(dB) / ITD(μs) / IACC")
+        var valid = 0
         for rate in [44100.0,48000,88200,96000] {
             for backend in [SpatialBackend.hrtfHQ,.automatic] {
                 for route in ["前方","侧后","环境床"] {
@@ -37,11 +38,13 @@ enum Analyzer {
                         do {
                             let row = try autoreleasepool { try impulse(rate,backend,route,yaw) }
                             report.append(row)
+                            valid += 1
                         } catch { report.append("\(Int(rate)) \(backend.rawValue) \(route) \(yaw)° · 无数据 \(error)") }
                     }
                 }
             }
         }
+        report.append("有效测量：\(valid)/72")
         return report.joined(separator:"\n")
     }
 

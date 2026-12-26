@@ -10,10 +10,12 @@ import ImageIO
 public struct FileSignature: Codable, Equatable, Sendable {
     public var modified: Date
     public var size: Int64
+    public var identity: String?
 
-    public init(modified: Date, size: Int64) {
+    public init(modified: Date, size: Int64, identity: String? = nil) {
         self.modified = modified
         self.size = size
+        self.identity = identity
     }
 }
 
@@ -57,7 +59,14 @@ public enum LibraryScanner {
     public static func signature(for url: URL) -> FileSignature? {
         guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
               let modified = values.contentModificationDate else { return nil }
-        return FileSignature(modified: modified, size: Int64(values.fileSize ?? 0))
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let identity: String?
+        if let device = attributes?[.systemNumber] as? NSNumber,
+           let inode = attributes?[.systemFileNumber] as? NSNumber,
+           let birth = attributes?[.creationDate] as? Date, inode.uint64Value != 0 {
+            identity = "\(device):\(inode):\(birth.timeIntervalSinceReferenceDate)"
+        } else { identity = nil }
+        return FileSignature(modified: modified, size: Int64(values.fileSize ?? 0), identity: identity)
     }
 
     public static func scan(folder: URL) -> [Track] {

@@ -49,7 +49,7 @@ final class WindowedPreparation {
     private let length, step, overlap, lanes: Int
     private var sender: ResidualRouting.Sender
     private var start = 0, sent = 0
-    private var deadline: TimeInterval?
+    private var frozenMusic: MusicGuidance?
     private let cancelled: @Sendable () -> Bool
     init(stereo:AVAudioPCMBuffer, config:SpatialPrepConfig, work:PreparationWork,
          cancelled:@escaping @Sendable () -> Bool) throws {
@@ -124,27 +124,21 @@ final class WindowedPreparation {
                     }
                 }
             }
-            // While the music helper is busy, compute further windows. Never
-            // let a late timeline block startup or rewrite scheduled samples.
-            let clock = ProcessInfo.processInfo
-            if sent > 0, config.understand, let deadline, !work.hasTimeline {
-                if !done && clock.systemUptime < deadline { continue }
-                if done {
-                    while !work.hasTimeline && clock.systemUptime < deadline {
-                        if cancelled() { throw AudioPipelineError.cancelled }
-                        Thread.sleep(forTimeInterval:0.025)
-                    }
-                }
+            // Freeze a single guidance timeline for the whole track. Continue
+            // analyzing in parallel while the helper runs, but never publish
+            // a prefix with a different gain policy from the tail.
+            if config.understand && !done && !work.hasTimeline {
+                work.stage("并行分解与乐器活动分析")
+                continue
             }
-            let music = work.availableMusic()
+            if frozenMusic == nil {
+                frozenMusic = config.understand ? work.waitForMusic(cancelled) : .init()
+            }
             let span = sent..<start
-            guard ResidualRouting.route(x,l,r,y,amount:Float(config.adaptiveAmbientBlend),
-                config:config,music:music ?? .init(),rate:rate,span:span,state:&sender,cancelled:cancelled),
-                scene.fill(span,cancelled:cancelled), !cancelled() else { throw AudioPipelineError.cancelled }
-            if sent == 0 && config.understand && music == nil {
-                deadline = clock.systemUptime + min(8,max(0,Double(start)/rate-2))
-                work.usedUnguidedIntro = true
-            }
+            guard !cancelled(), let music = frozenMusic,
+                  ResidualRouting.route(x,l,r,y,amount:Float(config.adaptiveAmbientBlend),
+                    config:config,music:music,rate:rate,span:span,state:&sender,cancelled:cancelled),
+                  scene.fill(span,cancelled:cancelled), !cancelled() else { throw AudioPipelineError.cancelled }
             sent = start
             if !done {
                 work.stage("流式分析 · " + String(sent*100/Int(stereo.frameLength)) + "%")

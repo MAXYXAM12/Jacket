@@ -56,28 +56,37 @@ public enum LyricsStore {
 
     public static func parse(_ text: String) -> [LyricLine] {
         var entries: [(time: Double, text: String)] = []
-        for rawLine in text.split(separator: "\n") {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty, line.first == "[" else { continue }
-            guard let close = line.firstIndex(of: "]") else { continue }
-            let stamp = String(line[line.index(after: line.startIndex)..<close])
-            let body = String(line[line.index(after: close)...]).trimmingCharacters(in: .whitespaces)
-            // Metadata lines such as [ar:...] / [offset:...] are not lyrics.
-            guard let seconds = parseTimestamp(stamp) else { continue }
-            let cleaned = stripInlineTimestamps(body)
-            entries.append((seconds, cleaned))
+        var offset = 0.0
+        for rawLine in text.components(separatedBy: .newlines) {
+            var line = rawLine.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+            if line.lowercased().hasPrefix("[offset:"), line.contains("]"),
+               let milliseconds = Double(line.dropFirst(8).prefix { $0 != "]" }), milliseconds.isFinite {
+                offset = milliseconds / 1000
+                continue
+            }
+            var stamps: [Double] = []
+            while line.first == "[", let close = line.firstIndex(of: "]"),
+                  let seconds = parseTimestamp(String(line[line.index(after: line.startIndex)..<close])) {
+                stamps.append(seconds)
+                line = String(line[line.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+            }
+            let cleaned = stripInlineTimestamps(line)
+            entries.append(contentsOf: stamps.map { ($0, cleaned) })
         }
-        return entries
-            .sorted { $0.time < $1.time }
+        return entries.enumerated()
+            .sorted { lhs, rhs in
+                lhs.element.time == rhs.element.time ? lhs.offset < rhs.offset : lhs.element.time < rhs.element.time
+            }
             .enumerated()
-            .map { LyricLine(index: $0.offset, time: $0.element.time, text: $0.element.text) }
+            .map { LyricLine(index: $0.offset, time: max(0, $0.element.element.time + offset), text: $0.element.element.text) }
     }
 
     private static func parseTimestamp(_ stamp: String) -> Double? {
-        let parts = stamp.split(separator: ":")
-        guard parts.count >= 2,
-              let minutes = Double(parts[0]),
-              let seconds = Double(parts[1]) else { return nil }
+        let parts = stamp.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let minutes = Double(parts[0]), minutes.isFinite, minutes >= 0, minutes.rounded() == minutes,
+              let seconds = Double(parts[1]), seconds.isFinite, seconds >= 0, seconds < 60,
+              (minutes * 60 + seconds).isFinite else { return nil }
         return minutes * 60 + seconds
     }
 

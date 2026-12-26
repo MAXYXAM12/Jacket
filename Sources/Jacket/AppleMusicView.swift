@@ -184,38 +184,6 @@ struct AppleMusicPane: View {
                   ? "用内置的 apple-music-downloader 下载这一页（首次会自动准备容器与登录）"
                   : "打开专辑、单曲或播放列表页才能下载")
 
-            Button {
-                bridge.setEnabled(!bridge.isEnabled)
-            } label: {
-                Text("2×")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(bridge.isActive
-                                     ? JacketTheme.accent
-                                     : (bridge.isEnabled
-                                        ? JacketTheme.secondaryText
-                                        : JacketTheme.tertiaryText))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(
-                        bridge.isActive
-                            ? JacketTheme.accent.opacity(0.16)
-                            : Color.white.opacity(0.05),
-                        in: Capsule()
-                    )
-                    .overlay {
-                        Capsule().strokeBorder(
-                            bridge.isActive
-                                ? JacketTheme.accent.opacity(0.35)
-                                : Color.white.opacity(0.07),
-                            lineWidth: 0.6
-                        )
-                    }
-                    .frame(width: 30, height: 22)
-            }
-            .buttonStyle(.plain)
-            .handCursor()
-            .help("网页音频改由 Jacket 升频并独占输出：\n扬声器作静音输入 44.1 kHz → 2× FIR → 耳机 88.2 kHz + Hog\n当前：\(bridge.summary)")
-
             Menu {
                 Button("回到首页") { session.loadHome() }
                 Button("重新载入") { session.reload() }

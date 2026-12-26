@@ -31,14 +31,22 @@ public final class LibraryStore: ObservableObject {
     @Published public var errorMessage: String?
 
     private let storageURL: URL
-    private let managesArtworkCache: Bool
+    private let usesSynchronousStorage: Bool
+    private let writeQueue = DispatchQueue(label: "jacket.library.persistence", qos: .utility)
+    private var pendingWrite: Task<Void, Never>?
+    private struct MissingTrack: Codable, Sendable {
+        var track: Track
+        var signature: FileSignature?
+    }
+    private var missingTracks: [MissingTrack] = []
+    private var loadFailed = false
     @Published public private(set) var individualFiles: Set<String> = []
     private var waiting: [CheckedContinuation<Void, Never>] = []
     @Published public private(set) var incompleteFolders: Set<String> = []
 
     private var rescanTimer: Timer?
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, Sendable {
         var tracks: [Track]
         var folders: [String]
         var individualFiles: [String]?
@@ -48,6 +56,7 @@ public final class LibraryStore: ObservableObject {
         /// Bumped when the metadata parser changes; a full re-read only runs
         /// once per revision instead of on every launch.
         var metadataRevision: Int?
+        var missingTracks: [MissingTrack]?
     }
 
     /// Bump when the tag parser gains support for another container/key type.
@@ -56,7 +65,7 @@ public final class LibraryStore: ObservableObject {
 
     public init(storageURL customURL: URL? = nil) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        managesArtworkCache = customURL == nil
+        usesSynchronousStorage = customURL != nil
         storageURL = customURL ?? base
             .appendingPathComponent("Jacket", isDirectory: true)
             .appendingPathComponent("Library.json")
@@ -71,6 +80,8 @@ public final class LibraryStore: ObservableObject {
     }
 
     public func refreshIncompleteMetadata() async {
+        await acquireScan()
+        defer { releaseScan() }
         let stale = tracks.filter(metadataNeedsRefresh).map(\.url)
         guard !stale.isEmpty else {
             if metadataRevision < LibraryStore.currentMetadataRevision {
@@ -157,7 +168,7 @@ public final class LibraryStore: ObservableObject {
         var unreadable = Set<String>()
     }
 
-    private nonisolated static func scan(_ urls: [URL], known: [String: FileSignature], refreshing: Bool) -> Batch {
+    private nonisolated static func scan(_ urls: [URL], known: [String: FileSignature], refreshingRoots: Set<String>) -> Batch {
         let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
         var batch = Batch()
@@ -165,7 +176,7 @@ public final class LibraryStore: ObservableObject {
             guard original.isFileURL else { batch.skipped += 1; continue }
             let url = original.standardizedFileURL
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
-            if refreshing || values?.isDirectory == true {
+            if refreshingRoots.contains(url.path) || values?.isDirectory == true {
                 guard batch.roots.insert(url.path).inserted else { continue }
                 let walk = LibraryScanner.inventory(in: url)
                 if !walk.complete { batch.incomplete.insert(url.path) }
@@ -201,8 +212,9 @@ public final class LibraryStore: ObservableObject {
 
     private func update(_ urls: [URL], refreshing: Bool, silent: Bool) async {
         let known = fileSignatures
+        let refreshingRoots = refreshing ? Set(folders) : []
         let batch = await Task.detached(priority: silent ? .utility : .userInitiated) {
-            Self.scan(urls, known: known, refreshing: refreshing)
+            Self.scan(urls, known: known, refreshingRoots: refreshingRoots)
         }.value
         let previous = Set(folders)
         let previousSingles = individualFiles
@@ -214,7 +226,7 @@ public final class LibraryStore: ObservableObject {
         if missing != incompleteFolders { incompleteFolders = missing }
 
         let vanished = refreshing ? tracks.filter { item in
-            batch.signatures[item.path] == nil && !individualFiles.contains(item.path) && !batch.unreadable.contains(item.path)
+            batch.signatures[item.path] == nil && (!individualFiles.contains(item.path) || !FileManager.default.fileExists(atPath: item.path)) && !batch.unreadable.contains(item.path)
                 && batch.roots.contains { Self.contains(item.path, in: $0) }
                 && !batch.incomplete.contains { Self.contains(item.path, in: $0) }
         } : []
@@ -223,14 +235,17 @@ public final class LibraryStore: ObservableObject {
         let unchanged = batch.signatures.count - batch.decoded.count
         let changes = !batch.decoded.isEmpty || !vanished.isEmpty || previous != roots || previousSingles != individualFiles
         if changes {
-            if !batch.decoded.isEmpty { merge(batch.decoded) }
-            fileSignatures = known.merging(batch.signatures) { _, new in new }
-            forget(vanished)
+            // Archive disappeared entries before reconciling, so a rename can retain identity.
+            archive(vanished)
+            merge(batch.decoded, signatures: batch.signatures)
+            fileSignatures.merge(batch.signatures) { _, new in new }
             persist()
         }
         if !silent || changes || previousMissing != missing {
             var parts = ["新增 \(added)", "更新 \(updated)", "未变 \(unchanged)"]
-            if !vanished.isEmpty { parts.append("已移除 \(vanished.count)") }
+            let archivedIDs = Set(missingTracks.map { $0.track.id })
+            let archivedCount = vanished.filter { archivedIDs.contains($0.id) }.count
+            if archivedCount > 0 { parts.append("离线索引 \(archivedCount)（保留历史）") }
             if batch.skipped > 0 { parts.append("跳过 \(batch.skipped)") }
             if !batch.incomplete.isEmpty { parts.insert("\(batch.incomplete.count) 个目录未完整读取，保留索引", at: 0) }
             statusMessage = parts.joined(separator: " · ")
@@ -255,11 +270,11 @@ public final class LibraryStore: ObservableObject {
     /// only new or rewritten ones, and drop tracks whose files disappeared.
     /// A no-op keeps the previous status message so the 60 s tick is invisible.
     public func rescanFolders(silent: Bool = false) async {
-        guard !isImporting, !folders.isEmpty else { return }
+        guard (!silent || !isImporting), !folders.isEmpty || !individualFiles.isEmpty else { return }
         await acquireScan()
         defer { releaseScan() }
         if !silent { statusMessage = "正在更新曲库…" }
-        await update(folders.map { URL(fileURLWithPath: $0) }, refreshing: true, silent: silent)
+        await update((folders + individualFiles.sorted()).map { URL(fileURLWithPath: $0) }, refreshing: true, silent: silent)
     }
 
     public func toggleFavorite(_ track: Track) {
@@ -296,6 +311,22 @@ public final class LibraryStore: ObservableObject {
         persist()
     }
 
+    /// Upsert one event per actual transport session (pause/resume and settings
+    /// reloads retain the session ID). Repeated tracks get new session IDs.
+    public func recordSession(_ event: PlayEvent) {
+        guard event.seconds.isFinite, event.seconds >= 0,
+              tracks.contains(where: { $0.id == event.trackID }) else { return }
+        if let index = playEvents.firstIndex(where: { $0.id == event.id }) {
+            guard event.seconds > playEvents[index].seconds else { return }
+            playEvents[index].seconds = event.seconds
+        } else {
+            playCounts[event.trackID.uuidString, default: 0] += 1
+            playEvents.append(event)
+            if playEvents.count > 5000 { playEvents.removeFirst(playEvents.count - 5000) }
+        }
+        persist()
+    }
+
     public func removeSingle(_ path: String) {
         guard !isImporting, individualFiles.remove(path) != nil else { return }
         if folders.contains(where: { Self.contains(path, in: $0) }) {
@@ -304,6 +335,8 @@ public final class LibraryStore: ObservableObject {
             forget(tracks.filter { $0.path == path })
             statusMessage = "已从曲库移除单曲 · 原文件未改动"
         }
+        let retired = missingTracks.filter { $0.track.path == path && !folders.contains { Self.contains(path, in: $0) } }
+        deleteArchived(retired)
         persist()
     }
 
@@ -316,6 +349,10 @@ public final class LibraryStore: ObservableObject {
                 && !folders.contains { Self.contains(item.path, in: $0) }
         }
         forget(removed)
+        deleteArchived(missingTracks.filter { entry in
+            Self.contains(entry.track.path, in: path) && !individualFiles.contains(entry.track.path)
+                && !folders.contains { Self.contains(entry.track.path, in: $0) }
+        })
         statusMessage = "已移除来源，减少 \(removed.count) 首 · 原文件未改动"
         persist()
     }
@@ -331,16 +368,52 @@ public final class LibraryStore: ObservableObject {
         playEvents.removeAll { ids.contains($0.trackID) }
     }
 
-    private func merge(_ scanned: [Track]) {
+    private func archive(_ removed: [Track]) {
+        guard !removed.isEmpty else { return }
+        let paths = Set(removed.map(\.path))
+        missingTracks.append(contentsOf: removed.map { MissingTrack(track: $0, signature: fileSignatures[$0.path]) })
+        tracks.removeAll { paths.contains($0.path) }
+        fileSignatures = fileSignatures.filter { !paths.contains($0.key) }
+    }
+
+    private func deleteArchived(_ entries: [MissingTrack]) {
+        let ids = Set(entries.map { $0.track.id })
+        missingTracks.removeAll { ids.contains($0.track.id) }
+        for id in ids { playCounts.removeValue(forKey: id.uuidString) }
+        playEvents.removeAll { ids.contains($0.trackID) }
+    }
+
+    private func merge(_ scanned: [Track], signatures: [String: FileSignature]) {
         var byPath = Dictionary(uniqueKeysWithValues: tracks.map { ($0.path, $0) })
+        let archived = Dictionary(grouping: missingTracks.compactMap { entry -> (String, MissingTrack)? in
+            entry.signature?.identity.map { ($0, entry) }
+        }, by: { $0.0 })
+        let incomingIdentities = Dictionary(grouping: scanned.compactMap { item in
+            signatures[item.path]?.identity
+        }, by: { $0 })
+        var restored = Set<UUID>()
         for var incoming in scanned {
-            if let existing = byPath[incoming.path] {
+            let identity = signatures[incoming.path]?.identity
+            var existing = byPath[incoming.path]
+            if existing == nil, let identity, incomingIdentities[identity]?.count == 1,
+               let candidates = archived[identity], candidates.count == 1,
+               let old = candidates.first?.1, !restored.contains(old.track.id),
+               old.signature?.size == signatures[incoming.path]?.size,
+               old.signature?.modified == signatures[incoming.path]?.modified {
+                existing = old.track
+                restored.insert(old.track.id)
+                if individualFiles.remove(old.track.path) != nil {
+                    individualFiles.insert(incoming.path)
+                }
+            }
+            if let existing {
                 incoming.id = existing.id
                 incoming.isFavorite = existing.isFavorite
                 incoming.dateAdded = existing.dateAdded
             }
             byPath[incoming.path] = incoming
         }
+        missingTracks.removeAll { restored.contains($0.track.id) }
         tracks = byPath.values.sorted(by: LibraryStore.albumTrackOrder)
     }
 
@@ -361,7 +434,13 @@ public final class LibraryStore: ObservableObject {
     private func load() {
         // Map the snapshot instead of copying it: the previous format could be
         // close to a gigabyte, and `Data(contentsOf:)` doubled that instantly.
-        guard let data = try? Data(contentsOf: storageURL, options: .mappedIfSafe) else { return }
+        guard let data = try? Data(contentsOf: storageURL, options: .mappedIfSafe) else {
+            if FileManager.default.fileExists(atPath: storageURL.path) {
+                loadFailed = true
+                errorMessage = "无法读取已保存的曲库，已禁止覆盖原文件。"
+            }
+            return
+        }
         // The legacy format embedded base64 covers and was hundreds of
         // megabytes; pretty-printed JSON also puts a space before the colon,
         // so match on size as well as on the key.
@@ -385,6 +464,14 @@ public final class LibraryStore: ObservableObject {
                     }
                 }
             }
+            // Populate identity lazily for existing snapshots before the first rescan.
+            for track in tracks where fileSignatures[track.path]?.identity == nil {
+                if let fresh = LibraryScanner.signature(for: track.url),
+                   let old = fileSignatures[track.path], fresh.modified == old.modified && fresh.size == old.size {
+                    fileSignatures[track.path] = fresh
+                }
+            }
+            missingTracks = snapshot.missingTracks ?? []
             playCounts = snapshot.playCounts ?? [:]
             playEvents = snapshot.playEvents ?? []
             metadataRevision = snapshot.metadataRevision ?? 0
@@ -394,38 +481,58 @@ public final class LibraryStore: ObservableObject {
                 persist()
             }
         } catch {
+            loadFailed = true
             errorMessage = "无法读取已保存的曲库：\(error.localizedDescription)"
         }
     }
 
-    private func persist() {
+    private func snapshotForWrite() -> Snapshot {
+        Snapshot(tracks: tracks, folders: folders, individualFiles: individualFiles.sorted(),
+                 fileSignatures: fileSignatures, playCounts: playCounts,
+                 playEvents: playEvents, metadataRevision: metadataRevision, missingTracks: missingTracks)
+    }
+
+    private nonisolated static func write(_ snapshot: Snapshot, to url: URL) -> String? {
         do {
-            let directory = storageURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
-            // Compact output: covers live in ArtworkStore now, so this file is
-            // metadata only and no longer benefits from pretty printing.
             encoder.outputFormatting = [.sortedKeys]
-            let snapshot = Snapshot(
-                tracks: tracks,
-                folders: folders,
-                individualFiles: individualFiles.sorted(),
-                fileSignatures: fileSignatures,
-                playCounts: playCounts,
-                playEvents: playEvents,
-                metadataRevision: metadataRevision
-            )
-            let data = try encoder.encode(snapshot)
-            try data.write(to: storageURL, options: .atomic)
-            MemoryDiagnostics.log("persist wrote \(data.count) bytes → \(storageURL.path) rev=\(metadataRevision)")
-            guard managesArtworkCache else { return }
-            let identifiers = Set(tracks.compactMap(\.artworkID))
-            Task.detached(priority: .utility) {
-                ArtworkStore.prune(keeping: identifiers)
+            try encoder.encode(snapshot).write(to: url, options: .atomic)
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    private func persist() {
+        guard !loadFailed else { return } // Never overwrite an unreadable existing library.
+        if usesSynchronousStorage { flushPersistence(); return }
+        pendingWrite?.cancel()
+        // Coalesce edits; copy-on-write snapshots are serialized off the UI actor.
+        pendingWrite = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let snapshot = self.snapshotForWrite()
+            let url = self.storageURL
+            let queue = self.writeQueue
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                queue.async {
+                    let error = Self.write(snapshot, to: url)
+                    if let error {
+                        Task { @MainActor [weak self] in self?.errorMessage = "无法保存曲库：\(error)" }
+                    }
+                    done.resume()
+                }
             }
-        } catch {
-            errorMessage = "无法保存曲库：\(error.localizedDescription)"
-            MemoryDiagnostics.log("persist failed: \(error)")
+        }
+    }
+
+    /// Drain pending snapshots at termination. Test stores also use this path.
+    public func flushPersistence() {
+        pendingWrite?.cancel()
+        guard !loadFailed else { return }
+        let snapshot = snapshotForWrite()
+        let url = storageURL
+        if let error = writeQueue.sync(execute: { Self.write(snapshot, to: url) }) {
+            errorMessage = "无法保存曲库：\(error)"
         }
     }
 }

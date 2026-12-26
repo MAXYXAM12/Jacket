@@ -38,6 +38,17 @@ public extension SpatialSettings {
         enabled && layout.usesHeadTracking && trackingEnabled && !manualYawEnabled &&
             trackerSource == .system && AppleCapabilities.headTracking
     }
+    /// Factory reset follows the selected mode, while retaining on/off and pose source.
+    func restoringModeDefaults() -> SpatialSettings {
+        var settings = layout == .adaptive ? Self.adaptiveReference : SpatialSettings()
+        settings.enabled = enabled
+        settings.layout = layout
+        settings.trackingEnabled = trackingEnabled
+        settings.manualYawEnabled = manualYawEnabled
+        settings.trackerSource = trackerSource
+        settings.normalize()
+        return settings
+    }
     static var adaptiveReference: SpatialSettings {
         var s = SpatialSettings()
         s.enabled = true

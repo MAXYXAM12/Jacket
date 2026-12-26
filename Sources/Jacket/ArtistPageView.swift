@@ -11,9 +11,7 @@ struct ArtistPageView: View {
     let showTrack: (Track) -> Void
 
     private var tracks: [Track] {
-        artist.tracks.map { snapshot in
-            library.tracks.first(where: { $0.id == snapshot.id }) ?? snapshot
-        }
+        artistGroup(named: artist.name, in: library.tracks)?.tracks ?? []
     }
 
     private var albumCount: Int {

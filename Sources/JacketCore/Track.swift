@@ -77,16 +77,23 @@ public struct Track: Identifiable, Hashable, Sendable {
         albumArtist.isEmpty ? artist : albumArtist
     }
 
-    /// Compilation-safe album identity. Track artist and per-track album-artist
-    /// tags must not split one album into several library entries.
+    /// Album identity prefers the release folder over inconsistent compilation
+    /// tags. Explicit CD/Disc subfolders belong to their parent release.
     public var albumGroupingKey: String {
-        let normalizedAlbum = album
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        if normalizedAlbum.isEmpty || normalizedAlbum == "未知专辑" {
-            return "unknown⌁\(folderPath.lowercased())"
+        let title = album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var folder = url.deletingLastPathComponent()
+        let discFolder = folder.lastPathComponent.lowercased()
+        if discFolder.range(of: #"^(cd|disc|disk)[ _.-]*[0-9]+$"#, options: .regularExpression) != nil {
+            folder.deleteLastPathComponent()
         }
-        return normalizedAlbum
+        // Keep case-sensitive paths distinct, including on case-sensitive volumes.
+        return "\(title.count):\(title)\(folder.standardizedFileURL.path)"
+    }
+
+    public var artistNames: [String] {
+        let names = [displayAlbumArtist, artist].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var seen = Set<String>()
+        return names.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
 
     public var sourceQuality: String {

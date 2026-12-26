@@ -84,6 +84,7 @@ struct ContentView: View {
             $0.title.localizedCaseInsensitiveContains(query)
                 || $0.artist.localizedCaseInsensitiveContains(query)
                 || $0.album.localizedCaseInsensitiveContains(query)
+                || $0.albumArtist.localizedCaseInsensitiveContains(query)
                 || $0.folderPath.localizedCaseInsensitiveContains(query)
         }
     }

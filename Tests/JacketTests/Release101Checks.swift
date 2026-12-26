@@ -32,7 +32,16 @@ func checkRelease101() throws {
     let a = SpatialRenderer.response(0.2,dt:1.0/60)
     let b = SpatialRenderer.response(0.2,dt:1.0/30)
     try expect(abs((1-a)*(1-a)-(1-b))<1e-6, "time-dependent interpolation")
-    print("PASS  continuous landmark ramp, fallback limit, 30/60 Hz response")
+    try expect(SpatialRenderer.motionResponse(0.2, angularError:0.1) == 0.2, "stationary jitter")
+    try expect(SpatialRenderer.motionResponse(0.2, angularError:7) == 0.65, "moving head lag")
+    try expect(SpatialRenderer.motionResponse(0, angularError:50) == 0, "freeze")
+    var reset = SpatialSettings.adaptiveReference
+    reset.next.midSend = 0.1
+    reset.sideAzimuthDeg = 55
+    reset.trackingEnabled = true
+    let defaults = reset.restoringModeDefaults()
+    try expect(defaults.sideAzimuthDeg == 30 && defaults.next.midSend == 0.7 && defaults.trackingEnabled, "adaptive reset")
+    print("PASS  continuous landmark ramp, motion-adaptive smoothing, factory defaults, 30/60 Hz response")
     try expect(StereoCovariance(ll:1,rr:1,crossReal:1).centerWeight==1, "center")
     try expect(StereoCovariance(ll:1,rr:0).centerWeight==0, "hard pan")
     try expect(StereoCovariance(ll:1,rr:1,crossReal:-1).centerWeight==0, "inverted")

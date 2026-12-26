@@ -11,7 +11,7 @@ import Darwin
 public final class SpatialRenderer {
 
     private let engine: AVAudioEngine
-    private let environment = AVAudioEnvironmentNode()
+    private var environment: AVAudioEnvironmentNode?
     private let centerPlayer = AVAudioPlayerNode()
     private let leftPlayer = AVAudioPlayerNode()
     private let rightPlayer = AVAudioPlayerNode()
@@ -51,7 +51,6 @@ public final class SpatialRenderer {
 
     public init(engine: AVAudioEngine) {
         self.engine = engine
-        engine.attach(environment)
         for node in [centerPlayer, leftPlayer, rightPlayer, bedPlayer] as [AVAudioNode] {
             engine.attach(node)
         }
@@ -60,15 +59,6 @@ public final class SpatialRenderer {
             player.reverbBlend = 0
             player.volume = 1
         }
-        environment.outputType = .headphones
-        environment.renderingAlgorithm = .HRTFHQ
-        if #available(macOS 15.0, *) {
-            environment.isListenerHeadTrackingEnabled = false
-        }
-        environment.reverbParameters.enable = false
-        environment.volume = 1
-        environment.outputVolume = 1
-        environment.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: 0, pitch: 0, roll: 0)
         currentSettings = SpatialSettings()
     }
 
@@ -92,19 +82,36 @@ public final class SpatialRenderer {
         disconnect()
         connectedLayout = layout
         defer { if !isConnected { disconnect() } }
-        if layout != .crossfeed {
-            if currentSettings.outputLimiter && !currentSettings.usesPhase {
-                guard AppleCapabilities.limiter else {
-                    throw AudioPipelineError.conversionFailed("找不到 Apple Peak Limiter，请在空间设置中关闭限幅。")
-                }
-                let effect = AVAudioUnitEffect(audioComponentDescription:AppleCapabilities.limiterComponent)
-                limiter = effect
-                engine.attach(effect)
-                try link(environment,effect,outputFormat)
-                try link(effect,engine.mainMixerNode,outputFormat)
-            } else {
-                try link(environment,engine.mainMixerNode,outputFormat)
+        if layout == .crossfeed {
+            bedPlayer.sourceMode = .bypass
+            try link(bedPlayer, engine.mainMixerNode, outputFormat)
+            isConnected = true
+            apply(currentSettings)
+            return
+        }
+        guard AppleCapabilities.spatialMixer else {
+            throw AudioPipelineError.conversionFailed("当前系统环境未提供 Apple 空间混音组件。可选择立体声直通或 Crossfeed。")
+        }
+        if environment == nil {
+            let node = AVAudioEnvironmentNode()
+            engine.attach(node)
+            node.reverbParameters.enable = false
+            node.volume = 1
+            node.outputVolume = 1
+            environment = node
+        }
+        guard let environment else { throw AudioPipelineError.invalidSource }
+        if currentSettings.outputLimiter && !currentSettings.usesPhase {
+            guard AppleCapabilities.limiter else {
+                throw AudioPipelineError.conversionFailed("找不到 Apple Peak Limiter，请在空间设置中关闭限幅。")
             }
+            let effect = AVAudioUnitEffect(audioComponentDescription:AppleCapabilities.limiterComponent)
+            limiter = effect
+            engine.attach(effect)
+            try link(environment,effect,outputFormat)
+            try link(effect,engine.mainMixerNode,outputFormat)
+        } else {
+            try link(environment,engine.mainMixerNode,outputFormat)
         }
 
         environment.outputType = .headphones
@@ -130,10 +137,6 @@ public final class SpatialRenderer {
             extraNodes.append(node)
             try point(node)
             return node
-        }
-        if layout == .crossfeed {
-            bedPlayer.sourceMode = .bypass
-            try link(bedPlayer,engine.mainMixerNode,outputFormat)
         }
         if layout.hasPointSources {
             if layout == .msThree { try point(centerPlayer) }
@@ -178,7 +181,7 @@ public final class SpatialRenderer {
             player.stop()
             engine.disconnectNodeOutput(player)
         }
-        engine.disconnectNodeOutput(environment)
+        if let environment { engine.disconnectNodeOutput(environment) }
         if let limiter {
             engine.disconnectNodeOutput(limiter)
             engine.detach(limiter)
@@ -199,7 +202,7 @@ public final class SpatialRenderer {
     public func apply(_ settings: SpatialSettings) {
         currentSettings = settings
         if #available(macOS 15, *) {
-            environment.isListenerHeadTrackingEnabled = settings.nativeTracking && phase == nil
+            environment?.isListenerHeadTrackingEnabled = settings.nativeTracking && phase == nil
         }
         phase?.apply(settings)
         if !settings.next.translation || !settings.trackingEnabled || settings.manualYawEnabled || settings.trackerSource != .visionCamera {
@@ -238,7 +241,7 @@ public final class SpatialRenderer {
     }
 
     private func applyDistance(_ s: SpatialSettings) {
-        let params = environment.distanceAttenuationParameters
+        guard let params = environment?.distanceAttenuationParameters else { return }
         params.distanceAttenuationModel = .inverse
         params.referenceDistance = Float(s.distanceReferenceMeters)
         params.rolloffFactor = Float(s.distanceRolloffFactor)
@@ -248,7 +251,7 @@ public final class SpatialRenderer {
         // AV fallback for PHASE uses a single Apple preset. Never combine
         // the precomputed Jacket room with an additional wet path.
         let enabled = s.effectiveRoomEnabled && (s.next.room != .jacket || s.usesPhase)
-        let reverb = environment.reverbParameters
+        guard let reverb = environment?.reverbParameters else { return }
         if enabled && lastPreset != s.erPreset {
             reverb.loadFactoryReverbPreset(s.erPreset.nativePreset)
             lastPreset = s.erPreset
@@ -274,7 +277,7 @@ public final class SpatialRenderer {
         let rayGain = currentSettings.sideReverbBlend * pow(10, currentSettings.earlyLevelDb / 20)
         let extra = rays.reduce(0.0) { $0 + $1.path.gain * rayGain }
         let gain = volume * headroomGain / Float(1 + extra)
-        environment.outputVolume = gain
+        environment?.outputVolume = gain
         phase?.setGain(gain)
         phase?.audition(adaptiveAudition)
         let adaptive = connectedLayout == .adaptive
@@ -497,17 +500,30 @@ public final class SpatialRenderer {
     private func advance(_ target: SIMD3<Float>, now: Double, position: SIMD3<Float>) {
         let dt = lastPoseTime.map { now - $0 } ?? 1/60
         lastPoseTime = now
-        let factor = hasListenerState ? Self.response(currentSettings.smoothing, dt:dt) : 1
+        let delta = target - SIMD3(smoothedYaw, smoothedPitch, smoothedRoll)
+        let error = Double(max(abs(delta.x), max(abs(delta.y), abs(delta.z))))
+        let coefficient = Self.motionResponse(currentSettings.smoothing, angularError: error)
+        let factor = hasListenerState ? Self.response(coefficient, dt:dt) : 1
         hasListenerState = true
         smoothedYaw += factor * (target.x-smoothedYaw)
         smoothedPitch += factor * (target.y-smoothedPitch)
         smoothedRoll += factor * (target.z-smoothedRoll)
+        guard let environment else { return }
         let old = environment.listenerPosition
         let p = SIMD3(old.x,old.y,old.z)
         let updated = p + (position-p)*factor
         if updated != p { environment.listenerPosition = AVAudio3DPoint(x:updated.x,y:updated.y,z:updated.z) }
         environment.listenerAngularOrientation = listenerOrientation
         phase?.pose(listenerOrientation,environment.listenerPosition)
+    }
+
+    /// Retain nearly stationary jitter suppression but reduce cascaded lag
+    /// during intentional turns. A zero/one slider still means frozen/direct.
+    public nonisolated static func motionResponse(_ base: Double, angularError: Double) -> Double {
+        let c = min(1, max(0, base))
+        guard c > 0 && c < 1 else { return c }
+        let x = min(1, max(0, (angularError - 0.5) / 5.5))
+        return c + (max(c, 0.65) - c) * x * x * (3 - 2 * x)
     }
 
     public nonisolated static func response(_ coefficient: Double, dt: Double) -> Float {
@@ -522,13 +538,14 @@ public final class SpatialRenderer {
         smoothedPitch = 0
         smoothedRoll = 0
         hasListenerState = true
-        environment.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: y, pitch: 0, roll: 0)
+        environment?.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: y, pitch: 0, roll: 0)
         setTranslation(.zero)
     }
 
     public func setTranslation(_ vector: SIMD3<Float>) {
-        environment.listenerPosition = AVAudio3DPoint(x:vector.x,y:vector.y,z:vector.z)
-        phase?.pose(listenerOrientation,environment.listenerPosition)
+        let position = AVAudio3DPoint(x:vector.x,y:vector.y,z:vector.z)
+        environment?.listenerPosition = position
+        phase?.pose(listenerOrientation,position)
     }
 
     public func resetListener() {
@@ -539,7 +556,7 @@ public final class SpatialRenderer {
         hasListenerState = false
         lastPoseTime = nil
         setTranslation(.zero)
-        environment.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: 0, pitch: 0, roll: 0)
+        environment?.listenerAngularOrientation = AVAudio3DAngularOrientation(yaw: 0, pitch: 0, roll: 0)
     }
 
     private func clamp(_ v: Float, _ limit: Float) -> Float {
@@ -555,7 +572,7 @@ public final class SpatialRenderer {
     // MARK: - 诊断
 
     public var debugSummary: String {
-        let orient = environment.listenerAngularOrientation
+        let orient = environment?.listenerAngularOrientation ?? listenerOrientation
         return String(
             format: "layout=%@ connected=%@ yaw=%.1f pitch=%.1f roll=%.1f",
             connectedLayout?.rawValue ?? "-",

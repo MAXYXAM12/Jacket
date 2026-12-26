@@ -77,8 +77,8 @@ public enum PrimaryAmbientAudition: String, CaseIterable, Identifiable, Sendable
     public var title: String {
         switch self {
         case .combined: return "完整"
-        case .primary: return "仅 Primary"
-        case .ambient: return "仅 Ambient"
+        case .primary: return "前方声源"
+        case .ambient: return "环境发送"
         }
     }
 }

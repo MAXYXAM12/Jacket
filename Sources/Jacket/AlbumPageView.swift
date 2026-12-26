@@ -11,9 +11,7 @@ struct AlbumPageView: View {
     let showTrack: (Track) -> Void
 
     private var tracks: [Track] {
-        let live = album.tracks.map { snapshot in
-            library.tracks.first(where: { $0.id == snapshot.id }) ?? snapshot
-        }
+        let live = library.tracks.filter { $0.albumGroupingKey == album.id }
         return live.sorted { lhs, rhs in
             let leftDisc = lhs.discNumber ?? 1
             let rightDisc = rhs.discNumber ?? 1

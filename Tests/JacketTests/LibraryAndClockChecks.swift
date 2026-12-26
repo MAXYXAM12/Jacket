@@ -38,16 +38,44 @@ func checkLibrarySources() async throws {
     try fm.moveItem(at:offline,to:b)
     await store.rescanFolders()
     try expect(store.incompleteFolders.isEmpty, "reconnect")
+    // Same-volume rename must retain the persistent track identity and history.
+    let renamed = b.appendingPathComponent("renamed.wav")
+    try fm.moveItem(at:sibling,to:renamed)
+    await store.rescanFolders()
+    let moved = try require(store.tracks.first { $0.path == renamed.path }, "renamed file not indexed")
+    try expect(moved.id == song.id && moved.isFavorite && store.playCount(for:moved) == 1,"rename lost identity")
+    try fm.moveItem(at:renamed,to:sibling)
+    await store.rescanFolders()
+    let session = PlayEvent(trackID:song.id,seconds:12)
+    store.recordSession(session)
+    var later = session
+    later.seconds = 20
+    store.recordSession(later)
+    store.recordSession(later)
+    try expect(store.playCount(for:song) == 2 && store.playEvents.filter { $0.id == session.id }.count == 1,
+               "pause/resume inflated play count")
+    try expect(store.playEvents.first { $0.id == session.id }?.seconds == 20, "session duration")
+    store.flushPersistence()
     let reloaded = LibraryStore(storageURL:db)
     reloaded.removeFolder(a.path)
     try expect(Set(reloaded.tracks.map(\.path)) == Set([single.path,nested.path,sibling.path]), "overlap deletion")
-    try expect(reloaded.tracks.contains { $0.id == song.id && $0.isFavorite } && reloaded.playCount(for:song) == 1, "lost history")
+    try expect(reloaded.tracks.contains { $0.id == song.id && $0.isFavorite } && reloaded.playCount(for:song) == 2, "lost history")
     try fm.removeItem(at:nested)
     await reloaded.rescanFolders()
     try expect(reloaded.tracks.count == 2 && fm.fileExists(atPath:single.path), "online deletion")
     reloaded.removeSingle(single.path)
     try expect(reloaded.tracks.count == 1 && fm.fileExists(atPath:single.path), "single removal")
-    print("PASS  library queue, mixed selection, nested roots, offline recovery, persistence and removal")
+    // Explicitly indexed single-file updates must be rescanned even without a folder source.
+    let singles = LibraryStore(storageURL:temp.appendingPathComponent("Singles.json"))
+    await singles.importFiles([sibling])
+    let oldID = try require(singles.tracks.first, "single").id
+    let file = try makeTestFile(rate:48000,seconds:0.2)
+    defer { try? fm.removeItem(at:file) }
+    try fm.removeItem(at:sibling)
+    try fm.copyItem(at:file,to:sibling)
+    await singles.rescanFolders()
+    try expect(singles.tracks.first?.id == oldID && singles.tracks.first?.sampleRate == 48000,"single refresh id=\(String(describing: singles.tracks.first?.id)) rate=\(String(describing: singles.tracks.first?.sampleRate)) status=\(singles.statusMessage ?? "-")")
+    print("PASS  library queue, nested roots, offline recovery, rename identity, sessions, single-file refresh and persistence")
 }
 
 func checkClockConversion() throws {

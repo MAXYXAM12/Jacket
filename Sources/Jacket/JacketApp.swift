@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // setting on the SwiftUI scenes; lyrics independently use dark chrome.
         NSApp.appearance = nil
 
+        #if DEBUG
         // Diagnostic hook: `JACKET_UI=settings` opens the settings window on
         // launch so layout can be captured without driving the menu bar.
         if ProcessInfo.processInfo.environment["JACKET_UI"] == "settings" {
@@ -273,8 +274,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // chain has to be live, a track has to be playing) are driven by
         // trigger files polled at runtime instead of at launch.
         startDiagnosticWatcher(supportDirectory)
+        #endif
     }
 
+    #if DEBUG
     // MARK: - Runtime diagnostic triggers
 
     private var diagnosticTimer: Timer?
@@ -328,6 +331,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    #endif
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
@@ -345,7 +350,7 @@ enum JacketLauncher {
             Task {
                 let report = await AppleWorker.measure()
                 print(report)
-                exit(report.hasPrefix("Apple 双耳脉冲响应") ? 0 : 1)
+                exit(report.contains("有效测量：72/72") ? 0 : 1)
             }
             dispatchMain()
         }
@@ -379,8 +384,10 @@ struct JacketApp: App {
                 .environmentObject(appleMusicRuntime)
                 .frame(minWidth: 1080, minHeight: 720)
                 .preferredColorScheme(preferredAppearance)
+                .onAppear { playback.player.onListeningSession = { [weak store = library] event in store?.recordSession(event) } }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     playback.stop()
+                    library.flushPersistence()
                     appleMusicDownloader.shutdown()
                     appleMusicRuntime.shutdown()
                     WebAudioBridge.shared.stop()
@@ -388,6 +395,7 @@ struct JacketApp: App {
                 .task {
                     // Diagnostic only: `JACKET_STRESS=1` clicks through the five
                     // longest tracks to exercise cancellation and buffer reuse.
+                    #if DEBUG
                     guard MemoryDiagnostics.stressEnabled else { return }
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
                     let longest = library.tracks
@@ -399,6 +407,7 @@ struct JacketApp: App {
                         try? await Task.sleep(nanoseconds: 1_800_000_000)
                     }
                     MemoryDiagnostics.log("stress done")
+                    #endif
                 }
         }
         // Native title bar gives macOS 27 its current traffic-light treatment

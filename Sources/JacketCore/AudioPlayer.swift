@@ -59,7 +59,36 @@ final class PrepareCancellation: @unchecked Sendable {
 @MainActor
 public final class AudioPlayer: ObservableObject {
     @Published public private(set) var currentTrack: Track?
-    @Published public private(set) var isPlaying = false
+    @Published public private(set) var isPlaying = false {
+        didSet {
+            guard oldValue != isPlaying else { return }
+            if isPlaying { beginListening() } else { flushListening(pausing: true) }
+        }
+    }
+    public var onListeningSession: ((PlayEvent) -> Void)?
+    private var listeningEvent: PlayEvent?
+    private var listeningBegan: Double?
+    private var lastListeningFlush: Double = 0
+
+    private func beginListening() {
+        guard let track = currentTrack else { return }
+        if listeningEvent?.trackID != track.id || listeningEvent == nil {
+            listeningEvent = PlayEvent(trackID: track.id)
+            if let event = listeningEvent { onListeningSession?(event) }
+        }
+        listeningBegan = ProcessInfo.processInfo.systemUptime
+        lastListeningFlush = listeningBegan ?? 0
+    }
+
+    private func flushListening(pausing: Bool) {
+        guard var event = listeningEvent, let began = listeningBegan else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        event.seconds += max(0, now - began)
+        listeningEvent = event
+        listeningBegan = pausing ? nil : now
+        lastListeningFlush = now
+        onListeningSession?(event)
+    }
     @Published public private(set) var isLoading = false
     @Published public private(set) var currentTime: Double = 0
     @Published public private(set) var duration: Double = 0
@@ -443,6 +472,7 @@ public final class AudioPlayer: ObservableObject {
             do {
                 if let audio = prepared, !engine.isRunning || currentTime >= duration - 0.05 {
                     let offset = currentTime >= duration - 0.05 ? 0 : currentTime
+                    if offset == 0 && currentTime >= duration - 0.05 { listeningEvent = nil }
                     try schedule(audio, offset: offset, autoplay: true)
                 } else {
                     if !engine.isRunning {
@@ -562,6 +592,7 @@ public final class AudioPlayer: ObservableObject {
         stopTrackers()
         updateSpatialStatusText()
         isPlaying = false
+        listeningEvent = nil; listeningBegan = nil
         if engine.isRunning {
             engine.stop()
         }
@@ -917,7 +948,7 @@ public final class AudioPlayer: ObservableObject {
         return true
     }
 
-    private func loadCurrent(autoplay: Bool, resumeAt: Double = 0) {
+    private func loadCurrent(autoplay: Bool, resumeAt: Double = 0, preservingSession: Bool = false) {
         guard playlist.indices.contains(playlistIndex) else { return }
         let track = playlist[playlistIndex]
         MemoryDiagnostics.log(String(
@@ -939,6 +970,7 @@ public final class AudioPlayer: ObservableObject {
         let token = loadToken
         stopTransport()
         isPlaying = false
+        if !preservingSession { listeningEvent = nil; listeningBegan = nil }
         isLoading = true
         currentTrack = track
         prepared = nil
@@ -1556,6 +1588,7 @@ public final class AudioPlayer: ObservableObject {
 
     private func tick() {
         updateTime()
+        if isPlaying && ProcessInfo.processInfo.systemUptime - lastListeningFlush >= 30 { flushListening(pausing: false) }
         tickCount += 1
         if tickCount % 5 == 0 {
             updateSpatialStatusText()
@@ -1650,12 +1683,12 @@ public final class AudioPlayer: ObservableObject {
         if isLoading {
             // Supersede an in-flight preparation with its intended play/pause
             // state and offset; never schedule stale spatial buffers.
-            loadCurrent(autoplay: pendingAutoplay, resumeAt: pendingStartOffset)
+            loadCurrent(autoplay: pendingAutoplay, resumeAt: pendingStartOffset, preservingSession: true)
             return
         }
         guard prepared != nil else { return }
         if isPlaying { updateTime() }
-        loadCurrent(autoplay: isPlaying, resumeAt: currentTime)
+        loadCurrent(autoplay: isPlaying, resumeAt: currentTime, preservingSession: true)
     }
 
     /// 校准当前头位为正前方（yaw = 0）。

@@ -36,7 +36,7 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings �
 | Stereo Bed | Render the whole stereo mix as a sound field and hear how its orientation changes as you turn your head. |
 | Adaptive Enhancement | Estimate foreground and ambience, then control how much ambience reaches the sides and rear. |
 
-**Primary–Ambient decomposition** (P/A) estimates two components from a stereo mix. It cannot uniquely recover the original tracks or room. Solo each component to check whether vocals or drum hits have moved into the ambience. Experimental windowed analysis can shorten the wait for playback while still caching the full track.
+**Primary–Ambient decomposition** (P/A) estimates two components from a stereo mix. It cannot uniquely recover the original tracks or room. Solo the front-source or ambience-send path to check whether vocals or drum hits have moved into the ambience (these are not raw stems). Experimental windowed analysis can shorten the wait for playback while still caching the full track. With instrument guidance enabled, all intervals use the same activity timeline, so a cold start may wait for analysis.
 
 **Binaural rendering** turns virtual sources into left and right ear signals. Choose Apple Auto or HRTF HQ. Virtual Speakers and Adaptive Enhancement also support PHASE, which uses the system default output.
 
@@ -69,7 +69,7 @@ With Jacket FIR, adjust the passband, stopband attenuation and phase, then inspe
 
 ## Permissions and privacy
 
-Jacket processes camera frames and captured system audio in local memory without saving or uploading the raw data. The optional online music download environment mounts your home directory and uses some external components without pinned versions. Read the [privacy policy](PRIVACY.md) and [security notes](SECURITY.md) before enabling it.
+Jacket processes camera frames locally in memory without saving or uploading them. Web playback uses the macOS system output; web DSP is suspended until its process scope can be isolated reliably. The optional online music download environment mounts your home directory and uses some external components without pinned versions. Read the [privacy policy](PRIVACY.md) and [security notes](SECURITY.md) before enabling it.
 
 ## Build from source
 

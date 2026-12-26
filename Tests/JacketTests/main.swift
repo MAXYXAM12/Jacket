@@ -778,6 +778,14 @@ func checkCompilationAlbumGrouping() throws {
     let grouped = Dictionary(grouping: [first, second], by: \.albumGroupingKey)
     try expect(grouped.count == 1, "同一专辑被不同曲目艺术家拆成了多张专辑")
     try expect(grouped.values.first?.count == 2, "同一专辑的曲目未归入同一组")
+    var other = second
+    other.path = "/tmp/another-release/track.flac"
+    try expect(first.albumGroupingKey != other.albumGroupingKey, "same-title releases merged")
+    other.path = "/tmp/compilation/CD 2/track.flac"
+    try expect(first.albumGroupingKey == other.albumGroupingKey, "disc folder split")
+    try expect(first.artistNames == ["Artist A"], "duplicate artist names")
+    other.artist = "Guest"
+    try expect(other.artistNames.count == 2, "guest missing")
 }
 
 func checkOutputDetection() throws -> OutputDeviceInfo {
@@ -1107,52 +1115,6 @@ if CommandLine.arguments.contains("--spatial-live") {
     }
 }
 
-do {
-    try checkSineAnalysis()
-    print("PASS  正弦波峰值与波形分析")
-    try checkPeakProtection()
-    print("PASS  峰值保护与 Float64 预衰减")
-    try checkPipelineConversion()
-    print("PASS  Int16 → 88.2 kHz Float32 转换（44.1k 源 2 倍升频）")
-    try checkPolyphaseFilters()
-    try checkFilterDesign()
-    print("PASS  参数化 Kaiser 设计与实际系数响应验证")
-    try checkStreamingRenderer()
-    print("PASS  分块流式渲染与整曲参考等价")
-    try checkDecoderEOFHandling()
-    print("PASS  解码 EOF 判定 · 容器补白截断不再中断播放")
-    try checkPlaybackChainOrder()
-    print("PASS  Float64 链路顺序 · 峰值监测 · 可选静态增益 · 单次 Float32 转换")
-    try checkAdvancedDesign()
-    try checkSRCAlignment()
-    print("PASS  Equiripple 设计与混合/最小相位")
-    try checkLoudness()
-    try checkCompilationAlbumGrouping()
-    print("PASS  合辑按专辑名归组，不按曲目艺术家拆分")
-    let dspOnly = CommandLine.arguments.contains("--dsp-only")
-    try checkSpatialAudio(includeHRTF: !dspOnly)
-    try checkSpatialUpgrade()
-    try checkAdaptiveSettings()
-    try checkProgressive()
-    try checkWindowedPreparation()
-    if dspOnly {
-        print("PASS  DSP-only checks (不访问 HRTF 组件、硬件音量或 Hog Mode)")
-        exit(0)
-    }
-    let outputInfo = try checkOutputDetection()
-    print("PASS  输出设备与物理格式检测 · \(outputInfo.name) · \(String(format: "%.1f kHz", outputInfo.sampleRate / 1000)) · \(outputInfo.physicalFormatName)")
-    try checkHardwareVolume()
-    var total = 15
-    if CommandLine.arguments.contains("--hog") {
-        try checkHogAcquireAndRelease()
-        total += 1
-        print("PASS  Hog Mode 获取与释放")
-    }
-    print("JacketCore: \(total)/\(total) checks passed")
-} catch {
-    FileHandle.standardError.write(Data("FAIL  \(error.localizedDescription)\n".utf8))
-    exit(1)
-}
 
 if CommandLine.arguments.contains("--output") {
     let code = MainActor.assumeIsolated { runOutputVerification() }
@@ -1298,8 +1260,9 @@ if CommandLine.arguments.contains("--matchtest") {
 }
 
 if CommandLine.arguments.contains("--webdsp") {
-    print(WebAudioBridge.runOfflineDSPCheck(), terminator: "")
-    exit(0)
+    let report = WebAudioBridge.runOfflineDSPCheck()
+    print(report, terminator: "")
+    exit(report.contains("PASS=YES") ? 0 : 1)
 }
 
 if let flag = CommandLine.arguments.firstIndex(of: "--webfreq") {
@@ -1367,12 +1330,62 @@ if CommandLine.arguments.contains("--lrcself") {
     [00:33.20][00:45.00]Repeated line
     """
     let lines = LyricsStore.parse(text)
-    let ok = lines.count == 3
+    let ok = lines.count == 4
         && abs(lines[0].time - 0) < 0.01
         && abs(lines[1].time - 12.5) < 0.01
         && lines[2].text == "Repeated line"
+        && lines[3].time == 45
+        && LyricsStore.parse("\u{FEFF}[00:02.00][00:04.00]Same\r\n[offset:+500]\r\n[00:06.00]Tail").map(\.time) == [2.5, 4.5, 6.5]
+        && LyricsStore.parse("[offset:-900]\n[00:00.10]A\n[00:00.20]B").map(\.time) == [0, 0]
     print("LRC lines=\(lines.count) third=\(lines.last?.text ?? "-") PASS=\(ok ? "YES" : "NO")")
     exit(ok ? 0 : 1)
+}
+
+do {
+    try checkSineAnalysis()
+    print("PASS  正弦波峰值与波形分析")
+    try checkPeakProtection()
+    print("PASS  峰值保护与 Float64 预衰减")
+    try checkPipelineConversion()
+    print("PASS  Int16 → 88.2 kHz Float32 转换（44.1k 源 2 倍升频）")
+    try checkPolyphaseFilters()
+    try checkFilterDesign()
+    print("PASS  参数化 Kaiser 设计与实际系数响应验证")
+    try checkStreamingRenderer()
+    print("PASS  分块流式渲染与整曲参考等价")
+    try checkDecoderEOFHandling()
+    print("PASS  解码 EOF 判定 · 容器补白截断不再中断播放")
+    try checkPlaybackChainOrder()
+    print("PASS  Float64 链路顺序 · 峰值监测 · 可选静态增益 · 单次 Float32 转换")
+    try checkAdvancedDesign()
+    try checkSRCAlignment()
+    print("PASS  Equiripple 设计与混合/最小相位")
+    try checkLoudness()
+    try checkCompilationAlbumGrouping()
+    print("PASS  合辑按专辑名归组，不按曲目艺术家拆分")
+    let dspOnly = !CommandLine.arguments.contains("--hardware") && !CommandLine.arguments.contains("--hog")
+    try checkSpatialAudio(includeHRTF: !dspOnly)
+    try checkSpatialUpgrade()
+    try checkAdaptiveSettings()
+    try checkProgressive()
+    try checkWindowedPreparation()
+    if dspOnly {
+        print("PASS  DSP-only checks (不访问 HRTF 组件、硬件音量或 Hog Mode)")
+        exit(0)
+    }
+    let outputInfo = try checkOutputDetection()
+    print("PASS  输出设备与物理格式检测 · \(outputInfo.name) · \(String(format: "%.1f kHz", outputInfo.sampleRate / 1000)) · \(outputInfo.physicalFormatName)")
+    try checkHardwareVolume()
+    var total = 15
+    if CommandLine.arguments.contains("--hog") {
+        try checkHogAcquireAndRelease()
+        total += 1
+        print("PASS  Hog Mode 获取与释放")
+    }
+    print("JacketCore: \(total)/\(total) checks passed")
+} catch {
+    FileHandle.standardError.write(Data("FAIL  \(error.localizedDescription)\n".utf8))
+    exit(1)
 }
 
 /// Loads one file through the exact playback preparation path so format

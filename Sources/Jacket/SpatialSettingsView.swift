@@ -148,17 +148,11 @@ struct SpatialSettingsView: View {
         }
         .confirmationDialog("恢复空间音频默认参数？", isPresented: $confirmReset) {
             Button("恢复默认参数", role: .destructive) {
-                let old = draft
-                var reset = SpatialSettings()
-                reset.enabled = old.enabled; reset.layout = old.layout
-                reset.trackingEnabled = old.trackingEnabled
-                reset.manualYawEnabled = old.manualYawEnabled
-                reset.trackerSource = old.trackerSource
-                draft = reset
+                draft = draft.restoringModeDefaults()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("恢复共享的渲染、房间与追踪调节参数；保留空间音频开关、渲染模式与追踪方式。需点击应用后生效。")
+            Text("恢复当前方案的推荐渲染、房间与追踪调节参数；保留空间音频开关、渲染模式与追踪方式。需点击应用后生效。")
         }
     }
 
@@ -210,7 +204,7 @@ struct SpatialSettingsView: View {
                 }
                 if player.spatialSettings.enabled && player.spatialSettings.layout == .adaptive &&
                     player.spatialSettings.adaptiveAmbientBlend > 0 {
-                    Picker("独听已应用的分量",selection:$player.primaryAmbientAudition) {
+                    Picker("独听渲染路径",selection:$player.primaryAmbientAudition) {
                         ForEach(PrimaryAmbientAudition.allCases) { item in Text(item.title).tag(item) }
                     }.pickerStyle(.segmented)
                 }
@@ -360,7 +354,7 @@ struct SpatialSettingsView: View {
                     if draft.usesPhase || player.peakProtection || player.normalizationEnabled {
                         Text("流式分析需要 HRTF HQ 或 Auto，并关闭整曲静态余量和响度归一化。").font(.caption).foregroundStyle(.secondary)
                     } else if draft.streamingAnalysis {
-                        Text("边解码边分解，保留完整播放缓冲。局部统计会影响声场，首批不等待乐器分析。").font(.caption).foregroundStyle(.secondary)
+                        Text("边解码边分解，保留完整播放缓冲。局部统计会影响声场。乐器辅助开启时首批等待活动曲线确定。").font(.caption).foregroundStyle(.secondary)
                     }
                     if draft.next.refine && !plan.streaming {
                         if !draft.usesPhase && !player.peakProtection {
@@ -373,7 +367,7 @@ struct SpatialSettingsView: View {
                 }
                 Toggle("Apple Music Understanding 乐器辅助",isOn:binding(\.next.understand))
                     .disabled(!AppleCapabilities.music && !draft.next.understand)
-                Text(AppleCapabilities.music ? (plan.streaming ? "曲线就绪后平滑接入尚未发送的区间。已播放部分保持原样。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 和支持该框架的构建。")
+                Text(AppleCapabilities.music ? (plan.streaming ? "活动曲线与分解并行计算，整曲使用同一份曲线；首次可能需要等待。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 和支持该框架的构建。")
                     .font(.caption).foregroundStyle(.secondary)
                 if draft.primaryAmbientAlgorithm != .classic {
                     DisclosureGroup("算法参数",isExpanded:$showAlgorithm) {

@@ -31,6 +31,8 @@ struct HomeView: View {
     let navigate: (LibrarySection) -> Void
     let showTrack: (Track) -> Void
 
+    @ViewState private var showListeningStats = false
+
     private var albums: [AlbumGroup] {
         makeAlbums(from: tracks)
     }
@@ -81,6 +83,13 @@ struct HomeView: View {
                                 }
                             }
                         }
+                    }
+
+                    if !library.playEvents.isEmpty || !library.playCounts.isEmpty {
+                        DisclosureGroup("聆听统计", isExpanded: $showListeningStats) {
+                            if showListeningStats { listeningSection.padding(.top, 10) }
+                        }
+                        .font(.system(size: 13, weight: .semibold))
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -166,7 +175,7 @@ struct HomeView: View {
                 icon: "square.stack"
             ) { if let first = albums.first { openAlbum(first) } }
             HomeStat(
-                value: "\(Set(library.tracks.map(\.displayAlbumArtist)).count)",
+                value: "\(Set(library.tracks.flatMap(\.artistNames).map { $0.lowercased() }).count)",
                 label: "艺术家",
                 icon: "person.2"
             ) {
@@ -195,7 +204,7 @@ struct HomeView: View {
         let data = listening
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("听歌时长统计")
+                Text("聆听时长")
                     .font(.system(size: 19, weight: .bold))
                 Text(data.totalSeconds > 0
                      ? "最近 4 周 · \(formatDuration(data.totalSeconds))"
@@ -208,8 +217,7 @@ struct HomeView: View {
             recentWeeks(data)
             HStack(alignment: .top, spacing: 16) {
                 rankedPanel(title: "最常听的艺术家", items: Array(data.topArtists.prefix(4))) { item in
-                    guard let artist = makeArtists(from: library.tracks)
-                        .first(where: { $0.name == item.key }) else { return }
+                    guard let artist = artistGroup(named: item.key, in: library.tracks) else { return }
                     openArtist(artist)
                 }
                 rankedPanel(title: "最常听的专辑", items: Array(data.topAlbums.prefix(4))) { item in
@@ -222,12 +230,10 @@ struct HomeView: View {
 
     private func recentWeeks(_ data: ListeningStats) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Recent listening")
-                .font(.system(size: 12, weight: .semibold))
             HStack(spacing: 5) {
                 Text("").frame(width: 100)
-                ForEach(["M", "T", "W", "T", "F", "S", "S"], id: \.self) { day in
-                    Text(day)
+                ForEach(Array(data.recent.prefix(7))) { day in
+                    Text(day.day, format: .dateTime.weekday(.abbreviated))
                         .font(.system(size: 9, weight: .semibold))
                         .frame(maxWidth: .infinity)
                 }
@@ -427,7 +433,7 @@ func artistGroup(named name: String, in tracks: [Track]) -> ArtistGroup? {
     }
     let items = tracks.filter { matches($0.displayAlbumArtist) || matches($0.artist) }
     guard !items.isEmpty else { return nil }
-    return ArtistGroup(id: key, name: key, artworkID: items.compactMap(\.artworkID).first,
+    return ArtistGroup(id: key.lowercased(), name: key, artworkID: items.compactMap(\.artworkID).first,
                        tracks: items.sorted(by: artistTrackOrder))
 }
 
@@ -967,21 +973,22 @@ struct EmptyLibraryView: View {
 }
 
 func makeArtists(from tracks: [Track]) -> [ArtistGroup] {
-    Dictionary(grouping: tracks, by: \.displayAlbumArtist)
-        .map { name, artistTracks in
-            ArtistGroup(
-                id: name,
-                name: name,
-                artworkID: artistTracks.first(where: { $0.artworkID != nil })?.artworkID,
-                tracks: artistTracks.sorted(by: artistTrackOrder)
-            )
+    var groups: [String: (name: String, tracks: [Track])] = [:]
+    for track in tracks {
+        for name in track.artistNames {
+            let key = name.lowercased()
+            if groups[key] == nil { groups[key] = (name, []) }
+            groups[key]?.tracks.append(track)
         }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    return groups.map { key, group in
+        ArtistGroup(id: key, name: group.name, artworkID: group.tracks.compactMap(\.artworkID).first,
+                    tracks: group.tracks.sorted(by: artistTrackOrder))
+    }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 }
 
 func makeAlbums(from tracks: [Track]) -> [AlbumGroup] {
-    // Compilations frequently carry a different artist on every track. Album identity
-    // must therefore be independent of track artist and per-track album-artist tags.
+    // Release-folder-aware grouping preserves compilations and separates unrelated releases.
     Dictionary(grouping: tracks, by: \.albumGroupingKey)
         .map { key, tracks in
             let albumArtists = Set(tracks.compactMap { track in
@@ -989,8 +996,8 @@ func makeAlbums(from tracks: [Track]) -> [AlbumGroup] {
                 return value.isEmpty ? nil : value
             })
             let trackArtists = Set(tracks.map { $0.artist })
-            let displayArtist = albumArtists.sorted().first
-                ?? (trackArtists.count > 1 ? "多位艺术家" : tracks.first?.displayAlbumArtist ?? "未知艺术家")
+            let displayArtist = albumArtists.count == 1 ? albumArtists.first!
+                : (trackArtists.count > 1 || albumArtists.count > 1 ? "多位艺术家" : tracks.first?.displayAlbumArtist ?? "未知艺术家")
 
             return AlbumGroup(
                 id: key,
