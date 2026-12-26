@@ -3,9 +3,9 @@ name: macOS checks
 on:
   push:
     branches: [main, 'fix/**']
-    paths: ['Sources/**', 'Tests/**', 'Package.swift', '.github/workflows/macos-checks.yml']
+    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', '.github/workflows/publish-0.11.2.yml']
   pull_request:
-    paths: ['Sources/**', 'Tests/**', 'Package.swift', '.github/workflows/macos-checks.yml']
+    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', '.github/workflows/publish-0.11.2.yml']
 
 permissions:
   contents: read

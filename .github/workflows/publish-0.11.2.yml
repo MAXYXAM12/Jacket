@@ -1,0 +1,85 @@
+name: Publish Jacket 0.11.2
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.11.2.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: jacket-v0.11.2
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" = 0.11.2
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" = 52
+          zsh Scripts/package.sh --dmg
+          bin="$(swift build --disable-sandbox -c release -debug-info-format none --show-bin-path)"
+          "$bin/JacketChecks" --spatial-dsp
+          (cd dist && shasum -a 256 -c Jacket-0.11.2.dmg.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jacket-0.11.2-release
+          if-no-files-found: error
+          retention-days: 3
+          path: |
+            dist/Jacket-0.11.2.dmg
+            dist/Jacket-0.11.2.dmg.sha256
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Jacket-0.11.2-release
+          path: dist
+      - name: Verify uploaded assets and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v0.11.2
+          asset=Jacket-0.11.2.dmg
+          (cd dist && sha256sum -c "$asset.sha256")
+          cat > release-notes.md <<'NOTES'
+          Apple Silicon · macOS 14.2+ · Build 52
+
+          ### 中文
+          - 在空间音频的「房间」页，为 Jacket 引擎新增晚混响能量衰减图，分别显示设计 RT60 和从 T20 外推的 RT60。曲线是对内部混响网络的参考测量，不代表 Apple Reverb、PHASE 或耳机实测。
+          - 修复流式播放等待未准备好的跳转位置时，验证输出路径可能丢失自动续播意图的问题。
+
+          ### English
+          - Added a late-reverb energy decay plot for the Jacket room engine, with design RT60 and a T20-based estimate. This characterizes Jacket's internal network rather than Apple Reverb, PHASE, or headphone hardware.
+          - Fixed output-path verification clearing the intended resume state while streaming waits for an unprepared seek target.
+
+          The application is ad-hoc signed and not notarized.
+          NOTES
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          gh release create "$tag" "dist/$asset" "dist/$asset.sha256" \
+            --target "$GITHUB_SHA" --title "Jacket 0.11.2" --notes-file release-notes.md --draft
+          gh release download "$tag" --pattern "$asset" --pattern "$asset.sha256" --dir verified
+          cmp "dist/$asset.sha256" "verified/$asset.sha256"
+          (cd verified && sha256sum -c "$asset.sha256")
+          gh release edit "$tag" --draft=false --latest
