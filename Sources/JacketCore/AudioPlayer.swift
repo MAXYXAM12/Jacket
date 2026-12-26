@@ -1618,22 +1618,26 @@ public final class AudioPlayer: ObservableObject {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 5, repeating: 10)
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            let buffer = self.prepared?.buffer
-            let bufferMB = buffer.map {
-                Double($0.frameLength) * Double($0.format.channelCount) * 4 / 1024 / 1024
-            } ?? 0
-            MemoryDiagnostics.log(String(
-                format: "tick buffer=%.0f MB playing=%@ engine=%@ hog=%d track=%@",
-                bufferMB,
-                self.isPlaying ? "yes" : "no",
-                self.engine.isRunning ? "running" : "stopped",
-                self.hogModeEnabled ? 1 : 0,
-                self.currentTrack?.title ?? "-"
-            ))
+            self?.logMemoryTick()
         }
         memoryTimer = timer
         timer.resume()
+    }
+
+    private func logMemoryTick() {
+        var bufferMB: Double = 0
+        if let buffer = prepared?.buffer {
+            let samples = Double(buffer.frameLength) * Double(buffer.format.channelCount)
+            bufferMB = samples * 4.0 / 1048576.0
+        }
+        let playing = isPlaying ? "yes" : "no"
+        let state = engine.isRunning ? "running" : "stopped"
+        let hog: Int32 = hogModeEnabled ? 1 : 0
+        let title = currentTrack?.title ?? "-"
+        MemoryDiagnostics.log(String(
+            format: "tick buffer=%.0f MB playing=%@ engine=%@ hog=%d track=%@",
+            bufferMB, playing, state, hog, title
+        ))
     }
 
     private func tick() {

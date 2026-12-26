@@ -414,8 +414,14 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
     /// changes of estimator when the eyes or nose disappear at large yaw.
     public static func continuousYaw(nose: Double?, baseline: Double, fallback: Double?,
                                      previous: Double?, dt: Double) -> Double {
-        let estimate = nose.map { asin(min(0.95,max(-0.95,($0-baseline)*1.6))) * 180 / .pi }
-            ?? fallback ?? previous ?? 0
+        let estimate: Double
+        if let nose {
+            let offset: Double = (nose - baseline) * 1.6
+            let bounded: Double = min(0.95, max(-0.95, offset))
+            estimate = asin(bounded) * 180.0 / Double.pi
+        } else {
+            estimate = fallback ?? previous ?? 0
+        }
         guard let previous else { return estimate }
         let step = (nose == nil ? 120.0 : 420.0) * min(0.1,max(0.001,dt))
         return previous + min(step,max(-step,estimate-previous))

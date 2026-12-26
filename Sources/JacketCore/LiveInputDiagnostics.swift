@@ -18,12 +18,21 @@ public enum LiveInputDiagnostics {
         let unavailable=ring.read(count:3000,ratio:1)
         try require(unavailable==nil && ring.available==3000,"failed read is non-consuming")
         guard let pair=ring.read(count:1024,ratio:1) else { throw LiveInputError("Ring read") }
-        let exact=pair.0.indices.reduce(Float(0)) { max($0,abs(pair.0[$1]-data[2*$1]),abs(pair.1[$1]-data[2*$1+1])) }
+        var exact: Float = 0
+        for i in pair.0.indices {
+            let l = abs(pair.0[i] - data[2*i])
+            let r = abs(pair.1[i] - data[2*i+1])
+            exact = max(exact, max(l, r))
+        }
         try require(exact<1e-6,"unity-rate ring sample error \(exact)")
         guard let pair2=ring.read(count:1024,ratio:1.001) else { throw LiveInputError("Fractional ring read") }
-        let frac=pair2.0.indices.reduce(Double(0)) { error,i in
-            let x=sin(2*Double.pi*1000*(1024+Double(i)*1.001)/48000)
-            return max(error,abs(Double(pair2.0[i])-x),abs(Double(pair2.1[i])+x))
+        var frac: Double = 0
+        for i in pair2.0.indices {
+            let frame: Double = 1024.0 + Double(i) * 1.001
+            let x = sin(2.0 * Double.pi * 1000.0 * frame / 48000.0)
+            let l = abs(Double(pair2.0[i]) - x)
+            let r = abs(Double(pair2.1[i]) + x)
+            frac = max(frac, max(l, r))
         }
         try require(frac<0.001,"fractional clock correction \(frac)")
         let tooMuch=[Float](repeating:0,count:8194)
