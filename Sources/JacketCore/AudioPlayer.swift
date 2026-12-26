@@ -880,15 +880,21 @@ public final class AudioPlayer: ObservableObject {
     private func configureInitialOutputSelection() {
         let savedUID = UserDefaults.standard.string(forKey: "output.deviceUID")
         let realDevices = availableOutputDevices.filter { !$0.looksLikeCoreAudioAggregate }
-        let selected = realDevices.first(where: { $0.uid == savedUID })
-            ?? realDevices.first(where: { $0.looksLikeHeadphones })
-            ?? realDevices.first(where: { $0.isDefault })
-            ?? realDevices.first(where: { $0.looksLikeBuiltInSpeakers })
-            ?? realDevices.first
-            ?? availableOutputDevices.first(where: { $0.looksLikeHeadphones })
-            ?? availableOutputDevices.first(where: { $0.looksLikeBuiltInSpeakers })
-            ?? availableOutputDevices.first(where: { $0.isDefault })
-            ?? availableOutputDevices.first
+        // Infer each search independently so the compiler does not need to
+        // type-check all nine optional alternatives as a single expression.
+        let savedDevice = realDevices.first(where: { $0.uid == savedUID })
+        let realHeadphones = realDevices.first(where: { $0.looksLikeHeadphones })
+        let realDefault = realDevices.first(where: { $0.isDefault })
+        let realSpeakers = realDevices.first(where: { $0.looksLikeBuiltInSpeakers })
+        let realSelection = (savedDevice ?? realHeadphones) ?? (realDefault ?? realSpeakers)
+        let selectedRealDevice = realSelection ?? realDevices.first
+
+        let selected = selectedRealDevice ?? {
+            let headphones = availableOutputDevices.first(where: { $0.looksLikeHeadphones })
+            let speakers = availableOutputDevices.first(where: { $0.looksLikeBuiltInSpeakers })
+            let systemDefault = availableOutputDevices.first(where: { $0.isDefault })
+            return (headphones ?? speakers) ?? (systemDefault ?? availableOutputDevices.first)
+        }()
         selectedOutputDevice = selected
         selectedOutputUID = selected?.uid
     }
