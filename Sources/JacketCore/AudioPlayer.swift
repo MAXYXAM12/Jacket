@@ -611,6 +611,8 @@ public final class AudioPlayer: ObservableObject {
         }
         if isPlaying { updateTime() }
         let wasPlaying = isPlaying
+        // A progressive seek can be waiting with transport stopped but autoplay armed.
+        let resumeAutoplay = isLoading && waitFrame != nil ? pendingAutoplay : wasPlaying
         let resumeTime = currentTime
         let resumeAudio = prepared
         // Stop the node before touching the engine so no pending buffer can
@@ -812,8 +814,8 @@ public final class AudioPlayer: ObservableObject {
         // rescheduled with autoplay off, so verification never makes sound.
         if let resumeAudio {
             do {
-                try schedule(resumeAudio, offset: resumeTime, autoplay: wasPlaying)
-                if !wasPlaying { isPlaying = false }
+                try schedule(resumeAudio, offset: resumeTime, autoplay: resumeAutoplay)
+                if !resumeAutoplay { isPlaying = false }
             } catch {
                 isPlaying = false
                 errorMessage = "验证后无法恢复播放状态：\(error.localizedDescription)"
@@ -878,15 +880,21 @@ public final class AudioPlayer: ObservableObject {
     private func configureInitialOutputSelection() {
         let savedUID = UserDefaults.standard.string(forKey: "output.deviceUID")
         let realDevices = availableOutputDevices.filter { !$0.looksLikeCoreAudioAggregate }
-        let selected = realDevices.first(where: { $0.uid == savedUID })
-            ?? realDevices.first(where: { $0.looksLikeHeadphones })
-            ?? realDevices.first(where: { $0.isDefault })
-            ?? realDevices.first(where: { $0.looksLikeBuiltInSpeakers })
-            ?? realDevices.first
-            ?? availableOutputDevices.first(where: { $0.looksLikeHeadphones })
-            ?? availableOutputDevices.first(where: { $0.looksLikeBuiltInSpeakers })
-            ?? availableOutputDevices.first(where: { $0.isDefault })
-            ?? availableOutputDevices.first
+        // Infer each search independently so the compiler does not need to
+        // type-check all nine optional alternatives as a single expression.
+        let savedDevice = realDevices.first(where: { $0.uid == savedUID })
+        let realHeadphones = realDevices.first(where: { $0.looksLikeHeadphones })
+        let realDefault = realDevices.first(where: { $0.isDefault })
+        let realSpeakers = realDevices.first(where: { $0.looksLikeBuiltInSpeakers })
+        let realSelection = (savedDevice ?? realHeadphones) ?? (realDefault ?? realSpeakers)
+        let selectedRealDevice = realSelection ?? realDevices.first
+
+        let selected = selectedRealDevice ?? {
+            let headphones = availableOutputDevices.first(where: { $0.looksLikeHeadphones })
+            let speakers = availableOutputDevices.first(where: { $0.looksLikeBuiltInSpeakers })
+            let systemDefault = availableOutputDevices.first(where: { $0.isDefault })
+            return (headphones ?? speakers) ?? (systemDefault ?? availableOutputDevices.first)
+        }()
         selectedOutputDevice = selected
         selectedOutputUID = selected?.uid
     }

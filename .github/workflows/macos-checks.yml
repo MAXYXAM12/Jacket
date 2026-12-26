@@ -1,0 +1,23 @@
+name: macOS checks
+
+on:
+  push:
+    branches: [main, 'fix/**']
+    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', '.github/workflows/publish-0.11.2.yml']
+  pull_request:
+    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', '.github/workflows/publish-0.11.2.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  spatial-dsp:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift build -c release
+      - name: Run hardware-independent spatial DSP checks
+        run: swift run -c release --skip-build JacketChecks --spatial-dsp

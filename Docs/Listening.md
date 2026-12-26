@@ -67,3 +67,7 @@ bin="$(swift build --disable-sandbox -c release -debug-info-format none --show-b
 ```
 
 如果诊断返回 Spatial Mixer 不可用，则没有双耳测量数据。PHASE 管线定义能创建也无法证明真实设备播放正常。
+
+### 晚混响衰减预览
+
+在「空间音频 → 房间」启用房间并选择 Jacket 引擎。曲线来自当前草稿参数下 Jacket 晚混响网络的模拟脉冲响应（48 kHz 参考），纵轴为归一化剩余能量，横轴为时间。设计 RT60 是基础参数乘以房间尺度；T20 外推 RT60 则由 −5 至 −25 dB 区间的斜率估计，拟合不可靠时不显示数值。阻尼和多条延迟线会让估计与设计值不同。曲线不含早期反射、干声、瞬态保护或 HRTF；Apple Reverb 和 PHASE 不显示这条估计曲线。

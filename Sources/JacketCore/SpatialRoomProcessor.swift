@@ -74,6 +74,14 @@ public enum SpatialRoomProcessor {
             enabled = config.roomEnabled && send > 0
         }
 
+        fileprivate mutating func lateSample(_ source: Double) -> Double {
+            var late = 0.0
+            for comb in combs.indices { late += combs[comb].process(source) }
+            late /= Double(combs.count)
+            for pass in allpasses.indices { late = allpasses[pass].process(late) }
+            return late * lateGain
+        }
+
         public mutating func process(_ dry: Double) -> Double {
             guard enabled else { return dry }
             let magnitude = abs(dry)
@@ -87,16 +95,39 @@ public enum SpatialRoomProcessor {
                 early += driven[(index + driven.count - delays[tap]) % driven.count] * tapGains[tap]
             }
             index = (index + 1) % driven.count
-            var late = 0.0
-            for comb in combs.indices { late += combs[comb].process(source) }
-            late /= Double(combs.count)
-            for pass in allpasses.indices { late = allpasses[pass].process(late) }
-            return dry + early * earlyGain + late * lateGain
+            return dry + early * earlyGain + lateSample(source)
         }
 
         public mutating func process(input: UnsafePointer<Float>, output: UnsafeMutablePointer<Float>, count: Int) {
             for i in 0..<max(0, count) { output[i] = Float(process(Double(input[i]))) }
         }
+    }
+
+    /// Broadband energy decay of the Jacket late network at a fixed reference
+    /// rate, before HRTF. A unit wet injection isolates this linear stage.
+    public static func measureLateDecay(settings: SpatialSettings) -> RoomDecayMeasurement? {
+        var settings = settings
+        guard settings.lateRt60Seconds.isFinite, settings.lateDampingHz.isFinite,
+              settings.lateLevelDb.isFinite, settings.earlyDelayMs.isFinite else { return nil }
+        settings.normalize()
+        let config = SpatialPrepConfig(settings: settings)
+        let hasSend = config.sideReverbBlend > 0 ||
+            (config.layout == .msThree && config.centerReverbBlend > 0)
+        guard settings.enabled, config.roomEnabled, hasSend else { return nil }
+
+        let sampleRate = 48_000.0
+        let design = max(0.05, config.lateRt60Seconds * config.roomPreset.roomScale)
+        // Leave a tail beyond the displayed -70 dB so finite integration
+        // does not force a spurious steep slope near that range.
+        let frameCount = Int(max(0.5, 2 * design + 0.2) * sampleRate)
+        var state = State(sampleRate: sampleRate, config: config, send: 1)
+        var energy = [Double](repeating: 0, count: frameCount)
+        for frame in energy.indices {
+            if frame % 4096 == 0 && Task.isCancelled { return nil }
+            let sample = state.lateSample(frame == 0 ? 1 : 0)
+            energy[frame] = sample * sample
+        }
+        return RoomDecayMeasurement.integrate(energy, sampleRate: sampleRate, design: design)
     }
 
     public static func process(
