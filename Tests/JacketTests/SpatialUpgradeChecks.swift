@@ -65,8 +65,11 @@ func checkSpatialUpgrade() throws {
     let fourMeasurement = try require(four.measurement, "4x Kaiser 响应缺失")
     try expect(fourKernel.info.tapsPerPhase == fourMeasurement.tapsPerPhase, "验证结果与返回系数不一致")
     let taps = fourKernel.info.tapsPerPhase
-    let renderedImpulse = (0..<(taps * 4)).map { n in
-        fourKernel.coefficients[(n % 4) * taps + (taps - 1 - n / 4)]
+    var renderedImpulse = [Double](repeating: 0, count: taps * 4)
+    for n in renderedImpulse.indices {
+        let phaseOffset = (n % 4) * taps
+        let tapIndex = taps - 1 - n / 4
+        renderedImpulse[n] = fourKernel.coefficients[phaseOffset + tapIndex]
     }
     for k in stride(from: 0, to: fourMeasurement.frequenciesHz.count, by: 37) {
         let omega = 2 * Double.pi * fourMeasurement.frequenciesHz[k] / 176_400
