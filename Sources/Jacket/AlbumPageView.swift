@@ -1,3 +1,4 @@
+import Combine
 import JacketCore
 import SwiftUI
 
@@ -10,9 +11,17 @@ struct AlbumPageView: View {
     let openArtist: (ArtistGroup) -> Void
     let showTrack: (Track) -> Void
 
-    private var tracks: [Track] {
-        let live = library.tracks.filter { $0.albumGroupingKey == album.id }
-        return live.sorted { lhs, rhs in
+    private struct AlbumSnapshot {
+        var tracks: [Track] = []
+        var rows: [(offset: Int, element: Track)] = []
+        var duration: Double = 0
+    }
+
+    @ViewState private var snapshot = AlbumSnapshot()
+    private var tracks: [Track] { snapshot.tracks }
+
+    private func refreshAlbum(from libraryTracks: [Track]) {
+        let ordered = libraryTracks.filter { $0.albumGroupingKey == album.id }.sorted { lhs, rhs in
             let leftDisc = lhs.discNumber ?? 1
             let rightDisc = rhs.discNumber ?? 1
             if leftDisc != rightDisc { return leftDisc < rightDisc }
@@ -21,6 +30,8 @@ struct AlbumPageView: View {
             if left != right { return left < right }
             return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
         }
+        snapshot = AlbumSnapshot(tracks: ordered, rows: Array(ordered.enumerated()),
+                                 duration: ordered.reduce(0) { $0 + $1.duration })
     }
 
     var body: some View {
@@ -36,6 +47,8 @@ struct AlbumPageView: View {
             }
         }
         .background(JacketTheme.background)
+        .onReceive(library.$tracks) { refreshAlbum(from: $0) }
+        .onChange(of: album.id) { _, _ in refreshAlbum(from: library.tracks) }
     }
 
     private var topBar: some View {
@@ -62,7 +75,7 @@ struct AlbumPageView: View {
                 ArtistLink(name: album.artist, openArtist: openArtist)
                     .font(.system(size: 15, weight: .medium))
                     .lineLimit(2)
-                Text("\(tracks.count) 首曲目 · \(formatTime(tracks.reduce(0) { $0 + $1.duration }))")
+                Text("\(tracks.count) 首曲目 · \(formatTime(snapshot.duration))")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(JacketTheme.tertiaryText)
                 HStack(spacing: 10) {
@@ -91,7 +104,7 @@ struct AlbumPageView: View {
     }
 
     private var trackTable: some View {
-        VStack(spacing: 2) {
+        LazyVStack(spacing: 2) {
             HStack(spacing: 12) {
                 Text("#").frame(width: 30, alignment: .leading)
                 Text("曲名").frame(maxWidth: .infinity, alignment: .leading)
@@ -106,12 +119,11 @@ struct AlbumPageView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 4)
 
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            ForEach(snapshot.rows, id: \.element.id) { index, track in
                 AlbumTrackRow(
                     track: track,
                     number: track.trackNumber ?? index + 1,
                     queue: tracks,
-                    playCount: library.playCount(for: track),
                     openArtist: openArtist,
                     showTrack: showTrack
                 )
@@ -126,17 +138,12 @@ private struct AlbumTrackRow: View {
     let track: Track
     let number: Int
     let queue: [Track]
-    let playCount: Int
     let openArtist: (ArtistGroup) -> Void
     let showTrack: (Track) -> Void
     @ViewState private var hovering = false
 
     private var isCurrent: Bool {
         playback.currentTrackID == track.id
-    }
-
-    private var liveFavorite: Bool {
-        library.tracks.first(where: { $0.id == track.id })?.isFavorite ?? track.isFavorite
     }
 
     var body: some View {
@@ -169,9 +176,9 @@ private struct AlbumTrackRow: View {
             Button {
                 library.toggleFavorite(track)
             } label: {
-                Image(systemName: liveFavorite ? "heart.fill" : "heart")
+                Image(systemName: track.isFavorite ? "heart.fill" : "heart")
                     .font(.system(size: 12))
-                    .foregroundStyle(liveFavorite ? JacketTheme.accentWarm : JacketTheme.tertiaryText)
+                    .foregroundStyle(track.isFavorite ? JacketTheme.accentWarm : JacketTheme.tertiaryText)
                     .frame(width: 30, height: 26)
                     .contentShape(Rectangle())
             }
@@ -183,7 +190,7 @@ private struct AlbumTrackRow: View {
                 .frame(width: 52, alignment: .trailing)
                 .allowsHitTesting(false)
 
-            Text("\(playCount)")
+            Text("\(library.playCount(for: track))")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(JacketTheme.tertiaryText)
                 .frame(width: 70, alignment: .trailing)

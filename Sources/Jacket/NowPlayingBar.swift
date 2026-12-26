@@ -248,33 +248,7 @@ struct NowPlayingBar: View {
                         MetricBlock(label: "ENGINE", value: player.engineRateSummary, tint: JacketTheme.accent)
                     }
 
-                    HStack(spacing: 7) {
-                        Image(systemName: player.volumeSymbol)
-                            .font(.system(size: 11))
-                            .foregroundStyle(
-                                player.volumeState.isSilent
-                                    ? JacketTheme.accentWarm
-                                    : JacketTheme.secondaryText
-                            )
-                            .frame(width: 15)
-                        Slider(value: Binding(
-                            get: { Double(player.volume) },
-                            set: { player.volume = Float($0) }
-                        ), in: 0...1)
-                        .frame(width: 72)
-                        .controlSize(.small)
-                        .help("输出音量 · \(player.volumeRangeSummary)")
-                        Text(player.volumeReadout)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(JacketTheme.secondaryText)
-                            .frame(width: 56, alignment: .trailing)
-                            .contentTransition(.numericText())
-                            .help(
-                                player.usesHardwareVolume
-                                    ? "设备音量 \(player.volumeReadout) · \(player.volumeRangeSummary) · 与系统音量同步"
-                                    : "数字音量 \(player.volumeReadout) · 设备未提供软件音量控制"
-                            )
-                    }
+                    PlaybackVolumeControl()
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -296,6 +270,90 @@ struct NowPlayingBar: View {
             get: { player.errorMessage != nil },
             set: { if !$0 { player.errorMessage = nil } }
         )
+    }
+}
+
+/// Keep native slider tracking local. Device writes use latest-value sampling
+/// rather than one Core Audio transaction per mouse event.
+private struct PlaybackVolumeControl: View {
+    @EnvironmentObject private var player: AudioPlayer
+    @ViewState private var draft: Double?
+    @ViewState private var editingDeviceUID: String?
+    @ViewState private var dragInvalidated = false
+    @ViewState private var pending: Task<Void, Never>?
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: player.volumeSymbol)
+                .font(.system(size: 11))
+                .foregroundStyle(player.volumeState.isSilent ? JacketTheme.accentWarm : JacketTheme.secondaryText)
+                .frame(width: 15)
+            Slider(value: Binding(
+                get: { draft ?? Double(player.volume) },
+                set: update
+            ), in: 0...1, onEditingChanged: editingChanged)
+            .frame(width: 72)
+            .controlSize(.small)
+            .help("输出音量 · \(player.volumeRangeSummary)")
+            Text(player.volumeReadout)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(JacketTheme.secondaryText)
+                .frame(width: 56, alignment: .trailing)
+                .help(player.usesHardwareVolume
+                      ? "设备音量 \(player.volumeReadout) · \(player.volumeRangeSummary) · 与系统音量同步"
+                      : "数字音量 \(player.volumeReadout) · 设备未提供软件音量控制")
+        }
+        .onChange(of: player.selectedOutputDevice?.uid) { _, _ in
+            // Do not carry a gesture from one output route onto another.
+            if draft != nil {
+                dragInvalidated = true
+                cancel()
+            }
+        }
+        .onDisappear { finish() }
+    }
+
+    private func editingChanged(_ editing: Bool) {
+        if editing {
+            dragInvalidated = false
+            editingDeviceUID = player.selectedOutputDevice?.uid
+            draft = Double(player.volume)
+        } else {
+            finish()
+        }
+    }
+
+    private func update(_ value: Double) {
+        guard !dragInvalidated else { return }
+        // Keyboard and accessibility can change the slider without a drag.
+        guard draft != nil else {
+            if Float(value) != player.volume { player.commitControlVolume(Float(value)) }
+            return
+        }
+        draft = value
+        guard pending == nil else { return }
+        pending = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 33_000_000) } catch { return }
+            guard !Task.isCancelled else { return }
+            pending = nil
+            guard let draft, editingDeviceUID == player.selectedOutputDevice?.uid else { return }
+            player.previewControlVolume(Float(draft))
+        }
+    }
+
+    private func finish() {
+        let final = draft
+        let sameDevice = !dragInvalidated && editingDeviceUID == player.selectedOutputDevice?.uid
+        dragInvalidated = false
+        cancel()
+        if let final, sameDevice { player.commitControlVolume(Float(final)) }
+    }
+
+    private func cancel() {
+        pending?.cancel()
+        pending = nil
+        draft = nil
+        editingDeviceUID = nil
     }
 }
 
