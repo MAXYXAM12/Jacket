@@ -53,7 +53,12 @@ public enum LiveInputDiagnostics {
         }
         try require(tapRing.received==1280 && tapRing.signalFrames==1023,"Tap planar PCM and activity")
         guard let decoded=tapRing.read(count:1200,ratio:1) else { throw LiveInputError("Tap planar read") }
-        let planarError=(256..<1200).reduce(Float(0)) { max($0,abs(decoded.0[$1]-left[$1-256]),abs(decoded.1[$1]-right[$1-256])) }
+        var planarError: Float = 0
+        for index in 256..<1200 {
+            let leftError = abs(decoded.0[index] - left[index - 256])
+            let rightError = abs(decoded.1[index] - right[index - 256])
+            planarError = max(planarError, max(leftError, rightError))
+        }
         try require(planarError<1e-6,"Tap planar stereo channel order")
         abl[0].mDataByteSize=32; abl[1].mDataByteSize=16
         ProcessTapCapture.ingest(UnsafePointer(abl.unsafeMutablePointer),into:tapRing)
@@ -94,7 +99,8 @@ public enum LiveInputDiagnostics {
                 if running { control.update(input:Int(input),now:time) }
                 if running || control.scheduled>0 || input>=Double(control.targetTotal) {
                     let reserve=running && control.lead>=3*block ? block/2 : 0
-                    let count=min(control.requestedBlocks,max(0,(Int(input)-reserve-32)/block))
+                    let availableFrames: Int = Int(input) - reserve - 32
+                    let count: Int = min(control.requestedBlocks, max(0, availableFrames / block))
                     for _ in 0..<count where input>=Double(block)*(1+control.ppm/1e6)+16 {
                         input-=Double(block)*(1+control.ppm/1e6)
                         _=control.append()

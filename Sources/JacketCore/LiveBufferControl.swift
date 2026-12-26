@@ -4,6 +4,7 @@ import Foundation
 /// from the player sample clock, not the delivery time of completion callbacks.
 struct LiveBufferControl {
     let block: Int
+    init(block: Int) { self.block = block }
     let queueBlocks = 6
     let reserveBlocks = 2
     var targetLead: Int { queueBlocks * block }
