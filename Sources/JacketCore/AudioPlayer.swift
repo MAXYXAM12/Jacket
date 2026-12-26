@@ -611,6 +611,8 @@ public final class AudioPlayer: ObservableObject {
         }
         if isPlaying { updateTime() }
         let wasPlaying = isPlaying
+        // A progressive seek can be waiting with transport stopped but autoplay armed.
+        let resumeAutoplay = isLoading && waitFrame != nil ? pendingAutoplay : wasPlaying
         let resumeTime = currentTime
         let resumeAudio = prepared
         // Stop the node before touching the engine so no pending buffer can
@@ -812,8 +814,8 @@ public final class AudioPlayer: ObservableObject {
         // rescheduled with autoplay off, so verification never makes sound.
         if let resumeAudio {
             do {
-                try schedule(resumeAudio, offset: resumeTime, autoplay: wasPlaying)
-                if !wasPlaying { isPlaying = false }
+                try schedule(resumeAudio, offset: resumeTime, autoplay: resumeAutoplay)
+                if !resumeAutoplay { isPlaying = false }
             } catch {
                 isPlaying = false
                 errorMessage = "验证后无法恢复播放状态：\(error.localizedDescription)"

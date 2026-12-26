@@ -193,7 +193,7 @@ struct FilterResponseView: View {
 
 // MARK: - 通用绘图
 
-private struct PlotSpec {
+struct PlotSpec {
     let xs: [Double]
     let ys: [Double]
     let xRange: ClosedRange<Double>
@@ -208,7 +208,7 @@ private struct PlotSpec {
     let yLabel: (Double) -> String
 }
 
-private struct ResponsePlot: View {
+struct ResponsePlot: View {
     let title: String
     let caption: String
     let spec: PlotSpec

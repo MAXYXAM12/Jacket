@@ -8,6 +8,7 @@ func checkSpatialAudio(includeHRTF: Bool = true) throws {
     try checkSpatialDirectAndBed()
     try checkSpatialBandsAndNatural()
     try checkSpatialRoomAndTransient()
+    try checkRoomDecayPreview()
     if includeHRTF { try checkSpatialRendererHeadTurn() }
     try checkSpatialSettingsCodable()
     print("PASS  空间音频：M/S 拆分 · 零相位高频侧搁架 · 房间处理 · 参数归一化" + (includeHRTF ? " · HRTF 转头" : " (不含系统 HRTF)"))
@@ -150,6 +151,37 @@ private func checkSpatialBandsAndNatural() throws {
     var mirrorError: Float = 0
     for i in 0..<2000 { mirrorError = max(mirrorError, max(abs(l[i] - mr[i]), abs(r[i] - ml[i]))) }
     try expect(mirrorError < 1e-6, "Crossfeed 左右不对称：\(mirrorError)")
+}
+
+private func checkRoomDecayPreview() throws {
+    var settings = SpatialSettings()
+    settings.enabled = true
+    settings.layout = .directStereo
+    settings.erEnabled = true
+    settings.next.backend = .hrtfHQ
+    settings.next.room = .jacket
+    settings.erPreset = .mediumRoom
+    settings.lateRt60Seconds = 0.55
+    let short = SpatialRoomProcessor.measureLateDecay(settings: settings)
+    settings.lateRt60Seconds = 1.20
+    let long = SpatialRoomProcessor.measureLateDecay(settings: settings)
+    try expect(short != nil && long != nil, "Jacket room has a decay preview")
+    if let short, let long {
+        try expect(short.seconds.count == short.energyDb.count && short.energyDb.count > 100,
+                   "room decay plot has matching axes")
+        try expect(short.energyDb.first == 0 && (short.energyDb.last ?? 0) <= -69,
+                   "room decay is normalized and reaches below -60 dB")
+        try expect(zip(short.energyDb, short.energyDb.dropFirst()).allSatisfy { $0.0 >= $0.1 },
+                   "backwards-integrated room decay never increases")
+        try expect(abs(short.designRT60 - 0.55) < 0.001, "medium-room design RT60")
+        try expect((short.rt60FromT20 ?? 0) > 0 && (long.rt60FromT20 ?? 0) > (short.rt60FromT20 ?? 0) * 1.4,
+                   "longer design RT60 produces a longer fitted decay")
+    }
+    settings.sideReverbBlend = 0
+    try expect(SpatialRoomProcessor.measureLateDecay(settings: settings) == nil, "silent room has no preview")
+    settings.sideReverbBlend = 0.30
+    settings.next.room = .apple
+    try expect(SpatialRoomProcessor.measureLateDecay(settings: settings) == nil, "Apple room is not a Jacket estimate")
 }
 
 private func checkSpatialRoomAndTransient() throws {

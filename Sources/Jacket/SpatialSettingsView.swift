@@ -493,15 +493,19 @@ struct SpatialSettingsView: View {
                     numberRow("早期反射电平", nil, \.earlyLevelDb, unit: "dB", digits: 1)
                 }
                 numberRow("混响电平", nil, \.lateLevelDb, unit: "dB", digits: 1)
-                if !draft.usesPhase && draft.next.room == .jacket {
-                numberRow("基础 RT60", "房间尺度会乘到此参数上", \.lateRt60Seconds, unit: "s", digits: 2)
-                LabeledContent("尺度换算后 RT60（设计值）",
-                               value: (draft.lateRt60Seconds * draft.erPreset.roomScale).formatted(.number.precision(.fractionLength(2))) + " s")
-                DisclosureGroup("高级反射与混响", isExpanded: $showRoomDetails) {
-                    numberRow("基础首组反射延迟", "实际延迟随房间尺度改变", \.earlyDelayMs, unit: "ms", digits: 1)
-                    numberRow("晚混响高频阻尼", nil, \.lateDampingHz, unit: "Hz", digits: 0)
-                    numberRow("瞬态保护", "0 = 关闭；1 = 最大抑制起音时的湿声发送", \.transientProtection)
-                }
+                if SpatialPrepConfig(settings: draft).roomEnabled {
+                    numberRow("基础 RT60", "房间尺度会乘到此参数上", \.lateRt60Seconds, unit: "s", digits: 2)
+                    LabeledContent("尺度换算后 RT60（设计值）",
+                                   value: (draft.lateRt60Seconds * draft.erPreset.roomScale).formatted(.number.precision(.fractionLength(2))) + " s")
+                    DisclosureGroup("高级反射与混响", isExpanded: $showRoomDetails) {
+                        numberRow("基础首组反射延迟", "实际延迟随房间尺度改变", \.earlyDelayMs, unit: "ms", digits: 1)
+                        numberRow("晚混响高频阻尼", nil, \.lateDampingHz, unit: "Hz", digits: 0)
+                        numberRow("瞬态保护", "0 = 关闭；1 = 最大抑制起音时的湿声发送", \.transientProtection)
+                    }
+                    RoomDecayPreview(settings: draft)
+                } else {
+                    Text("衰减曲线仅适用于 Jacket 房间引擎。这里没有测量 Apple Reverb 或 PHASE 的输出。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         } header: {
