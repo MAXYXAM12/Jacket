@@ -234,7 +234,9 @@ public final class AudioPlayer: ObservableObject {
     /// fall back to the node gain.
     @Published public var volume: Float {
         didSet {
-            UserDefaults.standard.set(volume, forKey: "player.volume")
+            if !isPreviewingControlVolume {
+                UserDefaults.standard.set(volume, forKey: "player.volume")
+            }
             guard !isApplyingDeviceVolume else { return }
             applyVolumeToDevice()
         }
@@ -298,6 +300,7 @@ public final class AudioPlayer: ObservableObject {
     /// True while `volume` is being driven by the device itself (or by a
     /// restore), so writes are not echoed straight back to the hardware.
     private var isApplyingDeviceVolume = false
+    private var isPreviewingControlVolume = false
     /// Last time Jacket wrote the device volume; listener echoes that land
     /// inside this window must not drag the slider back mid-drag.
     private var lastVolumeWriteAt: Date?
@@ -1487,6 +1490,28 @@ public final class AudioPlayer: ObservableObject {
         isApplyingDeviceVolume = false
     }
 
+    /// Live samples from a continuous control, not a new saved preference.
+    public func previewControlVolume(_ value: Float) {
+        guard value.isFinite else { return }
+        let value = min(1, max(0, value))
+        guard value != volume else { return }
+        isPreviewingControlVolume = true
+        defer { isPreviewingControlVolume = false }
+        volume = value
+    }
+
+    /// Commit the final scalar even when it matches the last preview.
+    public func commitControlVolume(_ value: Float) {
+        guard value.isFinite else { return }
+        let value = min(1, max(0, value))
+        if value != volume {
+            volume = value
+        } else {
+            UserDefaults.standard.set(volume, forKey: "player.volume")
+            applyVolumeToDevice()
+        }
+    }
+
     private func applyVolumeToDevice() {
         guard let deviceID = selectedOutputDevice?.id else {
             setNodeGain(volume)
@@ -1500,7 +1525,8 @@ public final class AudioPlayer: ObservableObject {
         isApplyingDeviceVolume = true
         lastVolumeWriteAt = Date()
         let applied = HardwareVolume.setScalar(volume, deviceID: deviceID)
-        if applied, volume > 0.0005 {
+        if applied, volume > 0.0005,
+           !isPreviewingControlVolume || volumeState.deviceID != deviceID || volumeState.isMuted {
             HardwareVolume.setMuted(false, deviceID: deviceID)
         }
         isApplyingDeviceVolume = false
@@ -1519,7 +1545,11 @@ public final class AudioPlayer: ObservableObject {
                 isApplyingDeviceVolume = false
             }
         }
-        volumeState = HardwareVolume.state(deviceID: deviceID)
+        // Successful previews let the device listener refresh the readout;
+        // commit and failure still read the actual endpoint synchronously.
+        if !isPreviewingControlVolume || !applied {
+            volumeState = HardwareVolume.state(deviceID: deviceID)
+        }
     }
 
     /// The system owns the endpoint's initial level and mute state.
