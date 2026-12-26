@@ -19,23 +19,25 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.11.3</string>
+	<string>0.12.0</string>
 	<key>CFBundleVersion</key>
-	<string>53</string>
+	<string>60</string>
 	<key>LSArchitecturePriority</key>
 	<array>
 		<string>arm64</string>
 	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.2</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>允许 Jacket 搜索 Apple Music 曲目信息与封面。</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Jacket 需要录制系统音频，才能把 Apple Music 网页播放的声音接入自己的升频与独占输出链路；录制只在本机内存中处理，不会上传或保存原始音频。</string>
+	<string>Jacket 仅在您启用应用音频或网页播放时捕获音频，用于本机实时空间渲染及 DSP；不会保存原始音频或上传。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Jacket 使用前置摄像头追踪头部转动，用于空间音频的实时声场旋转；画面只在本机内存中处理，不会保存或上传。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>NSAppleMusicUsageDescription</key>
-	<string>允许 Jacket 搜索 Apple Music 曲目信息与封面。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Jacket 需要访问您选择的 BlackHole 虚拟音频输入，以在本机实时进行空间音频处理。不录制或上传音频。</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Jacket 读取头戴耳机（如 AirPods）的头部运动数据，用于空间音频的实时声场旋转。</string>
 	<key>NSPrincipalClass</key>

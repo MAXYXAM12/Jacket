@@ -54,6 +54,19 @@ func checkWindowedPreparation() throws {
         try expect(worst < 1e-6,"complement across stream seams")
         try expect(spatial.routed.allSatisfy { Int($0.frameLength) == n },"route length")
         if factor == 1 {
+            var roomSettings=s
+            roomSettings.next.room = .jacket
+            roomSettings.next.adaptiveRoom=true
+            let wetConfig=SpatialPrepConfig(settings:roomSettings)
+            let roomWork=PreparationWork(expectsMusic:true,prefix:{ _,_ in })
+            roomWork.supply(guide)
+            let wet=try AudioPipeline.prepare(url:url,targetSampleRate:rate,filter:spec.resolvedFilter,
+                designSpec:spec,peakProtection:false,ceilingDb:-1,spatial:wetConfig,converter:mode,work:roomWork)
+            let front=wet.spatial!.buffers[0].floatChannelData![0]
+            var state=SpatialRoomProcessor.State(sampleRate:rate,config:wetConfig,send:wetConfig.sideReverbBlend)
+            var error:Float=0
+            for i in 0..<n { error=max(error,abs(front[i]-Float(state.process(Double(left[i]))))) }
+            try expect(error < 1e-6,"windowed room history must survive publication")
             let delayed = PreparationWork(expectsMusic: true, prefix: { _,_ in })
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.9) { delayed.supply(guide) }
             let late = try AudioPipeline.prepare(url:url,targetSampleRate:rate,filter:spec.resolvedFilter,

@@ -22,7 +22,7 @@ Jacket requires an Apple Silicon Mac running macOS 14.2 or later. The app is ad-
 
 1. [Download the DMG](https://github.com/MAXYXAM12/Jacket/releases/latest), open it and drag **Jacket.app** into Applications.
 2. Press **⌘O** or drag files and folders from Finder. Manage library locations under Folders → Manage Sources.
-3. Check the device and volume under Settings → Output & Performance. Selecting a device or starting playback may change the system default output.
+3. Check the device and volume under Settings → Output Device. Selecting a device or starting playback may change the system default output.
 
 ## Spatial audio
 
@@ -37,6 +37,8 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings �
 | Adaptive Enhancement | Estimate foreground and ambience, then control how much ambience reaches the sides and rear. |
 
 **Primary–Ambient decomposition** (P/A) estimates two components from a stereo mix. It cannot uniquely recover the original tracks or room. Solo the front-source or ambience-send path to check whether vocals or drum hits have moved into the ambience (these are not raw stems). Experimental windowed analysis can shorten the wait for playback while still caching the full track. With instrument guidance enabled, all intervals use the same activity timeline, so a cold start may wait for analysis.
+
+**Room acoustics** adds optional early reflections and late reverberation. With P/A and Apple Auto or HRTF HQ, enable room processing for front sources to choose Jacket, Apple Reverb or image-source reflections with Apple Reverb. Ambience stays on its own path. PHASE uses its own room. The Jacket engine visualizes energy decay, band-dependent RT60 and reflection timing/gain. Image-source mode shows geometric paths, without estimating Apple’s internal reverb response.
 
 **Binaural rendering** turns virtual sources into left and right ear signals. Choose Apple Auto or HRTF HQ. Virtual Speakers and Adaptive Enhancement also support PHASE, which uses the system default output.
 
@@ -59,9 +61,17 @@ flowchart TD
     C --> J
 ```
 
+## External input
+
+Under Settings → External Input, select an active audio process such as IINA and a physical output. The native process tap silences the selected process’s direct output during capture. Alternatively, route the player to BlackHole 2ch and select it as input. Both paths support live P/A with buffering latency. [Setup and limitations (Chinese)](Docs/ExternalInput.md)
+
+## Listening presets
+
+Apply pending spatial edits, then name and save your settings under Settings → Listening Presets. Presets cover spatial audio, room, tracking, resampling, filtering and level policies. Export individual presets as JSON. Imports require confirmation before use. Device selection, hardware volume, exclusive access and capture sources stay local.
+
 ## Upsampling and output
 
-Under Settings → Upsampling, choose Jacket FIR or a system sample rate converter. At 2×, 44.1 kHz sources play at 88.2 kHz and 48 kHz sources at 96 kHz. Available ratios depend on the filter and output device.
+Under Settings → Upsampling & Filters, choose Jacket FIR or a system sample rate converter. At 2×, 44.1 kHz sources play at 88.2 kHz and 48 kHz sources at 96 kHz. Available ratios depend on the filter and output device.
 
 With Jacket FIR, adjust the passband, stopband attenuation and phase, then inspect the impulse response and ringing. The lower-left corner of the sidebar shows the source format and device sample rate separately.
 

@@ -43,6 +43,7 @@ final class WindowedPreparation {
     let output: SpatialChannels
     private let stereo, ambient: AVAudioPCMBuffer
     private let scene: SpatialScene.Mapper
+    private let frontRoom: SpatialRoomProcessor.FrontRoom?
     private let config: SpatialPrepConfig
     private let work: PreparationWork
     private let rate: Double
@@ -73,6 +74,7 @@ final class WindowedPreparation {
         self.cancelled = cancelled
         self.rate = rate
         self.scene = scene
+        frontRoom = .init(rate:rate,config:config)
         ambient = bed
         output = SpatialChannels(layout:.adaptive,buffers:[l,r],monoFormat:mono,
                                  stereoBuffer:bed,routed:scene.buffers)
@@ -138,6 +140,7 @@ final class WindowedPreparation {
             guard !cancelled(), let music = frozenMusic,
                   ResidualRouting.route(x,l,r,y,amount:Float(config.adaptiveAmbientBlend),
                     config:config,music:music,rate:rate,span:span,state:&sender,cancelled:cancelled),
+                  frontRoom?.apply(l,r,span,cancelled:cancelled) != false,
                   scene.fill(span,cancelled:cancelled), !cancelled() else { throw AudioPipelineError.cancelled }
             sent = start
             if !done {

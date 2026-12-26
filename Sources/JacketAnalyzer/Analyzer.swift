@@ -75,7 +75,7 @@ enum Analyzer {
         engine.prepare()
         try engine.start()
         defer { renderer.stop(); engine.stop(); renderer.disconnect() }
-        renderer.schedule(channels:channels,stereoBuffer:original,layout:.adaptive,offset:0,completion:{})
+        try renderer.schedule(channels:channels,stereoBuffer:original,layout:.adaptive,offset:0,completion:{})
         renderer.setManualListener(yawDegrees:yaw)
         renderer.play()
         let out = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2048)!

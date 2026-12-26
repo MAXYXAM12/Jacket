@@ -12,3 +12,23 @@ int jacketRefineWindow(const float *left, const float *right, const float *seedL
 #ifdef __cplusplus
 }
 #endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+// Single producer (CoreAudio callback), single consumer (DSP worker).
+void *jacketLiveRingCreate(unsigned int capacity);
+void jacketLiveRingDestroy(void *ring);
+int jacketLiveRingPush(void *ring, const float *interleaved, unsigned int frames);
+int jacketLiveRingPushPlanar(void *ring, const float *left, const float *right, unsigned int frames);
+unsigned long long jacketLiveRingWritten(void *ring);
+unsigned long long jacketLiveRingSignalFrames(void *ring);
+unsigned int jacketLiveRingAvailable(void *ring);
+unsigned long long jacketLiveRingDropped(void *ring);
+void jacketLiveRingMarkCaptureError(void *ring);
+unsigned long long jacketLiveRingCaptureErrors(void *ring);
+// Symmetric windowed-sinc fractional resampling. False means no progress.
+int jacketLiveRingRead(void *ring, float *left, float *right, unsigned int frames, double ratio);
+#ifdef __cplusplus
+}
+#endif

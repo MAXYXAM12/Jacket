@@ -119,6 +119,9 @@ public final class AudioPlayer: ObservableObject {
     @Published public var errorMessage: String?
 
     /// 头追空间音频全部参数（JSON 持久化在 UserDefaults["spatial.settings.v1"]）。
+    /// Kept separate from library playback and its device/Hog settings.
+    public lazy var liveInput = LiveInputSession()
+
     @Published public var spatialSettings: SpatialSettings {
         didSet {
             guard spatialSettings != oldValue else { return }
@@ -449,6 +452,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     public func play(_ track: Track, queue newQueue: [Track]) {
+        if liveInput.busy { liveInput.stop() }
         let resolvedQueue = newQueue.isEmpty ? [track] : newQueue
         let resolvedIndex = resolvedQueue.firstIndex(where: { $0.id == track.id }) ?? 0
         if currentTrack?.id == track.id, prepared != nil || isLoading {
@@ -464,6 +468,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     public func togglePlay() {
+        if liveInput.busy { liveInput.stop(); return }
         if isLoading { pendingAutoplay.toggle(); return }
         guard currentTrack != nil, prepared != nil else { return }
         if isPlaying {
@@ -491,10 +496,12 @@ public final class AudioPlayer: ObservableObject {
     }
 
     public func next() {
+        if liveInput.busy { liveInput.stop() }
         advanceTrack(direction: 1, automatic: false)
     }
 
     public func previous() {
+        if liveInput.busy { liveInput.stop() }
         guard !playlist.isEmpty else { return }
         if currentTime > 3 {
             seek(to: 0)
@@ -555,6 +562,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     public func seek(to requestedTime: Double) {
+        guard !liveInput.busy else { return }
         guard requestedTime.isFinite, duration > 0 else { return }
         guard let prepared else {
             if isLoading {
@@ -575,6 +583,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     public func stop() {
+        if liveInput.busy { liveInput.stop() }
         analysisTask?.cancel()
         activePrepare?.cancel()
         activePrepare = nil
@@ -850,6 +859,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     public func selectOutputDevice(uid: String) {
+        if liveInput.busy { liveInput.stop() }
         guard let device = availableOutputDevices.first(where: { $0.uid == uid }) else { return }
         if isPlaying { updateTime() }
         let resumeTime = currentTime
@@ -960,6 +970,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func loadCurrent(autoplay: Bool, resumeAt: Double = 0, preservingSession: Bool = false) {
+        if liveInput.busy { liveInput.stop() }
         guard playlist.indices.contains(playlistIndex) else { return }
         let track = playlist[playlistIndex]
         MemoryDiagnostics.log(String(
@@ -1201,8 +1212,9 @@ public final class AudioPlayer: ObservableObject {
         isLoading = false
         let offset = Double(target)/format.sampleRate
         let useSpatial = spatialSettings.enabled
-            && (spatialSettings.layout == .ambienceBed
-                || (audio.spatial?.layout == spatialSettings.layout && audio.spatial != nil))
+        if useSpatial && audio.spatial?.layout != spatialSettings.layout {
+            throw AudioPipelineError.conversionFailed("空间准备结果与当前渲染模式不一致，请重新准备曲目。")
+        }
         playbackOffset = offset
         playbackSampleRate = format.sampleRate
         currentTime = offset
@@ -1243,7 +1255,7 @@ public final class AudioPlayer: ObservableObject {
             spatialRenderer.apply(spatialSettings)
             spatialRenderer.setHeadroomGain(audio.spatialHeadroomGain)
             spatialRenderer.setVolume(currentNodeGain)
-            spatialRenderer.schedule(
+            try spatialRenderer.schedule(
                 channels: audio.spatial,
                 stereoBuffer: audio.buffer,
                 layout: spatialSettings.layout,
@@ -1675,7 +1687,10 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func applySpatialSettingsChange(from old: SpatialSettings) {
-        let change: SpatialChange = spatialSettings.change(from:old,accumulating:prefixEnd != nil || isLoading)
+        // The external renderer owns a snapshot. Editing settings must
+        // never restart the previously paused library track behind it.
+        guard !liveInput.busy else { return }
+        let change: SpatialChange = forcePresetReload ? .audio : spatialSettings.change(from:old,accumulating:prefixEnd != nil || isLoading)
         let s = spatialSettings
         if !s.enabled { guidanceStatus = ""; rendererNote = "" }
         if !s.enabled || s.layout != .adaptive || s.adaptiveAmbientBlend == 0 || old.layout != s.layout {
@@ -1712,11 +1727,47 @@ public final class AudioPlayer: ObservableObject {
         updateSpatialStatusText()
     }
 
+    public func listeningPreset(name:String) -> ListeningPreset {
+        ListeningPreset(name:name,spatial:spatialSettings,upsampling:upsamplingEnabled,
+                        factor:upsamplingFactor,converter:srcMode,filter:designSpec,
+                        normalization:normalizationEnabled,targetLUFS:normalizationTargetLufs,
+                        peakProtection:peakProtection,ceilingDB:ceilingDb)
+    }
+
+    public func applyListeningPreset(_ preset: ListeningPreset) throws {
+        let value=try preset.validated()
+        guard !liveInput.busy && !liveInput.awaitingTapCleanup else {
+            throw LiveInputError("请先停止外部输入，再应用整组参数。")
+        }
+        // All local DSP preferences must be committed before the spatial
+        // change can schedule a replacement track. Reload at most once.
+        let previous=listeningPreset(name:value.name)
+        let reload=previous.upsampling != value.upsampling || previous.factor != value.factor ||
+            previous.converter != value.converter || previous.filter != value.filter ||
+            previous.normalization != value.normalization || previous.targetLUFS != value.targetLUFS ||
+            previous.peakProtection != value.peakProtection || previous.ceilingDB != value.ceilingDB
+        upsamplingEnabled=value.upsampling
+        upsamplingFactor=value.factor
+        srcMode=value.converter
+        designSpec=value.filter
+        normalizationEnabled=value.normalization
+        normalizationTargetLufs=value.targetLUFS
+        peakProtection=value.peakProtection
+        ceilingDb=value.ceilingDB
+        primaryAmbientAudition = .combined
+        forcePresetReload=reload
+        defer { forcePresetReload=false }
+        if spatialSettings != value.spatial { spatialSettings=value.spatial }
+        else if reload { reloadPreservingTransport() }
+    }
+    private var forcePresetReload=false
+
     public func applyDSPSettingsToCurrentTrack() {
         reloadPreservingTransport()
     }
 
     private func reloadPreservingTransport() {
+        guard !liveInput.busy else { return }
         guard currentTrack != nil else { return }
         if isLoading {
             // Supersede an in-flight preparation with its intended play/pause

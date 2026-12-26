@@ -45,7 +45,7 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
     public var usesHeadTracking: Bool { self != .crossfeed }
     public var hasPointSources: Bool { sourceCount > 0 }
     public var supportsRoom: Bool {
-        self == .directStereo || self == .msThree || self == .ambienceBed || self == .speakerNatural
+        self == .directStereo || self == .msThree || self == .ambienceBed || self == .speakerNatural || self == .adaptive
     }
     public var usesCrossfeed: Bool { self == .crossfeed || self == .speakerNatural }
 
@@ -392,7 +392,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         }
         if !canUsePhase && next.backend == .phase { next.backend = .hrtfHQ }
         if !canUsePhase && next.room == .rays { next.room = .apple }
-        if layout == .adaptive && next.room == .jacket && next.adaptiveRoom { next.room = .apple }
         next.ambientAngle = clamp(next.ambientAngle, 90, 165)
         next.midSend = clamp(next.midSend, 0, 1)
         next.sideSend = clamp(next.sideSend, 0, 1)
@@ -592,7 +591,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         let defaults = SpatialSettings()
         let ms = settings.layout == .msThree
         let cf = settings.layout.usesCrossfeed
-        let room = settings.effectiveRoomEnabled && !settings.usesPhase && settings.next.room == .jacket && settings.layout != .adaptive
+        let room = settings.effectiveRoomEnabled && !settings.usesPhase && settings.next.room == .jacket
         let adaptive = settings.layout == .adaptive
         let decomposing = adaptive && settings.adaptiveAmbientBlend > 0
         let enhanced = decomposing && settings.primaryAmbientAlgorithm == .enhanced

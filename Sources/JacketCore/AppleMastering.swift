@@ -2,7 +2,7 @@ import AVFoundation
 import Accelerate
 
 /// Stored independently of room/head-tracking settings. Stable raw values are preference keys.
-public enum SRCMode: String, CaseIterable, Sendable {
+public enum SRCMode: String, CaseIterable, Codable, Sendable {
     case jacket, mastering, masteringHigh, normal, minimumPhase
 
     public var title: String {

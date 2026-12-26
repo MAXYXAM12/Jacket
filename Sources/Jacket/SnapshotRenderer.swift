@@ -43,7 +43,7 @@ enum SnapshotRenderer {
 
         let hosting = NSHostingView(rootView: root)
         hosting.appearance = NSAppearance(named: .darkAqua)
-        hosting.frame = NSRect(x: 0, y: 0, width: 640, height: height)
+        hosting.frame = NSRect(x: 0, y: 0, width: 817, height: height)
         hosting.layoutSubtreeIfNeeded()
         hosting.displayIfNeeded()
         writePNG(of: hosting, to: ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PATH"] ?? path)
@@ -267,6 +267,27 @@ extension SnapshotRenderer {
               let data = NSBitmapImageRep(cgImage:cg).representation(using:.png, properties:[:])
         else { return false }
         do { try data.write(to:URL(fileURLWithPath:path), options:.withoutOverwriting); return true }
+        catch { print(error); return false }
+    }
+}
+
+extension SnapshotRenderer {
+    /// Offscreen room chart fixture. No playback engine, camera or library.
+    @MainActor static func renderRoomCharts(to path: String) -> Bool {
+        var s = SpatialSettings()
+        s.enabled = true; s.layout = .directStereo; s.erEnabled = true
+        s.next.room = .jacket; s.lateRt60Seconds = 1.2; s.lateDampingHz = 4000
+        guard let measurement = SpatialRoomProcessor.measureLateDecay(settings: s) else { return false }
+        let content = VStack(alignment: .leading, spacing: 14) {
+            Text("房间声学 · Jacket").font(.headline)
+            EarlyReflectionPreview(settings: s)
+            RoomDecayCharts(measurement: measurement)
+        }.padding(20).frame(width: 560).background(Color(nsColor: .windowBackgroundColor)).preferredColorScheme(.dark)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = 2
+        guard let cg = renderer.cgImage,
+              let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return false }
+        do { try data.write(to: URL(fileURLWithPath: path), options: .withoutOverwriting); return true }
         catch { print(error); return false }
     }
 }

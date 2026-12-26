@@ -332,3 +332,49 @@ func checkProgressive() throws {
     try expect(index==frames,"missing tail")
     print("PASS  Progressive boundaries, immutable prefixes, tail, phase and headroom gates")
 }
+
+func checkListeningPresetsAndRooms() throws {
+    var s=SpatialSettings.adaptiveReference
+    s.next.room = .jacket
+    s.next.adaptiveRoom=true
+    s.lateRt60Seconds=1.7
+    s.normalize()
+    let cfg=SpatialPrepConfig(settings:s)
+    try expect(cfg.roomEnabled && s.next.room == .jacket,"P/A Jacket room must survive normalization")
+    try expect(SpatialRoomProcessor.earlyTaps(settings:s).count==3,"P/A ER")
+    let preset=ListeningPreset(name:"  电影 · 近场 ",spatial:s,upsampling:true,factor:4,converter:.mastering,
+        filter:.standard,normalization:true,targetLUFS:-16,peakProtection:true,ceilingDB:-1)
+    let data=try preset.exported()
+    let copy=try ListeningPreset.imported(data,existing:[])
+    let duplicate=try ListeningPreset.imported(data,existing:[copy])
+    try expect(copy.id != preset.id && duplicate.id != copy.id && duplicate.name=="电影 · 近场 (2)","import must not overwrite")
+    try expect(copy.name=="电影 · 近场" && copy.spatial==s && copy.converter == .mastering &&
+               copy.factor==4 && copy.targetLUFS == -16 && copy.filter == .standard,"preset round trip")
+    var json=try JSONSerialization.jsonObject(with:data) as! [String:Any]
+    json["version"]=2
+    let invalid=try JSONSerialization.data(withJSONObject:json)
+    for bad in [invalid,Data("{}".utf8),Data(repeating:0,count:ListeningPreset.fileLimit+1)] {
+        let rejected=(try? ListeningPreset.imported(bad,existing:[])) == nil
+        try expect(rejected,"reject invalid preset")
+    }
+    let audio=testSignal(rate:48000,count:24000)
+    for method in PrimaryAmbientAlgorithm.allCases {
+        s.primaryAmbientAlgorithm=method
+        s.next.adaptiveRoom=false
+        guard let dry=SpatialPreprocessor.process(stereo:audio,config:.init(settings:s)) else { throw CheckError(message:"P/A dry failed") }
+        s.next.adaptiveRoom=true
+        guard let wet=SpatialPreprocessor.process(stereo:audio,config:.init(settings:s)) else { throw CheckError(message:"P/A wet failed") }
+        for c in 0..<2 {
+            let d=dry.buffers[c].floatChannelData![0],w=wet.buffers[c].floatChannelData![0]
+            let a=dry.stereoBuffer!.floatChannelData![c],b=wet.stereoBuffer!.floatChannelData![c]
+            var reference=SpatialRoomProcessor.State(sampleRate:48000,config:cfg,send:cfg.sideReverbBlend,channelVariant:c)
+            var worst:Float=0,delta:Float=0
+            for i in 0..<24000 {
+                worst=max(worst,abs(Float(reference.process(Double(d[i])))-w[i]),abs(a[i]-b[i]))
+                delta=max(delta,abs(d[i]-w[i]))
+            }
+            try expect(worst<1e-6 && delta>1e-5,"P/A room must affect front only, once")
+        }
+    }
+    print("PASS  Named preset round trip / rejection / duplicate handling · P/A front-only room across all algorithms")
+}

@@ -6,6 +6,7 @@ import SwiftUI
 struct SpatialSettingsView: View {
     @EnvironmentObject private var player: AudioPlayer
     var snapshotHeight: CGFloat? = 1500
+    @Binding var draftPending: Bool
     @ViewState private var draft = SpatialSettings()
     @ViewState private var initialized = false
     @ViewState private var actionMessage: String?
@@ -31,7 +32,7 @@ struct SpatialSettingsView: View {
 
     private var dirty: Bool { draft != player.spatialSettings }
     private enum Panel: String, Identifiable {
-        case overview = "方案", analysis = "分解", bands = "分频", scene = "声场", room = "房间", renderer = "渲染", pose = "头动"
+        case overview = "方案", analysis = "P/A 分解", bands = "M/S 分频", scene = "声场", room = "房间", renderer = "渲染", pose = "头动"
         var id: Self { self }
     }
     @ViewState private var panel: Panel = .overview
@@ -43,12 +44,13 @@ struct SpatialSettingsView: View {
         if draft.layout == .adaptive { items.append(.analysis) }
         if draft.layout == .msThree { items.append(.bands) }
         if draft.layout.hasPointSources { items.append(.scene) }
-        if draft.layout.supportsRoom || draft.layout == .adaptive { items.append(.room) }
+        if draft.layout.supportsRoom { items.append(.room) }
         if draft.layout.usesHeadTracking { items += [.renderer,.pose] }
         return items
     }
     private var plan: PlaybackPlan { PlaybackPlan(draft,peakProtection:player.peakProtection,normalization:player.normalizationEnabled) }
     private var actionHint: String {
+        if player.liveInput.busy { return "外部输入使用启动时的设置。应用更改后，请重新启动输入。" }
         if !dirty { return "几何和头位支持实时调整。其他参数编辑后统一应用。" }
         if player.currentTrack == nil { return "应用后保存，下次载入时生效。" }
         switch player.changeForDraft(draft) {
@@ -143,6 +145,7 @@ struct SpatialSettingsView: View {
         .onAppear {
             if !initialized { draft = player.spatialSettings; initialized = true }
         }
+        .onChange(of:dirty,initial:true) { _, value in draftPending=value }
         .onChange(of: player.spatialSettings) { old, new in
             if draft == old { draft = new }
         }
@@ -163,7 +166,7 @@ struct SpatialSettingsView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(dirty ? JacketTheme.accentWarm : .primary)
                 Text(actionHint)
-                    .font(.system(size: 10))
+                    .font(.caption)
                     .foregroundStyle(JacketTheme.secondaryText)
             }
             Spacer()
@@ -214,7 +217,7 @@ struct SpatialSettingsView: View {
 
     private var statusSection: some View {
         Section {
-            Button("载入参考配置 · 前方 ±30° / 环境 ±110°") {
+            Button("载入 P/A 参考配置 · 前方 ±30° / 环境 ±110°") {
                 draft = .adaptiveReference
             }
             LabeledContent("已应用配置") {
@@ -226,7 +229,7 @@ struct SpatialSettingsView: View {
             if player.spatialSettings.enabled {
                 LabeledContent("运行状态") {
                     Text(player.spatialStatusText)
-                        .font(.system(size: 10))
+                        .font(.caption)
                         .foregroundStyle(JacketTheme.secondaryText)
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
@@ -251,7 +254,7 @@ struct SpatialSettingsView: View {
         } header: {
             Label("播放状态", systemImage: "headphones")
         } footer: {
-            Text("仅对 Jacket 的本地空间播放链路生效。关闭时保留普通立体声播放及已配置的空间参数。切换设置页时会保留草稿，请在关闭前应用。")
+            Text("本地播放按已应用的参数处理。外部输入在启动时读取空间设置，修改后请重新启动输入。")
         }
     }
 
@@ -301,7 +304,7 @@ struct SpatialSettingsView: View {
                     : "当前环境没有可用的 Apple Peak Limiter。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text("采样率转换器和升频倍率统一在「升频」中设置。").font(.caption).foregroundStyle(.secondary)
+            Text("采样率转换器和升频倍率统一在「升频与滤波」中设置。").font(.caption).foregroundStyle(.secondary)
         } header: {
             Label("Apple 空间渲染", systemImage:"waveform.circle")
         }
@@ -473,12 +476,17 @@ struct SpatialSettingsView: View {
             if draft.effectiveRoomEnabled {
                 if !draft.usesPhase {
                     Picker("房间引擎",selection:binding(\.next.room)) {
-                        if draft.layout != .adaptive { Text("Jacket").tag(RoomEngine.jacket) }
+                        Text("Jacket · 早期反射与晚混响").tag(RoomEngine.jacket)
                         Text("Apple Reverb").tag(RoomEngine.apple)
                         if draft.canUsePhase { Text("镜像反射 + Apple Reverb").tag(RoomEngine.rays) }
                     }
                 }
 
+                if draft.usesPhase {
+                    Text("PHASE 使用自己的房间。要选 Jacket，请在「渲染」切换至 Apple Auto 或 HRTF HQ。").font(.callout).foregroundStyle(.secondary)
+                } else if draft.layout == .adaptive {
+                    Text("仅处理前方主声。分解出的环境声仍按「声场」中的设置独立发送。").font(.callout).foregroundStyle(.secondary)
+                }
                 Picker("房间尺度", selection: binding(\.erPreset)) {
                     ForEach(SpatialReverbPreset.selectableScales) { preset in
                         Text(preset.title).tag(preset)
@@ -502,9 +510,13 @@ struct SpatialSettingsView: View {
                         numberRow("晚混响高频阻尼", nil, \.lateDampingHz, unit: "Hz", digits: 0)
                         numberRow("瞬态保护", "0 = 关闭；1 = 最大抑制起音时的湿声发送", \.transientProtection)
                     }
+                    EarlyReflectionPreview(settings: draft)
                     RoomDecayPreview(settings: draft)
                 } else {
-                    Text("衰减曲线仅适用于 Jacket 房间引擎。这里没有测量 Apple Reverb 或 PHASE 的输出。")
+                    if draft.usesRays {
+                        EarlyReflectionPreview(settings: draft)
+                    }
+                    Text("Apple Reverb / PHASE 的内部响应未测量，不以 Jacket 模型替代其 RT60。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

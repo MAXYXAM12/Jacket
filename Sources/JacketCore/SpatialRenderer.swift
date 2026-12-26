@@ -311,23 +311,30 @@ public final class SpatialRenderer {
         offset: Double,
         through: Int? = nil,
         completion: @escaping () -> Void
-    ) {
+    ) throws {
         stopPlayers()
+        guard channels?.layout == layout, layout == connectedLayout else { throw AudioPipelineError.invalidSource }
+        defer { if activeClockNode == nil { stopPlayers() } }
         let rate = stereoBuffer.format.sampleRate
         let startFrame = AVAudioFramePosition((max(0, offset) * rate).rounded())
 
         switch layout {
         case .ambienceBed, .crossfeed:
-            guard let buffer = slice(channels?.stereoBuffer ?? stereoBuffer, from: startFrame) else { return }
+            if layout == .crossfeed || SpatialPrepConfig(settings: currentSettings).roomEnabled {
+                guard channels?.stereoBuffer != nil else { throw AudioPipelineError.invalidSource }
+            }
+            guard let buffer = slice(channels?.stereoBuffer ?? stereoBuffer, from: startFrame) else { throw AudioPipelineError.invalidSource }
             activeClockNode = bedPlayer
             bedPlayer.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
                 completion()
             }
         case .msThree:
-            guard let channels, channels.buffers.count == 3 else { return }
+            guard let channels, channels.buffers.count == 3 else { throw AudioPipelineError.invalidSource }
+            let buffers = channels.buffers.compactMap { slice($0, from: startFrame) }
+            guard buffers.count == 3 else { throw AudioPipelineError.invalidSource }
             let players = [centerPlayer, leftPlayer, rightPlayer]
             for (index, player) in players.enumerated() {
-                guard let buffer = slice(channels.buffers[index], from: startFrame) else { return }
+                let buffer = buffers[index]
                 if index == 0 {
                     player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
                         completion()
@@ -338,15 +345,15 @@ public final class SpatialRenderer {
                 }
             }
         case .directStereo, .speakerNatural, .stereoMonitor, .adaptive:
-            guard let channels, channels.buffers.count == 2 else { return }
+            guard let channels, channels.buffers.count == 2 else { throw AudioPipelineError.invalidSource }
             let front = channels.buffers.compactMap { PCMWindow.view($0,start:Int(startFrame),end:through) }
-            guard front.count == 2 else { return }
+            guard front.count == 2 else { throw AudioPipelineError.invalidSource }
             var rear: [AVAudioPCMBuffer] = []
             if layout == .adaptive {
                 let buffers = channels.routed.isEmpty ? [channels.stereoBuffer].compactMap { $0 } : channels.routed
                 rear = buffers.compactMap { PCMWindow.view($0,start:Int(startFrame),end:through) }
                 let nodes = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
-                guard rear.count == nodes.count else { return }
+                guard rear.count == nodes.count else { throw AudioPipelineError.invalidSource }
                 for (node,b) in zip(nodes,rear) { node.scheduleBuffer(b) }
             }
             leftPlayer.scheduleBuffer(front[0],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
@@ -395,6 +402,32 @@ public final class SpatialRenderer {
         leftPlayer.scheduleBuffer(windows[0],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
     }
 
+    /// Append one complete, immutable live block. All sources receive the
+    /// same frame count; the front clock signals actual playback completion.
+    func appendLive(_ channels: SpatialChannels, completion: @escaping () -> Void) throws {
+        guard let layout = connectedLayout, channels.layout == layout, phase == nil, activeClockNode != nil else {
+            throw AudioPipelineError.invalidSource
+        }
+        if layout == .adaptive {
+            guard let frames = channels.buffers.first?.frameLength else { throw AudioPipelineError.invalidSource }
+            try appendAdaptive(channels, frames: 0..<Int(frames), completion: completion)
+            return
+        }
+        if layout == .crossfeed || layout == .ambienceBed {
+            guard let b=channels.stereoBuffer,b.frameLength>0 else { throw AudioPipelineError.invalidSource }
+            bedPlayer.scheduleBuffer(b,at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
+            return
+        }
+        let players = layout == .msThree ? [centerPlayer,leftPlayer,rightPlayer] : [leftPlayer,rightPlayer]
+        guard channels.buffers.count==players.count,let frames=channels.buffers.first?.frameLength,frames>0,
+              channels.buffers.allSatisfy({$0.frameLength==frames}) else { throw AudioPipelineError.invalidSource }
+        for i in players.indices {
+            if i == 0 { players[i].scheduleBuffer(channels.buffers[i],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() } }
+            else { players[i].scheduleBuffer(channels.buffers[i]) }
+        }
+        for ray in rays { ray.player.scheduleBuffer(channels.buffers[ray.side]) }
+    }
+
     public func play() {
         transportWantsPlay = true
         if let phase { phase.play(); return }
@@ -420,6 +453,7 @@ public final class SpatialRenderer {
     }
 
     private func stopPlayers() {
+        activeClockNode = nil
         transportWantsPlay = false
         phase?.stop(); phase = nil
         for node in ambientNodes + rays.map({ $0.player }) { node.stop() }

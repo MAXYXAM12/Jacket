@@ -32,11 +32,12 @@ public enum SpatialPreprocessor {
             return (buffer, data[0])
         }
 
-        func room(_ buffer: AVAudioPCMBuffer, send: Double, variant: Int = 0) {
-            guard let data = buffer.floatChannelData else { return }
-            SpatialRoomProcessor.process(
+        func room(_ buffer: AVAudioPCMBuffer, send: Double, variant: Int = 0) -> Bool {
+            guard let data = buffer.floatChannelData else { return false }
+            return SpatialRoomProcessor.process(
                 input: data[0], output: data[0], count: frames,
-                sampleRate: fs, config: config, send: send, channelVariant: variant
+                sampleRate: fs, config: config, send: send, channelVariant: variant,
+                isCancelled: isCancelled
             )
         }
 
@@ -49,6 +50,7 @@ public enum SpatialPreprocessor {
             ambient.frameLength = stereo.frameLength
             let amount = Float(min(max(config.adaptiveAmbientBlend, 0), 1))
             guard let mapper = SpatialScene.Mapper(ambient,route:config.ambient) else { return nil }
+            let frontRoom = SpatialRoomProcessor.FrontRoom(rate:fs,config:config)
             let result = SpatialChannels(layout:.adaptive, buffers:[leftBuffer,rightBuffer],
                 monoFormat:monoFormat, stereoBuffer:ambient, routed:mapper.buffers)
             if amount == 0 {
@@ -109,6 +111,7 @@ public enum SpatialPreprocessor {
                     guard !isCancelled(), let guidance,
                           ResidualRouting.route(source,primaryL,primaryR,destination,amount:amount,
                             config:config,music:guidance,rate:fs,span:span,state:&sender,cancelled:isCancelled),
+                          frontRoom?.apply(primaryL,primaryR,span,cancelled:isCancelled) != false,
                           mapper.fill(span,cancelled:isCancelled) else { return false }
                     if span.upperBound < frames {
                         work?.stage("NMF + WPE 精修 · " + String(span.upperBound*100/frames) + "%")
@@ -123,6 +126,7 @@ public enum SpatialPreprocessor {
                 } else if !commit(0..<frames) { return nil }
                 return result
             }
+            guard frontRoom?.apply(primaryL,primaryR,0..<frames,cancelled:isCancelled) != false else { return nil }
             return mapper.fill(0..<frames,cancelled:isCancelled) ? result : nil
         case .crossfeed:
             guard let buffer = AVAudioPCMBuffer(pcmFormat: stereo.format,
@@ -134,24 +138,25 @@ public enum SpatialPreprocessor {
                 count: frames, sampleRate: fs, config: config)
             return SpatialChannels(layout: .crossfeed, buffers: [], monoFormat: nil, stereoBuffer: buffer)
         case .ambienceBed:
-            guard config.roomEnabled,
-                  let buffer = AVAudioPCMBuffer(
+            guard config.roomEnabled else {
+                return SpatialChannels(layout: .ambienceBed, buffers: [], monoFormat: nil)
+            }
+            guard let buffer = AVAudioPCMBuffer(
                     pcmFormat: stereo.format,
                     frameCapacity: AVAudioFrameCount(frames)
                   ),
-                  let destination = buffer.floatChannelData else {
-                return SpatialChannels(layout: .ambienceBed, buffers: [], monoFormat: nil)
-            }
+                  let destination = buffer.floatChannelData else { return nil }
             buffer.frameLength = AVAudioFrameCount(frames)
             let bytes = frames * MemoryLayout<Float>.stride
             memcpy(destination[0], source[0], bytes)
             memcpy(destination[1], source[1], bytes)
-            room(buffer, send: config.sideReverbBlend, variant: 0)
             // 分别处理右声道，形成轻微去相关的左右房间反射。
-            SpatialRoomProcessor.process(
-                input: destination[1], output: destination[1], count: frames,
-                sampleRate: fs, config: config, send: config.sideReverbBlend, channelVariant: 1
-            )
+            guard room(buffer, send: config.sideReverbBlend, variant: 0),
+                  SpatialRoomProcessor.process(
+                    input: destination[1], output: destination[1], count: frames,
+                    sampleRate: fs, config: config, send: config.sideReverbBlend, channelVariant: 1,
+                    isCancelled: isCancelled
+                  ) else { return nil }
             return SpatialChannels(
                 layout: .ambienceBed, buffers: [], monoFormat: nil, stereoBuffer: buffer
             )
@@ -195,8 +200,8 @@ public enum SpatialPreprocessor {
             }
             let sg = Float(config.sideGain)
             for i in 0..<frames { s[i] *= sg }
-            room(mBuf, send: config.centerReverbBlend)
-            room(sBuf, send: config.sideReverbBlend)
+            guard room(mBuf, send: config.centerReverbBlend),
+                  room(sBuf, send: config.sideReverbBlend) else { return nil }
             for i in 0..<frames { n[i] = -s[i] }
             return SpatialChannels(layout: .msThree, buffers: [mBuf, sBuf, nBuf], monoFormat: monoFormat)
 
@@ -217,8 +222,8 @@ public enum SpatialPreprocessor {
                 )
             }
             if config.layout != .stereoMonitor {
-                room(lBuf, send: config.sideReverbBlend, variant: 0)
-                room(rBuf, send: config.sideReverbBlend, variant: 1)
+                guard room(lBuf, send: config.sideReverbBlend, variant: 0),
+                      room(rBuf, send: config.sideReverbBlend, variant: 1) else { return nil }
             }
             return SpatialChannels(layout: config.layout, buffers: [lBuf, rBuf], monoFormat: monoFormat)
         }

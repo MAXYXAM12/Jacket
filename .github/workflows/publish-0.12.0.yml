@@ -1,0 +1,90 @@
+name: Publish Jacket 0.12.0
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.12.0.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: jacket-v0.12.0
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" = 0.12.0
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" = 60
+          test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 26
+          zsh Scripts/package.sh --dmg
+          bin="$(swift build --disable-sandbox -c release -debug-info-format none --show-bin-path)"
+          "$bin/JacketChecks" --spatial-dsp
+          (cd dist && shasum -a 256 -c Jacket-0.12.0.dmg.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jacket-0.12.0-release
+          if-no-files-found: error
+          retention-days: 3
+          path: |
+            dist/Jacket-0.12.0.dmg
+            dist/Jacket-0.12.0.dmg.sha256
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Jacket-0.12.0-release
+          path: dist
+      - name: Verify uploaded assets and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v0.12.0
+          asset=Jacket-0.12.0.dmg
+          (cd dist && sha256sum -c "$asset.sha256")
+          cat > release-notes.md <<'NOTES'
+          Apple Silicon · macOS 14.2+ · Build 60
+
+          ### 中文
+          - 在「设置 → 外部输入」选择正在播放的音频进程，或从 BlackHole 2ch 接收双声道音频。两条路径均支持实时 P/A、头动和房间处理。首次启动时请按系统提示授权。实时输入存在缓冲延迟，不运行整曲精修或自定义升频。
+          - P/A 在 Apple Auto 与 HRTF HQ 下可为前方主声使用 Jacket 房间，并查看反射和分频段衰减曲线。PHASE 沿用自己的房间。
+          - 设置按播放、声音处理和应用分组。可命名保存听音预设，按需导出、导入 JSON。导入不自动应用，也不切换设备或硬件音量。
+          - 保留 0.11.3 的玻璃播放栏、原生音量滑块与合并写入逻辑。打包时校验链接 SDK。
+
+          ### English
+          - Capture one selected audio process or a BlackHole 2ch input. Both support live P/A, tracking and room processing. Allow capture when prompted. Live processing adds buffering latency and skips whole-track refinement and custom upsampling.
+          - Apply Jacket room processing to front sources in P/A with Apple Auto or HRTF HQ. Inspect reflections and band decay. PHASE retains its own room.
+          - Settings are grouped by playback, audio processing and app preferences. Save named listening presets and share JSON files. Imports require explicit application. Device and hardware volume remain local.
+          - Retain the 0.11.3 glass player and native volume slider with coalesced writes. Packaging verifies the linked SDK.
+
+          The application is ad-hoc signed and not notarized.
+          NOTES
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          gh release create "$tag" "dist/$asset" "dist/$asset.sha256" \
+            --target "$GITHUB_SHA" --title "Jacket 0.12.0" --notes-file release-notes.md --draft
+          gh release download "$tag" --pattern "$asset" --pattern "$asset.sha256" --dir verified
+          cmp "dist/$asset.sha256" "verified/$asset.sha256"
+          (cd verified && sha256sum -c "$asset.sha256")
+          gh release edit "$tag" --draft=false --latest

@@ -1259,6 +1259,10 @@ if CommandLine.arguments.contains("--matchtest") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--live-input") {
+    do { try checkListeningPresetsAndRooms(); print(try LiveInputDiagnostics.run()); exit(0) }
+    catch { print("FAIL: \(error.localizedDescription)"); exit(1) }
+}
 if CommandLine.arguments.contains("--webdsp") {
     let report = WebAudioBridge.runOfflineDSPCheck()
     print(report, terminator: "")

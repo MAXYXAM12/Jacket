@@ -346,6 +346,10 @@ enum JacketLauncher {
             _ = NSApplication.shared
             exit(SnapshotRenderer.renderAlbumGrid(to: CommandLine.arguments[2]) ? 0 : 1)
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--room-fixture" {
+            _ = NSApplication.shared
+            exit(SnapshotRenderer.renderRoomCharts(to: CommandLine.arguments[2]) ? 0 : 1)
+        }
         if CommandLine.arguments.dropFirst().first == "--spatial-report" {
             Task {
                 let report = await AppleWorker.measure()
@@ -435,6 +439,8 @@ struct JacketApp: App {
             }
 
             CommandMenu("播放") {
+                Button("停止外部音频输入") { playback.player.liveInput.stop() }
+                Divider()
                 Button(playback.isPlaying ? "暂停" : "播放") {
                     playback.togglePlay()
                 }

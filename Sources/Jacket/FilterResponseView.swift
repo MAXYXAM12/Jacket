@@ -206,6 +206,8 @@ struct PlotSpec {
     let color: Color
     let xLabel: (Double) -> String
     let yLabel: (Double) -> String
+    var pointsOnly = false
+    var stems = false
 }
 
 struct ResponsePlot: View {
@@ -316,14 +318,21 @@ struct ResponsePlot: View {
             )
         }
 
-        guard spec.xs.count == spec.ys.count, spec.xs.count > 1 else { return }
+        guard spec.xs.count == spec.ys.count, !spec.xs.isEmpty else { return }
         var curve = Path()
+        var connected = false
         for index in spec.xs.indices {
+            guard spec.xs[index].isFinite, spec.ys[index].isFinite else { connected = false; continue }
             let point = CGPoint(x: px(spec.xs[index]), y: py(spec.ys[index]))
-            if index == 0 {
-                curve.move(to: point)
-            } else {
+            if spec.stems {
+                curve.move(to: CGPoint(x: point.x, y: rect.maxY))
                 curve.addLine(to: point)
+            } else if !spec.pointsOnly {
+                if connected { curve.addLine(to: point) } else { curve.move(to: point) }
+                connected = true
+            }
+            if spec.pointsOnly || spec.stems {
+                context.fill(Path(ellipseIn: CGRect(x: point.x-2, y: point.y-2, width: 4, height: 4)), with: .color(spec.color))
             }
         }
         context.stroke(

@@ -9,6 +9,7 @@ func checkSpatialAudio(includeHRTF: Bool = true) throws {
     try checkSpatialBandsAndNatural()
     try checkSpatialRoomAndTransient()
     try checkRoomDecayPreview()
+    try checkRoomEarlyTapsAndCancellation()
     if includeHRTF { try checkSpatialRendererHeadTurn() }
     try checkSpatialSettingsCodable()
     print("PASS  空间音频：M/S 拆分 · 零相位高频侧搁架 · 房间处理 · 参数归一化" + (includeHRTF ? " · HRTF 转头" : " (不含系统 HRTF)"))
@@ -176,12 +177,45 @@ private func checkRoomDecayPreview() throws {
         try expect(abs(short.designRT60 - 0.55) < 0.001, "medium-room design RT60")
         try expect((short.rt60FromT20 ?? 0) > 0 && (long.rt60FromT20 ?? 0) > (short.rt60FromT20 ?? 0) * 1.4,
                    "longer design RT60 produces a longer fitted decay")
+        try expect(long.bands.map(\.centerHz) == [125, 250, 500, 1000, 2000, 4000, 8000], "octave bands")
+        try expect(long.bands.compactMap(\.rt60FromT20).count >= 4, "usable band fits")
+        print("ROOM long T20", long.rt60FromT20 as Any, "T30", long.rt60FromT30 as Any, "bands", long.bands.map { $0.rt60FromT20 as Any })
+        try expect((long.rt60FromT30 ?? 0) > 0, "longer regression interval")
     }
     settings.sideReverbBlend = 0
     try expect(SpatialRoomProcessor.measureLateDecay(settings: settings) == nil, "silent room has no preview")
     settings.sideReverbBlend = 0.30
     settings.next.room = .apple
     try expect(SpatialRoomProcessor.measureLateDecay(settings: settings) == nil, "Apple room is not a Jacket estimate")
+}
+
+private func checkRoomEarlyTapsAndCancellation() throws {
+    let rate = 48_000.0
+    var s = SpatialSettings()
+    s.enabled = true; s.layout = .directStereo; s.erEnabled = true; s.next.room = .jacket
+    s.earlyDelayMs = 16; s.earlyLevelDb = -6; s.sideReverbBlend = 0.5; s.erPreset = .mediumRoom
+    let left = SpatialRoomProcessor.earlyTaps(settings: s)
+    let right = SpatialRoomProcessor.earlyTaps(settings: s, side: 1)
+    try expect(left.count == 3 && right.count == 3, "actual ER taps")
+    try expect(abs(left[0].milliseconds - 16) < 0.03 && right[0].milliseconds > left[0].milliseconds, "delay and channel variant")
+    try expect(abs(left[0].gainDb - (-6 + 20*log10(0.5))) < 0.001, "relative send level")
+    s.next.room = .rays
+    let rays = SpatialRoomProcessor.earlyTaps(settings: s)
+    try expect(rays.count == 6, "six image-source paths")
+    try expect(zip(rays, rays.dropFirst()).allSatisfy { $0.milliseconds <= $1.milliseconds }, "sorted image-source delays")
+    s.next.room = .apple
+    try expect(SpatialRoomProcessor.earlyTaps(settings: s).isEmpty, "no fake Apple reflection")
+    s.next.room = .jacket
+    s.layout = .msThree; s.centerReverbBlend = 0; s.sideReverbBlend = 0.5
+    try expect(SpatialRoomProcessor.earlyTaps(settings: s).isEmpty &&
+               SpatialRoomProcessor.earlyTaps(settings: s, side: 1).count == 3, "Mid and Side independent")
+    s.layout = .ambienceBed
+    let buffer = makeStereoBuffer(rate: rate, frames: 32768, left: { _ in 0.01 }, right: { _ in 0.01 })
+    var calls = 0
+    let result = SpatialPreprocessor.process(stereo: buffer, config: SpatialPrepConfig(settings: s), isCancelled: {
+        calls += 1; return calls > 2
+    })
+    try expect(result == nil && calls > 2, "cancelled room preparation does not return partial or bypass buffer")
 }
 
 private func checkSpatialRoomAndTransient() throws {
@@ -248,7 +282,7 @@ private func runHeadTurnRender() throws {
     settings.centerGain = 0.95; settings.sideGain = 1.35; settings.speakerRadiusMeters = 1.5
     settings.distanceReferenceMeters = 1.5; settings.manualYawEnabled = false
     renderer.apply(settings)
-    renderer.schedule(channels: channels, stereoBuffer: stereo, layout: .msThree, offset: 0, completion: {})
+    try renderer.schedule(channels: channels, stereoBuffer: stereo, layout: .msThree, offset: 0, completion: {})
     renderer.play()
     let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: 4096)!
     func measure(yaw: Double) throws -> Double {

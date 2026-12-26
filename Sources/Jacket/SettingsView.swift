@@ -70,10 +70,10 @@ struct BasicSettingsView: View {
                 aboutSection
             case "src": filterSection
             case "levels": levelSection
-            default:
-                deviceSection
+            case "status":
                 pipelineSection
                 preparationSection
+            default: deviceSection
             }
         }
         .formStyle(.grouped)
@@ -195,8 +195,8 @@ struct BasicSettingsView: View {
                 Text(usesAppleSRC || spec.supportsFourTimes
                      ? "按源时钟族整数倍升频，设备不支持目标时尝试回落到同族较低采样率。"
                      : "当前滤波器结构仅支持 2×；更换回支持 4× 的算法后恢复所选倍率偏好。")
-                    .font(.system(size: 9))
-                    .foregroundStyle(JacketTheme.tertiaryText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 }
@@ -324,8 +324,8 @@ struct BasicSettingsView: View {
             Label("升频滤波", systemImage: "slider.horizontal.3")
         } footer: {
             Text("仅影响需要转换采样率的本地文件。转换器、倍率和滤波参数在下次载入时生效，点击应用可在当前位置重新准备。")
-                .font(.system(size: 9))
-                .foregroundStyle(JacketTheme.tertiaryText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -351,8 +351,8 @@ struct BasicSettingsView: View {
                 }
                 if let note {
                     Text(note)
-                        .font(.system(size: 9))
-                        .foregroundStyle(JacketTheme.tertiaryText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -434,14 +434,14 @@ struct BasicSettingsView: View {
     private func derivedCell(_ label: String, _ value: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 9))
-                .foregroundStyle(JacketTheme.tertiaryText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text(value)
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.primary.opacity(0.9))
             Text(detail)
-                .font(.system(size: 8))
-                .foregroundStyle(JacketTheme.tertiaryText)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -535,7 +535,7 @@ struct BasicSettingsView: View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(JacketTheme.tertiaryText)
+                .foregroundStyle(.secondary)
             Rectangle()
                 .fill(.primary.opacity(0.08))
                 .frame(height: 1)
@@ -622,7 +622,7 @@ struct BasicSettingsView: View {
                     set: { player.peakProtection = $0 }
                 ))
                 Text("可选静态衰减")
-                    .font(.caption).foregroundStyle(JacketTheme.tertiaryText)
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             HStack {
@@ -644,7 +644,7 @@ struct BasicSettingsView: View {
                     .foregroundStyle(JacketTheme.secondaryText)
             }
 
-            Toggle("音量归一化", isOn: $player.normalizationEnabled)
+            Toggle("响度归一化", isOn: $player.normalizationEnabled)
             HStack {
                 Text("目标响度（仅衰减）")
                 Spacer()
@@ -664,8 +664,8 @@ struct BasicSettingsView: View {
                     .foregroundStyle(JacketTheme.secondaryText)
             }
             Text("按整曲积分响度与估算峰值决定静态衰减，不提升较安静的曲目、不插入 Limiter。Float32 格式并不保证后续硬件不会过载；HRTF 最终峰值尚无硬限制。参数随下次载入生效，也可立即重新处理。")
-                .font(.system(size: 9))
-                .foregroundStyle(JacketTheme.tertiaryText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             Button("将电平设置应用到当前曲目") { player.applyDSPSettingsToCurrentTrack() }
                 .disabled(player.currentTrack == nil)
@@ -697,7 +697,7 @@ struct BasicSettingsView: View {
     private var deviceSection: some View {
         Section {
             HStack(spacing: 8) {
-                Picker("当前输出选择", selection: Binding(
+                Picker("本地播放设备", selection: Binding(
                     get: { player.selectedOutputUID ?? "" },
                     set: { if !$0.isEmpty { player.selectOutputDevice(uid: $0) } }
                 )) {
@@ -709,12 +709,12 @@ struct BasicSettingsView: View {
                 Button {
                     player.refreshAvailableOutputDevices()
                 } label: {
-                    Label("刷新输出设备列表", systemImage: "arrow.clockwise")
+                    Label("刷新", systemImage: "arrow.clockwise")
                         .font(.system(size: 10))
                 }
             }
 
-            Toggle("Hog Mode 独占输出", isOn: $player.hogModeEnabled)
+            Toggle("独占输出（Hog Mode）", isOn: $player.hogModeEnabled)
 
             LabeledContent("设备最高支持采样率") {
                 Text(player.deviceMaximumRateSummary)
@@ -730,8 +730,8 @@ struct BasicSettingsView: View {
                         .font(.system(size: 11, design: .monospaced))
                     if player.usesNativeFloatOutput {
                         Text("内置固定")
-                            .font(.system(size: 8))
-                            .foregroundStyle(JacketTheme.tertiaryText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -761,7 +761,7 @@ struct BasicSettingsView: View {
                 } else {
                     Text("未验证")
                         .font(.system(size: 10))
-                        .foregroundStyle(JacketTheme.tertiaryText)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -787,8 +787,8 @@ struct BasicSettingsView: View {
             Label("输出设备", systemImage: "headphones")
         } footer: {
             Text("Jacket 通过 AUHAL 锁定所选设备，不跟随 macOS 系统默认输出切换。内置端点固定 32-bit Float 输出。")
-                .font(.system(size: 9))
-                .foregroundStyle(JacketTheme.tertiaryText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -913,19 +913,19 @@ private struct ResponseMetric: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 9))
-                .foregroundStyle(JacketTheme.tertiaryText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
                     .font(.system(size: 14, weight: .semibold, design: .monospaced))
                 Text(unit)
                     .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(JacketTheme.tertiaryText)
+                    .foregroundStyle(.secondary)
             }
             .foregroundStyle(passed ? Color.primary.opacity(0.92) : JacketTheme.accentWarm)
             Text(target)
                 .font(.system(size: 8, design: .monospaced))
-                .foregroundStyle(JacketTheme.tertiaryText)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
@@ -941,37 +941,83 @@ private struct ResponseMetric: View {
 
 let jacketSettingsPageKey = "jacket.settings.page"
 
-/// Retain the spatial editor while switching tabs, including unapplied edits.
+private struct SettingsPage: Identifiable {
+    let id:String
+    let name:String
+    let symbol:String
+    let group:String
+    init(_ id:String,_ name:String,_ symbol:String,_ group:String) {
+        self.id=id; self.name=name; self.symbol=symbol; self.group=group
+    }
+    static let all:[Self]=[
+        .init("basic","输出设备","headphones","播放"),
+        .init("live","外部输入","arrow.left.arrow.right","播放"),
+        .init("status","播放诊断","waveform.path.ecg","播放"),
+        .init("presets","参数预设","bookmark","声音处理"),
+        .init("src","升频与滤波","waveform","声音处理"),
+        .init("advanced","空间音频","cube.transparent","声音处理"),
+        .init("levels","电平与响度","slider.horizontal.3","声音处理"),
+        .init("appearance","外观","paintpalette","应用"),
+        .init("about","关于 Jacket","info.circle","应用")
+    ]
+}
+
 struct SettingsView: View {
+    @EnvironmentObject private var player: AudioPlayer
     var initialResponse: FilterResponseMeasurement?
     var snapshotHeight: CGFloat?
     @AppStorage(jacketSettingsPageKey) private var page: String = "basic"
+    @ViewState private var draftPending=false
+    private var current:SettingsPage { SettingsPage.all.first { $0.id==page } ?? SettingsPage.all[0] }
 
-    var body: some View {
-        let height = snapshotHeight ?? min(760,max(480,(NSScreen.main?.visibleFrame.height ?? 860)-120))
-        let spatial = page == "advanced"
-        VStack(spacing:0) {
-            Picker("设置",selection:$page) {
-                Text("输出与性能").tag("basic")
-                Text("升频").tag("src")
-                Text("空间音频").tag("advanced")
-                Text("电平").tag("levels")
-                Text("外观").tag("appearance")
-                Text("关于").tag("about")
-            }
-            .pickerStyle(.segmented).labelsHidden().padding(.horizontal,20).frame(height:54)
-            Divider()
-            ZStack {
-                SpatialSettingsView(snapshotHeight:height-55)
-                    .opacity(spatial ? 1 : 0).allowsHitTesting(spatial)
-                    .disabled(!spatial).accessibilityHidden(!spatial)
-                if !spatial {
-                    BasicSettingsView(initialResponse:initialResponse,snapshotHeight:height-55,panel:page)
-                        .id(page)
+    private var navigation:some View {
+        List(selection:Binding<String?>(get:{current.id},set:{ if let id=$0 { page=id } })) {
+            ForEach(["播放","声音处理","应用"],id:\.self) { group in
+                Section(group) {
+                    ForEach(SettingsPage.all.filter{$0.group==group}) { item in
+                        HStack {
+                            Label(item.name,systemImage:item.symbol)
+                            if item.id=="advanced" && draftPending {
+                                Spacer()
+                                Circle().fill(JacketTheme.accent).frame(width:6,height:6).help("有未应用的更改")
+                            }
+                        }.padding(.vertical,3).tag(item.id)
+                    }
                 }
             }
+        }.listStyle(.sidebar).frame(width:176)
+    }
+    var body:some View {
+        let height = snapshotHeight ?? min(760,max(465,(NSScreen.main?.visibleFrame.height ?? 860)-108))
+        let spatial=current.id=="advanced"
+        HStack(spacing:0) {
+            navigation
+            Divider()
+            VStack(spacing:0) {
+                HStack {
+                    Text(current.name).font(.title3.weight(.semibold))
+                    Spacer()
+                    if draftPending && !spatial {
+                        Button("查看空间草稿") { page="advanced" }.controlSize(.small)
+                    }
+                }.frame(height:48).padding(.horizontal,20)
+                Divider()
+                ZStack {
+                    SpatialSettingsView(snapshotHeight:height-49,draftPending:$draftPending)
+                        .opacity(spatial ? 1:0).allowsHitTesting(spatial)
+                        .disabled(!spatial).accessibilityHidden(!spatial)
+                    if current.id=="live" {
+                        LiveInputView(session:player.liveInput,draftPending:draftPending)
+                    } else if current.id=="presets" {
+                        ListeningPresetView(session:player.liveInput,draftPending:$draftPending)
+                    } else if !spatial {
+                        BasicSettingsView(initialResponse:initialResponse,snapshotHeight:height-49,panel:current.id)
+                            .id(current.id)
+                    }
+                }.frame(width:640,height:height-49)
+            }
         }
-        .frame(width:640,height:height)
+        .frame(width:817,height:height)
         .tint(JacketTheme.accent)
     }
 }

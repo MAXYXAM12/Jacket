@@ -294,6 +294,7 @@ private struct PlaybackVolumeControl: View {
             ), in: 0...1, onEditingChanged: editingChanged)
             .frame(width: 72)
             .controlSize(.small)
+            .accessibilityLabel("输出音量")
             .help("输出音量 · \(player.volumeRangeSummary)")
             Text(player.volumeReadout)
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
