@@ -866,6 +866,13 @@ private struct TrackRow: View {
         .onTapGesture(count: 1) { selected.toggle() }
         .handCursor()
         .onHover { hovering = $0 }
+        .contextMenu {
+            Button {
+                playback.spatialExport.choose(track:track,player:playback.player)
+            } label: {
+                Label("导出空间音频 WAV…",systemImage:"waveform.badge.plus")
+            }
+        }
     }
 }
 

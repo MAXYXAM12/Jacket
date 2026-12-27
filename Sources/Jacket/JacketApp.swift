@@ -380,6 +380,7 @@ struct JacketApp: App {
     var body: some Scene {
         WindowGroup("Jacket") {
             ContentView()
+                .modifier(SpatialExportPresentation(controller:playback.spatialExport))
                 .environmentObject(library)
                 .environmentObject(playback)
                 .environmentObject(playback.player)
@@ -390,6 +391,7 @@ struct JacketApp: App {
                 .preferredColorScheme(preferredAppearance)
                 .onAppear { playback.player.onListeningSession = { [weak store = library] event in store?.recordSession(event) } }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    playback.spatialExport.cancel()
                     playback.stop()
                     library.flushPersistence()
                     appleMusicDownloader.shutdown()

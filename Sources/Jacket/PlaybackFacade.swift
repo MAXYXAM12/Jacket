@@ -10,6 +10,7 @@ final class PlaybackFacade: ObservableObject {
     @Published private(set) var isPlaying = false
 
     let player: AudioPlayer
+    let spatialExport = SpatialExportPanel()
     private var cancellables = Set<AnyCancellable>()
 
     init() {

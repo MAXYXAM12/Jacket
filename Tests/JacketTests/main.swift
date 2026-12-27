@@ -1006,6 +1006,14 @@ if CommandLine.arguments.contains("--amstatus")
     }
 }
 
+if CommandLine.arguments.contains("--spatial-wav-export") {
+    Task { @MainActor in
+        do { try await checkSpatialWAVExport(); exit(0) }
+        catch { print("FAIL", error); exit(1) }
+    }
+    dispatchMain()
+}
+
 if CommandLine.arguments.contains("--pa-model-bench") {
     do {
         try benchmarkPrimaryAmbientModel()

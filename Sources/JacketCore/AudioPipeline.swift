@@ -135,6 +135,7 @@ public enum AudioPipeline {
         converter: SRCMode? = nil,
         music: MusicGuidance = .init(),
         work: PreparationWork? = nil,
+        spatialExportTailSeconds: Double = 0,
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) throws -> PreparedAudio {
         let startedAt = Date()
@@ -166,13 +167,16 @@ public enum AudioPipeline {
             throw AudioPipelineError.trackTooLong
         }
 
+        let tailFrames = spatial != nil && work?.prefix == nil && spatialExportTailSeconds.isFinite
+            ? Int((min(8, max(0, spatialExportTailSeconds)) * targetSampleRate).rounded(.up)) : 0
+        guard totalFrames <= Int(AVAudioFrameCount.max) - tailFrames else { throw AudioPipelineError.trackTooLong }
         let format = makeOutputFormat(targetSampleRate: targetSampleRate)
         let usesWindowedPath = spatial?.streaming == true && work?.prefix != nil &&
             !peakProtection && !normalizationEnabled
         // Keep very long rolling PCM on disk rather than in heap buffers.
         // Short tracks retain the ordinary memory path.
         let diskBacked = usesWindowedPath && Double(totalFrames) / targetSampleRate >= 120
-        guard let buffer = PreparedPCMAllocator.make(format, frames: AVAudioFrameCount(totalFrames),
+        guard let buffer = PreparedPCMAllocator.make(format, frames: AVAudioFrameCount(totalFrames + tailFrames),
                                                      diskBacked: diskBacked),
               buffer.floatChannelData != nil else {
             if diskBacked {
@@ -250,6 +254,15 @@ public enum AudioPipeline {
         buffer.frameLength = AVAudioFrameCount(max(0, min(written, totalFrames)))
         if rendered.truncatedFrames > 0 {
             applyTailFade(buffer, sampleRate: targetSampleRate)
+        }
+
+        if tailFrames > 0 {
+            let end = Int(buffer.frameLength)
+            guard end > 0, let data = buffer.floatChannelData else { throw AudioPipelineError.invalidSource }
+            buffer.frameLength = AVAudioFrameCount(end + tailFrames)
+            for channel in 0..<Int(format.channelCount) {
+                data[channel].advanced(by:end).update(repeating:0,count:tailFrames)
+            }
         }
 
         // 空间音频离线预处理：在升频后的 stereo Float32 缓冲上做 M/S 拆分 /

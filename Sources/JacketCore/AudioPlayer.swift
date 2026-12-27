@@ -1399,6 +1399,23 @@ public final class AudioPlayer: ObservableObject {
         return result
     }
 
+    public func spatialExportSettings() throws -> SpatialExportSettings {
+        var spatial = spatialSettings
+        guard spatial.enabled else {
+            throw AudioPipelineError.conversionFailed("请先启用空间音频并应用设置。")
+        }
+        guard !spatial.usesPhase else {
+            throw AudioPipelineError.conversionFailed("PHASE 是实时渲染后端。请将后端切换为 Apple HRTF HQ 或 Auto 后导出。")
+        }
+        spatial.trackingEnabled = false
+        let custom = OfflineHRIRPlayback.supports(spatial) ? referenceHRIR : nil
+        return SpatialExportSettings(spatial:spatial, audition:primaryAmbientAudition, upsample:upsamplingEnabled,
+            fixed96:prefersFixed96, factor:effectiveUpsamplingFactor, converter:srcMode, design:designSpec,
+            protection:peakProtection && canUsePeakHeadroom, ceilingDb:ceilingDb,
+            normalization:normalizationEnabled, targetLufs:normalizationTargetLufs,
+            reference:custom, headphone:referenceHeadphone)
+    }
+
     private func targetOutputSampleRate(for track: Track?) -> Double {
         guard let track, track.sampleRate > 0 else {
             return supportedRate(AudioPipeline.targetSampleRate)
