@@ -1222,7 +1222,8 @@ public final class AudioPlayer: ObservableObject {
         let reusableGraph = engine.isRunning
             && connectedFormat?.isEqual(to: format) == true
             && connectedSpatial == useSpatial
-            && (!useSpatial || spatialRenderer.connectedLayout_ == spatialSettings.layout)
+            && (!useSpatial || (spatialRenderer.connectedLayout_ == spatialSettings.layout
+                && spatialRenderer.hasIndependentCenter == spatialSettings.usesIndependentCenter))
         if !reusableGraph {
             // Rebuilding the node connection while the engine is running
             // leaves the render graph in a broken, silent state. Stop first.

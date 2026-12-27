@@ -140,7 +140,15 @@ Cov sandwich(Cov a,Cov b){
 Cov normShape(Cov c){return c*(1./max(eps,c.tr()));}
 // Local complex Gaussian model for left, center, right and diffuse populations.
 // Latent variable for each is a two-channel complex image. Full posterior second moments.
-void em(const Track&x,const Track&seed,bool lowrank,auto emit){
+// Retain all four final complex posterior images only for the current TF
+// cell. Carry their relative evidence forward, not four full-track buffers.
+using Images=array<Pair,4>;
+double centerEvidence(const Images& image) {
+ const double center=image[1].e();
+ const double competing=image[0].e()+image[2].e()+image[3].e();
+ return center/(center+competing+eps);
+}
+void em(const Track&x,const Track&seed,bool lowrank,Vec* confidence,auto emit){
  constexpr int J=4;
  int n=int(x.size()),t=n/F;
  array<Cov,J> init{{{0.97,0.03,0.12},{0.5,0.5,0.485},{0.03,0.97,0.12},{0.5,0.5,0}}};
@@ -167,7 +175,14 @@ void em(const Track&x,const Track&seed,bool lowrank,auto emit){
     Cov inv=mix.inv(); Pair z=inv.mul(x[i]);
     cost+=log(max(1e-48,mix.a*mix.b-norm(mix.c)))+dot(x[i],z).real();
     y[i]=x[i]-R[3][f].mul(z)*v[3][i];
-    if(it==5)continue;
+    if(it==5){
+      if(confidence) {
+        Images image;
+        for(int j=0;j<J;++j)image[j]=R[j][f].mul(z)*v[j][i];
+        (*confidence)[i]=centerEvidence(image);
+      }
+      continue;
+    }
     for(int j=0;j<J;j++){
       Cov c=R[j][f]*v[j][i];
       Cov post=c+sandwich(c,inv)*(-1.);
@@ -192,7 +207,7 @@ void em(const Track&x,const Track&seed,bool lowrank,auto emit){
 }
 // Restrict the predictor to directions and TF cells with foreground support.
 // Orthogonal, sign-reversed and very uncertain estimates receive less subtraction.
-Track subtractLate(const Track&X,const Track&P,const Track&W,double strength){
+Track subtractLate(const Track&X,const Track&P,const Track&W,const Track&seed,double strength,bool protectSustains){
  int t=int(X.size())/F;Track y(X.size());
  for(int i=0;i<(int)X.size();i++){
     double px=0,xx=eps,dd=eps,pd=0;
@@ -203,36 +218,122 @@ Track subtractLate(const Track&X,const Track&P,const Track&W,double strength){
     double support=clamp(px/xx,0.,1.);
     double predict=clamp(pd/dd,0.,1.);
     double w=strength*support*predict;
+    if(protectSustains && w>0) {
+      // Stable partials have a consistent complex rotation every hop.
+      // Measure the stereo vector jointly so moving images reduce confidence.
+      // Use the mixture, never the WPE residual, to avoid circular decisions.
+      int first=max(0,i/F-4),last=min(t-1,i/F+4);
+      if(last-first>=5) {
+        double before=0,after=0,residual=0;
+        C rotation{};
+        for(int m=first+1;m<=last;m++){
+          int j=m*F+i%F;
+          rotation+=dot(X[j-F],X[j]);
+          before+=X[j-F].e(); after+=X[j].e();
+          residual+=(X[j]-seed[j]).e();
+        }
+        // Symmetric normalization also discounts abrupt changes in amplitude.
+        double coherence=2*abs(rotation)/(before+after+eps);
+        double u=clamp((coherence-.94)/.055,0.,1.);
+        // A ringing tail can be just as predictable as a played note.
+        // Trust the original P/A residual before any EM redistribution.
+        // Fade out protection as its local RMS rises from 10% to 30%.
+        double v=clamp((.30-sqrt(residual/(after+eps)))/.20,0.,1.);
+        w*=1.-.90*u*u*(3.-2.*u)*v*v*(3.-2.*v);
+      }
+    }
     y[i]=P[i]-(X[i]-W[i])*w;
  }
  return y;
 }
 
 int process(const float *l,const float *r,const float *pl,const float *pr,
-            float *al,float *ar,int n,int stabilizeCenter) {
+            float *al,float *ar,int n,int stabilizeCenter,double rate,double focus,double transientProtection,bool useNMF,bool useWPE,bool protectSustains,float *candidate) {
  Analysis fft(n);
  Track input(n),seed(n);
  for(int i=0;i<n;i++){ input[i]={l[i],r[i]}; seed[i]={pl[i],pr[i]}; }
  auto x=fft.stft(input),p=fft.stft(seed);
- auto w=wpe(x,3);
- Track combo;
- em(x,p,true,[&](int step,const Track& y,double){
-   if(step==5)combo=blend(p,y,0.5);
- });
- auto direct=subtractLate(x,combo,w,0.4);
- if(stabilizeCenter) {
+ // WPE learns from the mixture. With NMF disabled use the original
+ // covariance estimate as the foreground support for late subtraction.
+ Track w;
+ if(useWPE) w=wpe(x,3);
+ Track direct; Vec evidence;
+ if(candidate)evidence.resize(x.size());
+ if(useNMF) {
+   em(x,p,true,candidate?&evidence:nullptr,[&](int step,const Track& y,double){
+     if(step==5)direct=blend(p,y,0.5);
+   });
+ } else {
+   direct=std::move(p);
+ }
+ if(useWPE) direct=subtractLate(x,direct,w,useNMF?p:direct,0.4,protectSustains);
+ if(stabilizeCenter || focus>0) {
    // Use local covariance, not a single sample or a track-wide balance.
    auto ramp=[](double t) { t=min(1.,max(0.,t)); return t*t*(3-2*t); };
    for(int i=0;i<int(x.size());i++){
-     double ll=0,rr=0,cr=0;
+     double ll=0,rr=0,cr=0,ci=0;
      for(int j=-3;j<=3;j++){
        int k=i+j*F;
        if(k<0 || k>=int(x.size()))continue;
        ll+=norm(x[k].l);rr+=norm(x[k].r);cr+=real(x[k].l*conj(x[k].r));
+       if(focus>0)ci+=imag(x[k].l*conj(x[k].r));
      }
      if(ll+rr<=1e-20)continue;
      double keep=ramp((2*cr/(ll+rr)-0.78)/0.19)*ramp((0.22-abs(ll-rr)/(ll+rr))/0.16);
-     direct[i]=direct[i]+(x[i]-direct[i])*keep;
+     if(stabilizeCenter) direct[i]=direct[i]+(x[i]-direct[i])*keep;
+     if(focus>0) {
+       const double power=x[i].e(), prev=i>=F?x[i-F].e():0.;
+       const double onset=power>1e-20?ramp((1.-sqrt(prev/power)-.15)/.65):0.;
+       const auto m=jacketFocus(ll,rr,cr,ci,(i%F)*rate/N,onset*transientProtection,focus);
+       const Pair v=direct[i];
+       direct[i]={m.left*v.l+m.cross*v.r,m.cross*v.l+m.right*v.r};
+     }
+   }
+ }
+ if(candidate) {
+   // A posterior can call a near-centre panned source "centre". Validate
+   // against measured stereo balance AND phase over a symmetric 11-frame window.
+   // Keep the direct signal phase; no independent phase synthesis or delay.
+   Track c(x.size());
+   for(int i=0;i<int(x.size());++i){
+     const double hz=(i%F)*rate/N;
+     if(hz<=100 || hz>=10500)continue;
+     double ll=0,rr=0,post=0,sumPower=0,sumSquared=0;
+     C cross{};
+     for(int k=-5;k<=5;++k) {
+       int j=i+k*F;
+       if(j<0 || j>=int(x.size()))continue;
+       const double a=6-abs(k);
+       const auto q=x[j];
+       ll+=a*norm(q.l); rr+=a*norm(q.r);
+       cross+=a*q.l*conj(q.r);
+       const double power=q.e();
+       sumPower+=power; sumSquared+=power*power;
+       post+=a*power*evidence[j];
+     }
+     const double t=ll+rr;
+     if(t<1e-18)continue;
+     // Keep deliberate small level offsets on the L/R pair. Full
+     // allocation only below ~0.13 dB, fading to zero near 1 dB.
+     const double balance=jacketRamp((.12-abs(ll-rr)/t)/.105);
+     // Two nearby notes in opposite channels briefly align once per
+     // beat. Reject rotating relative phase across the analysis window.
+     const double coherent=jacketRamp((abs(cross)/sqrt(ll*rr+eps*eps)-.88)/.105);
+     const double aligned=coherent*jacketRamp((2*cross.real()/t-.83)/.15)
+                         *jacketRamp((.32-2*abs(cross.imag())/t)/.25);
+     const double support=jacketRamp((post/t-.38)/.48);
+     const double band=jacketRamp((hz-100)/120)*jacketRamp((10500-hz)/3500);
+     // Effective frame count suppresses brief coincidences, zero-padding
+     // splatter and impulses without attenuating a steady common tone.
+     const double frames=sumPower*sumPower/(sumSquared+eps*eps);
+     const double stable=jacketRamp((frames-3.)/3.);
+     const double mask=balance*aligned*support*band*stable;
+     c[i].l=(direct[i].l+direct[i].r)*(.5*mask);
+   }
+   const auto candidateTime=fft.istft(c);
+   for(int i=0;i<n;i++) {
+     candidate[i]=float(candidateTime[i].l.real());
+     if(!isfinite(candidate[i]))return 0;
    }
  }
  auto result=fft.istft(direct);

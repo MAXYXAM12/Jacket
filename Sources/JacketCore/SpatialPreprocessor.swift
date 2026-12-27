@@ -51,8 +51,14 @@ public enum SpatialPreprocessor {
             let amount = Float(min(max(config.adaptiveAmbientBlend, 0), 1))
             guard let mapper = SpatialScene.Mapper(ambient,route:config.ambient) else { return nil }
             let frontRoom = SpatialRoomProcessor.FrontRoom(rate:fs,config:config)
-            let result = SpatialChannels(layout:.adaptive, buffers:[leftBuffer,rightBuffer],
-                monoFormat:monoFormat, stereoBuffer:ambient, routed:mapper.buffers)
+            let late = SpatialRoomProcessor.LateField(rate:fs,config:config)
+            let tail = config.separateTail ? SpatialChannels.makeTail(stereo.format,stereo.frameLength) : nil
+            guard !config.separateTail || tail != nil else { return nil }
+            let monoCenter = config.centerAllocation > 0 ? makeMono() : nil
+            guard monoCenter != nil || config.centerAllocation == 0 else { return nil }
+            let front = [leftBuffer,rightBuffer] + (monoCenter.map { [$0.0] } ?? [])
+            let result = SpatialChannels(layout:.adaptive, buffers:front,
+                monoFormat:monoFormat, stereoBuffer:ambient, routed:mapper.buffers, lateBed:tail)
             if amount == 0 {
                 // No decomposition at zero blend. Two direct point sources
                 // plus a silent bed, without a redundant whole-track STFT.
@@ -71,7 +77,7 @@ public enum SpatialPreprocessor {
                         bassProtection: config.primaryBassProtection,
                         ambientLearning: config.primaryAmbientLearning,
                         imagePreservation: config.primaryImagePreservation,
-                        statisticalShrinkage: config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter) else { return nil }
+                        focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter) else { return nil }
                     completed = processor.process(left: source[0], right: source[1],
                         primaryLeft: primaryL, primaryRight: primaryR,
                         ambientLeft: destination[0], ambientRight: destination[1],
@@ -112,21 +118,26 @@ public enum SpatialPreprocessor {
                           ResidualRouting.route(source,primaryL,primaryR,destination,amount:amount,
                             config:config,music:guidance,rate:fs,span:span,state:&sender,cancelled:isCancelled),
                           frontRoom?.apply(primaryL,primaryR,span,cancelled:isCancelled) != false,
+                          late?.fill(primaryL,primaryR,tail,span,cancelled:isCancelled) != false,
+                          ResidualRouting.allocate(primaryL,primaryR,monoCenter?.1,span,config.centerAllocation,isCancelled),
                           mapper.fill(span,cancelled:isCancelled) else { return false }
                     if span.upperBound < frames {
-                        work?.stage("NMF + WPE 精修 · " + String(span.upperBound*100/frames) + "%")
+                        work?.stage(config.refinement.label + " 精修 · " + String(span.upperBound*100/frames) + "%")
                         onPrefix?(result,span.upperBound)
                     }
                     return true
                 }
                 if config.refine {
-                    work?.stage("NMF + WPE 精修")
+                    work?.stage(config.refinement.label + " 精修")
                     guard ResidualRouting.refine(source,primaryL,primaryR,destination,
-                            frames:frames,rate:fs,stabilizeCenter:config.stabilizeCenter,commit:commit,cancelled:isCancelled) else { return nil }
+                            center:monoCenter?.1,frames:frames,rate:fs,stabilizeCenter:config.stabilizeCenter,mode:config.refinement,
+                            protectSustains:config.protectSustains,
+                            focus:config.effectiveFocus,transientProtection:config.primaryTransientProtection,commit:commit,cancelled:isCancelled) else { return nil }
                 } else if !commit(0..<frames) { return nil }
                 return result
             }
             guard frontRoom?.apply(primaryL,primaryR,0..<frames,cancelled:isCancelled) != false else { return nil }
+            guard late?.fill(primaryL,primaryR,tail,0..<frames,cancelled:isCancelled) != false else { return nil }
             return mapper.fill(0..<frames,cancelled:isCancelled) ? result : nil
         case .crossfeed:
             guard let buffer = AVAudioPCMBuffer(pcmFormat: stereo.format,
@@ -225,7 +236,12 @@ public enum SpatialPreprocessor {
                 guard room(lBuf, send: config.sideReverbBlend, variant: 0),
                       room(rBuf, send: config.sideReverbBlend, variant: 1) else { return nil }
             }
-            return SpatialChannels(layout: config.layout, buffers: [lBuf, rBuf], monoFormat: monoFormat)
+            var tail: AVAudioPCMBuffer?
+            if let late = SpatialRoomProcessor.LateField(rate:fs,config:config) {
+                tail = SpatialChannels.makeTail(stereo.format,stereo.frameLength)
+                guard late.fill(lo,ro,tail,0..<frames,cancelled:isCancelled) else { return nil }
+            }
+            return SpatialChannels(layout: config.layout, buffers: [lBuf, rBuf], monoFormat: monoFormat,lateBed:tail)
         }
     }
 

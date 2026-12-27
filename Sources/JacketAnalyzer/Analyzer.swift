@@ -12,6 +12,11 @@ enum Analyzer {
         if mode == "music", args.count == 4 {
             let music = await MusicGuidance.analyze(URL(fileURLWithPath:args[2]))
             try JSONEncoder().encode(music).write(to:file,options:.atomic)
+        } else if mode == "room", args.count == 5,
+                  let side = Int(args[2]), let bytes = Data(base64Encoded:args[3]) {
+            let settings = try JSONDecoder().decode(SpatialSettings.self,from:bytes)
+            let result = try RoomProbe.report(settings,side:side)
+            try Data(result.utf8).write(to:file,options:.atomic)
         } else if mode == "measure", args.count == 3 {
             try Data(measure().utf8).write(to:file,options:.atomic)
         } else { exit(64) }

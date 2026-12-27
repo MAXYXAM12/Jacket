@@ -39,7 +39,8 @@ enum ResidualRouting {
     static func refine(_ x: UnsafePointer<UnsafeMutablePointer<Float>>,
                        _ l: UnsafePointer<Float>, _ r: UnsafePointer<Float>,
                        _ y: UnsafePointer<UnsafeMutablePointer<Float>>,
-                       frames: Int, rate: Double, stabilizeCenter: Bool, commit: (Range<Int>) -> Bool = { _ in true }, cancelled: () -> Bool) -> Bool {
+                       center: UnsafeMutablePointer<Float>?, frames: Int, rate: Double, stabilizeCenter: Bool, mode: RefinementMode, protectSustains: Bool,
+                       focus: Double, transientProtection: Double, commit: (Range<Int>) -> Bool = { _ in true }, cancelled: () -> Bool) -> Bool {
         let hop = rate > 65000 ? 1024 : 512
         let length = 384 * hop, overlap = 40 * hop
         // A window needs several complex arrays and temporary LAPACK state.
@@ -50,6 +51,7 @@ enum ResidualRouting {
         final class Slot {
             var left: [Float]
             var right: [Float]
+            var center = [Float]()
             var ok = false
             init(_ n: Int) { left = .init(repeating:0,count:n); right = left }
         }
@@ -63,8 +65,13 @@ enum ResidualRouting {
                     guard !stop() else { return }
                     let offset = base+index*step, n = min(length,frames-offset)
                     let slot = slots[index]
-                    slot.ok = jacketRefineWindow(x[0]+offset,x[1]+offset,l+offset,r+offset,
-                        &slot.left,&slot.right,Int32(n),rate,stabilizeCenter ? 1 : 0) != 0
+                    if center != nil && slot.center.count < n { slot.center = .init(repeating:0,count:n) }
+                    slot.ok = slot.center.withUnsafeMutableBufferPointer { buf in
+                      jacketRefineWindowLCR(x[0]+offset,x[1]+offset,l+offset,r+offset,
+                        &slot.left,&slot.right,Int32(n),rate,stabilizeCenter ? 1 : 0,focus,transientProtection,
+                        mode.usesNMF ? 1 : 0,mode.usesWPE ? 1 : 0,protectSustains ? 1 : 0,
+                        center == nil ? nil : buf.baseAddress) != 0
+                    }
                 }
             }
             // Preserve the serial overlap-add order. Do not publish the trailing
@@ -78,10 +85,27 @@ enum ResidualRouting {
                     let w: Float = offset == 0 || i >= overlap ? 1 : Float(0.5 - 0.5*cos(.pi*Double(i)/Double(overlap)))
                     y[0][j] += w*(slot.left[i]-y[0][j])
                     y[1][j] += w*(slot.right[i]-y[1][j])
+                    if let center {
+                        if offset > 0 && i < overlap { center[j] += w*(slot.center[i]-center[j]) }
+                        else { center[j] = slot.center[i] }
+                    }
                 }
             }
             first += count
             guard commit(base..<(first == windows ? frames : first*step)) else { return false }
+        }
+        return true
+    }
+
+    // Only touch the unpublished slice, after the original stereo room.
+    // Subtracting the common dry feed here leaves the existing wet tails in LR.
+    static func allocate(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>,
+                         _ center: UnsafeMutablePointer<Float>?, _ span: Range<Int>,
+                         _ amount: Double, _ cancelled: () -> Bool) -> Bool {
+        guard let center else { return amount == 0 }
+        for i in stride(from:span.lowerBound,to:span.upperBound,by:16384) {
+            if cancelled() { return false }
+            jacketAllocateCenter(l+i,r+i,center+i,Int32(min(16384,span.upperBound-i)),amount)
         }
         return true
     }

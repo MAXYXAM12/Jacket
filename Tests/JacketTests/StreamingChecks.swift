@@ -16,19 +16,35 @@ func checkWindowedPreparation() throws {
     try expect(restored == s,"streaming preference")
     let url = try makeTestFile(rate:44100,seconds:17.135)
     defer { try? FileManager.default.removeItem(at:url) }
-    let routes: [(Int, SRCMode, Bool, AmbientRoute)] = [(1,.jacket,true,.diffuse),(2,.jacket,false,.quad)]
-        + SRCMode.allCases.filter { $0 != .jacket }.map { (2,$0,false,.points) }
+    let routes: [(Int, SRCMode, RefinementMode, AmbientRoute)] = [
+        (1,.jacket,.combined,.diffuse),(2,.jacket,.off,.quad),
+        (1,.jacket,.nmf,.diffuse),(2,.jacket,.wpe,.quad),
+        (2,.jacket,.combined,.points)]
+        + SRCMode.allCases.filter { $0 != .jacket }.map { (2,$0,RefinementMode.off,AmbientRoute.points) }
     for (factor,mode,refine,route) in routes {
-        s.next.refine = refine
+        s.directionalFocus = mode == .jacket ? 0.85 : 0
+        let lcr = factor == 2 && refine == .combined
+        s.next.adaptiveRoom = lcr
+        s.next.room = lcr ? .calibrated : .jacket
+        s.next.independentCenter = lcr
+        s.next.refinement = refine
+        s.next.sustainProtectionEnabled = refine == .wpe
         s.next.ambient = route
         s.next.understand = true
         let plan = PlaybackPlan(s,peakProtection:false)
         let flag = DispatchSemaphore(value:0)
         var prefix = [Float]()
+        var prefixC = [Float](), prefixTail = [Float]()
         let guide = MusicGuidance(vocal:[.init(0,0.5),.init(18,0.9)],status:"test")
         let work = PreparationWork(expectsMusic:true,prefix:{ audio,end in
             let a = audio.spatial!.buffers[0].floatChannelData![0]
             precondition(end > prefix.count && end < audio.buffer.frameLength)
+            if lcr {
+                let tail = audio.spatial!.lateBed!.floatChannelData![0]
+                prefixTail.append(contentsOf:UnsafeBufferPointer(start:tail+prefix.count,count:end-prefix.count))
+                let c = audio.spatial!.buffers[2].floatChannelData![0]
+                prefixC.append(contentsOf:UnsafeBufferPointer(start:c+prefix.count,count:end-prefix.count))
+            }
             prefix.append(contentsOf:UnsafeBufferPointer(start:a+prefix.count,count:end-prefix.count))
         })
         work.supply(guide)
@@ -41,6 +57,15 @@ func checkWindowedPreparation() throws {
         try expect(n == Int(17.135*44100)*factor && !prefix.isEmpty && prefix.count < n,"stream end")
         let left = spatial.buffers[0].floatChannelData![0]
         try expect(prefix.elementsEqual(UnsafeBufferPointer(start:left,count:prefix.count)),"played prefix mutated")
+        try expect(spatial.buffers.count == (lcr ? 3 : 2),"streaming layout")
+        let center = lcr ? spatial.buffers[2].floatChannelData?[0] : nil
+        if let center {
+            let tail = try require(spatial.lateBed,"missing streaming tail")
+            let samples = tail.floatChannelData![0]
+            try expect(Int(tail.frameLength)==n && prefixTail.elementsEqual(UnsafeBufferPointer(start:samples,count:prefix.count)),"late prefix mutated")
+            try expect(prefixC.count == prefix.count && prefixC.elementsEqual(
+                UnsafeBufferPointer(start:center,count:prefixC.count)),"centre prefix mutated")
+        }
         var worst:Float = 0
         for c in 0..<2 {
             let x = result.buffer.floatChannelData![c]
@@ -48,7 +73,9 @@ func checkWindowedPreparation() throws {
             let a = spatial.stereoBuffer!.floatChannelData![c]
             for i in 0..<n {
                 guard (p[i]+a[i]).isFinite else { throw CheckError(message:"nonfinite streaming sample") }
-                worst = max(worst,abs(x[i]-p[i]-a[i]))
+                let shared = (center?[i] ?? 0) * Float(0.70710678)
+                try expect(shared.isFinite,"invalid centre sample")
+                worst = max(worst,abs(x[i]-p[i]-a[i]-shared))
             }
         }
         try expect(worst < 1e-6,"complement across stream seams")
@@ -88,7 +115,9 @@ func checkWindowedPreparation() throws {
     }
     let short = try makeTestFile(rate:44100,seconds:0.037)
     defer { try? FileManager.default.removeItem(at:short) }
-    s.next.refine = true
+    s.next.independentCenter = true
+    s.next.refinement = .combined
+    s.next.sustainProtectionEnabled = false
     let end = try AudioPipeline.prepare(url:short,targetSampleRate:44100,peakProtection:false,ceilingDb:-1,
         spatial:.init(settings:s),work:PreparationWork(expectsMusic:false,prefix:{ _,_ in preconditionFailure() }))
     try expect(Int(end.buffer.frameLength)==Int(44100*0.037),"short final block")

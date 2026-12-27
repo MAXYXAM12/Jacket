@@ -1,4 +1,5 @@
 import Foundation
+import AVFAudio
 
 /// 轻量离线房间处理器：离散早期反射 + Schroeder 晚混响。
 /// 瞬态保护只改变进入延迟网络的信号，原始干声始终原样保留。
@@ -73,7 +74,7 @@ public enum SpatialRoomProcessor {
             enabled = config.roomEnabled && send > 0
         }
 
-        fileprivate mutating func lateSample(_ source: Double) -> Double {
+        mutating func lateSample(_ source: Double) -> Double {
             var late = 0.0
             for comb in combs.indices { late += combs[comb].process(source) }
             late /= Double(combs.count)
@@ -124,6 +125,27 @@ public enum SpatialRoomProcessor {
         }
     }
 
+    // Late-only network. Original front feeds drive this before the dry
+    // centre split. Never feed its output back into the mirror paths.
+    final class LateField {
+        private var left, right: State
+        init?(rate:Double, config:SpatialPrepConfig) {
+            guard config.separateTail else { return nil }
+            left = State(sampleRate:rate,config:config,send:1)
+            right = State(sampleRate:rate,config:config,send:1,channelVariant:1)
+        }
+        func fill(_ l: UnsafePointer<Float>, _ r: UnsafePointer<Float>, _ bed: AVAudioPCMBuffer?,
+                  _ span: Range<Int>, cancelled: () -> Bool = {false}) -> Bool {
+            guard let data = bed?.floatChannelData else { return false }
+            for i in span {
+                if i % 8192 == 0 && cancelled() { return false }
+                data[0][i] = Float(left.lateSample(Double(l[i])))
+                data[1][i] = Float(right.lateSample(Double(r[i])))
+            }
+            return true
+        }
+    }
+
     private static let tapGains = [1.0, 0.72, 0.49]
     private static func earlyTapDelays(config: SpatialPrepConfig, sampleRate: Double, variant: Int) -> [Int] {
         let delay = config.earlyDelayMs * 0.001 * sampleRate * config.roomPreset.roomScale * (variant == 0 ? 1 : 1.037)
@@ -167,9 +189,9 @@ public enum SpatialRoomProcessor {
               settings.lateLevelDb.isFinite, settings.earlyDelayMs.isFinite else { return nil }
         settings.normalize()
         let config = SpatialPrepConfig(settings: settings)
-        let hasSend = config.sideReverbBlend > 0 ||
+        let hasSend = config.separateTail || config.sideReverbBlend > 0 ||
             (config.layout == .msThree && config.centerReverbBlend > 0)
-        guard settings.enabled, config.roomEnabled, hasSend else { return nil }
+        guard settings.enabled, (config.roomEnabled || config.separateTail), hasSend else { return nil }
 
         let sampleRate = 48_000.0
         let design = max(0.05, config.lateRt60Seconds * config.roomPreset.roomScale)

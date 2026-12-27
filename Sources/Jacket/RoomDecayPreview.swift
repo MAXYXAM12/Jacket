@@ -19,7 +19,7 @@ struct RoomDecayPreview: View {
     private var key: Key {
         Key(preset: settings.erPreset, rt60: settings.lateRt60Seconds,
             damping: settings.lateDampingHz,
-            hasSend: settings.sideReverbBlend > 0 ||
+            hasSend: (settings.usesCalibratedRoom ? settings.next.lateEnabled : settings.sideReverbBlend > 0) ||
                 (settings.layout == .msThree && settings.centerReverbBlend > 0))
     }
 
@@ -125,12 +125,14 @@ struct EarlyReflectionPreview: View {
     @ViewState private var channel = 0
 
     var body: some View {
-        let taps = SpatialRoomProcessor.earlyTaps(settings: settings, side: channel)
+        let side = channel == 2 && !settings.usesIndependentCenter ? 0 : channel
+        let taps = SpatialRoomProcessor.earlyTaps(settings: settings, side: side)
         let end = max(5.0, (taps.map(\.milliseconds).max() ?? 0) * 1.16)
         let floor = min(-65, (taps.map(\.gainDb).min() ?? -65) - 5)
         VStack(alignment: .leading, spacing: 6) {
             Picker("反射声源", selection: $channel) {
                 Text(settings.layout == .msThree ? "Mid" : "左声源").tag(0)
+                if settings.usesIndependentCenter && settings.usesRays { Text("中置").tag(2) }
                 Text(settings.layout == .msThree ? "Side" : "右声源").tag(1)
             }.pickerStyle(.segmented)
             if taps.isEmpty {
@@ -145,10 +147,78 @@ struct EarlyReflectionPreview: View {
                                             color: JacketTheme.accentWarm,
                                             xLabel: { String(format: "%.1fms", $0) }, yLabel: { String(format: "%.0f", $0) },
                                             stems: true))
+                if !settings.usesCalibratedRoom {
                 Text(settings.usesRays ? "0 ms 为直达声参考；仅绘制一次镜像反射的相对延迟和发送增益，不含 Apple 距离模型、HRTF 或预设混响。"
                       : "0 ms 为干声参考；使用当前发送量、电平及延迟，未计入随信号变化的瞬态保护。")
                     .font(.caption).foregroundStyle(.secondary)
+                }
             }
+            if settings.usesCalibratedRoom { PathDetails(settings:settings,side:side) }
+        }
+        .onChange(of:settings.usesIndependentCenter) { _, active in
+            if !active && channel == 2 { channel = 0 }
+        }
+    }
+}
+
+private struct PathDetails: View {
+    let settings: SpatialSettings
+    let side: Int
+    @ViewState private var reading = ""
+    @ViewState private var probing = false
+    @ViewState private var task: Task<Void,Never>?
+    @ViewState private var stats: DirectionalRoom.Reference?
+    private struct Request: Equatable { let s: SpatialSettings; let index: Int }
+    private func db(_ value:Double?) -> String {
+        value.map { String(format:"%.1f dB",$0) } ?? "—"
+    }
+    var body: some View {
+        let paths = DirectionalRoom.paths(settings,side:side)
+        let send = DirectionalRoom.earlySend(settings)
+        VStack(alignment:.leading,spacing:6) {
+            if let stats {
+                LabeledContent("模型 DRR",value:db(stats.drrDB))
+                LabeledContent("直达 / 早反射",value:db(stats.earlyRatioDB))
+                LabeledContent("模型 C80",value:db(stats.c80DB))
+            }
+            Text("48 kHz 参考脉冲，按各路径中频能量与晚混响响应估算。未计入双耳滤波、路径干涉及头部移动。")
+                .font(.caption).foregroundStyle(.secondary)
+            Button(probing ? "正在测量…" : "测量当前声源的双耳响应") {
+                let s=settings, i=side
+                probing=true
+                task=Task {
+                    let result = await AppleWorker.measureRoom(s,side:i)
+                    guard !Task.isCancelled else { return }
+                    reading=result; probing=false
+                }
+            }.disabled(probing)
+            if !reading.isEmpty { Text(reading).font(.caption).textSelection(.enabled) }
+            DisclosureGroup("路径与分频增益") {
+                Grid(alignment:.leading,horizontalSpacing:9,verticalSpacing:5) {
+                    GridRow { Text("路径"); Text("ms"); Text("低频"); Text("中频"); Text("高频") }
+                    ForEach(Array(paths.enumerated()),id:\.offset) { _, p in
+                        let level = send > 0 ? 20*log10(p.gain*send) : nil
+                        GridRow {
+                            Text(p.surface)
+                            Text(String(format:"%.2f",1000*p.relativeDelaySeconds))
+                            Text(db(level.map { $0+p.lowShelfDB }))
+                            Text(db(level))
+                            Text(db(level.map { $0+p.highShelfDB }))
+                        }
+                    }
+                }.font(.caption).monospacedDigit()
+                Text("中频 = 早反射电平 + 20 log₁₀(发送量 × 路径系数)。低、高频为搁架滤波的目标增益。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onDisappear { task?.cancel(); probing=false }
+        .task(id:Request(s:settings,index:side)) {
+            task?.cancel(); probing=false; reading=""
+            stats = nil
+            let s = settings, i = side
+            do { try await Task.sleep(nanoseconds:180_000_000) } catch { return }
+            let result = await Task.detached(priority:.utility) { DirectionalRoom.reference(s,side:i) }.value
+            if !Task.isCancelled { stats = result }
         }
     }
 }

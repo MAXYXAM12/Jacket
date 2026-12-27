@@ -9,6 +9,10 @@ public enum ImageSourceRoom {
         public let lengthMeters: Double
         public let relativeDelaySeconds: Double
         public let gain: Double
+        public internal(set) var surface = ""
+        public internal(set) var lowShelfDB = 0.0
+        public internal(set) var highShelfDB = 0.0
+        public internal(set) var order = 1
     }
 
     /// Room spans [0, dimensions] and source/listener must lie inside. Six

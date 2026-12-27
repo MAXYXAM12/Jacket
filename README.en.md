@@ -36,9 +36,9 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings �
 | Stereo Bed | Render the whole stereo mix as a sound field and hear how its orientation changes as you turn your head. |
 | Adaptive Enhancement | Estimate foreground and ambience, then control how much ambience reaches the sides and rear. |
 
-**Primary–Ambient decomposition** (P/A) estimates two components from a stereo mix. It cannot uniquely recover the original tracks or room. Solo the front-source or ambience-send path to check whether vocals or drum hits have moved into the ambience (these are not raw stems). Experimental windowed analysis can shorten the wait for playback while still caching the full track. With instrument guidance enabled, all intervals use the same activity timeline, so a cold start may wait for analysis.
+**Primary–Ambient decomposition** (P/A) estimates front sources and ambience from stereo. Audition each path separately. Directional focus adjusts the split. For local playback, NMF / EM refinement and WPE are independent. With the covariance model, NMF / EM and Apple Auto or HRTF HQ, an optional center speaker carries stable centered content. It can include instruments as well as vocals.
 
-**Room acoustics** adds optional early reflections and late reverberation. With P/A and Apple Auto or HRTF HQ, enable room processing for front sources to choose Jacket, Apple Reverb or image-source reflections with Apple Reverb. Ambience stays on its own path. PHASE uses its own room. The Jacket engine visualizes energy decay, band-dependent RT60 and reflection timing/gain. Image-source mode shows geometric paths, without estimating Apple’s internal reverb response.
+**Room acoustics** adds reflections to the front sources while keeping extracted ambience separate. With virtual speakers or P/A, choose Apple Auto or HRTF HQ to use frequency-dependent image sources and a separate Jacket late tail. Inspect timing and band levels per source, or measure the binaural response offline when the system mixer is available. PHASE uses its own room. [Listening presets](Experiments/013c/Presets) · [Comparison guide in Chinese](Docs/DirectionalRoom.md)
 
 **Binaural rendering** turns virtual sources into left and right ear signals. Choose Apple Auto or HRTF HQ. Virtual Speakers and Adaptive Enhancement also support PHASE, which uses the system default output.
 
@@ -52,10 +52,11 @@ flowchart TD
     B --> C["Stereo or crossfeed"]
     B --> D["Virtual speakers, M/S or stereo bed"]
     B --> E["Adaptive P/A decomposition"]
-    E --> F["M/S routing and source placement"]
-    F --> G["Optional room effects"]
+    E --> F["Front pair or L/C/R, separate ambience"]
+    F -->|Front| G["Optional room effects"]
     D --> G
     G --> H["Binaural rendering"]
+    F -->|Ambience| H
     I["Head pose"] -.-> H
     H --> J["Headphone output"]
     C --> J

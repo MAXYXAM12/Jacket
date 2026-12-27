@@ -1,4 +1,5 @@
 import Foundation
+import JacketResearch
 
 /// Two-channel Hermitian covariance: cross = E[L * conjugate(R)].
 /// Shapes and model estimates are independent of an arbitrary overall scale.
@@ -127,5 +128,16 @@ public struct PrimaryAmbientCovarianceFilter: Sendable {
             keep*u + g*(rlr*x-rli*y+rrr*u-rri*v),
             keep*v + g*(rlr*y+rli*x+rrr*v+rri*u)
         )
+    }
+}
+
+extension StereoCovariance {
+    @inline(__always)
+    func focused(_ p: (Double,Double,Double,Double), hz: Double, attack: Double,
+                 strength: Double) -> (Double,Double,Double,Double) {
+        guard strength > 0 else { return p }
+        let m = jacketFocus(ll,rr,crossReal,crossImag,hz,attack,strength)
+        return (m.left*p.0+m.cross*p.2, m.left*p.1+m.cross*p.3,
+                m.cross*p.0+m.right*p.2, m.cross*p.1+m.right*p.3)
     }
 }

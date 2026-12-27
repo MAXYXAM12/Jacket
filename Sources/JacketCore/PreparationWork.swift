@@ -92,9 +92,13 @@ public extension SpatialSettings {
         switch layout {
         case .adaptive:
             if adaptiveAmbientBlend > 0 {
-                steps.append(primaryAmbientAlgorithm == .covarianceModel && next.refine ? "P/A 精修" : "P/A")
+                steps.append(primaryAmbientAlgorithm == .covarianceModel && next.refine ? "P/A · " + next.refinement.label : "P/A")
+                if SpatialPrepConfig(settings:self).protectSustains { steps.append("持续音保护") }
+                if SpatialPrepConfig(settings:self).effectiveFocus > 0 { steps.append("方向聚焦") }
                 if next.understand { steps.append("乐器辅助") }
                 steps.append("M/S 发送")
+                if usesIndependentCenter { steps.append("L/C/R 独立中置") }
+                else if next.independentCenter { steps.append("前方双音箱（中置未启用）") }
                 steps.append(effectiveAmbient.rawValue)
             } else { steps.append("仅前方双音箱") }
         default: steps.append(layout.title)

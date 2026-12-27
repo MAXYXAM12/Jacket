@@ -184,7 +184,7 @@ struct SpatialSettingsView: View {
     private func setAnalysis(refine: Bool, understand: Bool) {
         edit {
             $0.primaryAmbientAlgorithm = .covarianceModel
-            $0.next.refine = refine
+            $0.next.refinement = refine ? .combined : .off
             $0.next.understand = understand
             if $0.adaptiveAmbientBlend == 0 { $0.adaptiveAmbientBlend = 0.5 }
         }
@@ -196,8 +196,8 @@ struct SpatialSettingsView: View {
             if draft.layout == .adaptive {
                 HStack {
                     Button("基础分解") { setAnalysis(refine:false,understand:false) }
-                    Button("并行精修") { setAnalysis(refine:true,understand:false) }
-                    Button("精修 + 乐器辅助") { setAnalysis(refine:true,understand:true) }
+                    Button("双项精修") { setAnalysis(refine:true,understand:false) }
+                    Button("双项精修 + 乐器辅助") { setAnalysis(refine:true,understand:true) }
                         .disabled(!AppleCapabilities.music)
                 }.buttonStyle(.bordered)
                 Text("仅切换分解方案，保留声源、房间和追踪设置。基础分解最快，乐器辅助首次需等待 Apple 分析。")
@@ -339,6 +339,25 @@ struct SpatialSettingsView: View {
         footer: { Text("仅作用于估计的环境声。未发送的分量保留在前方，系数不表示整首歌的能量占比。") }
     }
 
+    @ViewBuilder
+    private var independentCenterControls: some View {
+        let supported = draft.next.nmfEnabled && !draft.usesPhase
+        Toggle("独立中置 L/C/R（实验）", isOn: binding(\.next.independentCenter))
+            .disabled(!supported && !draft.next.independentCenter)
+        if supported && draft.next.independentCenter {
+            HStack {
+                Text("中置分配")
+                Slider(value: binding(\.next.centerAllocation), in: 0...1, step: 0.05)
+                Text("\(Int((100 * draft.next.centerAllocation).rounded()))%").monospacedDigit()
+            }
+            Text("把稳定的居中成分移至正前方。0% 恢复双音箱。中置可能包含多种乐器。")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if !supported {
+            Text("独立中置需要 NMF / EM 和 HRTF HQ 或 Auto。当前使用前方双音箱。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     private var analysisSection: some View {
         Section {
             numberRow("环境分解强度","设为 0 时跳过 P/A，保留前方双音箱",\.adaptiveAmbientBlend)
@@ -351,7 +370,15 @@ struct SpatialSettingsView: View {
                     ForEach(PrimaryAmbientAlgorithm.allCases) { item in Text(item.title).tag(item) }
                 }
                 if draft.primaryAmbientAlgorithm == .covarianceModel {
-                    Toggle("NMF + WPE 并行精修",isOn:binding(\.next.refine))
+                    Toggle("NMF / EM 空间精修", isOn: binding(\.next.nmfEnabled))
+                    independentCenterControls
+                    Toggle("WPE 晚期能量抑制", isOn: binding(\.next.wpeEnabled))
+                    if draft.next.wpeEnabled {
+                        Toggle("保护持续音（实验）", isOn: binding(\.next.sustainProtectionEnabled))
+                            .help("降低 WPE 对稳定延音的抑制，部分混响也可能被保留。")
+                    }
+                    Text("NMF 与 WPE 可独立启用。关闭两项保留基础 P/A。外部实时输入会跳过两项精修。")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("流式分块分析（实验）",isOn:binding(\.streamingAnalysis))
                         .disabled(draft.usesPhase || player.peakProtection || player.normalizationEnabled)
                     if draft.usesPhase || player.peakProtection || player.normalizationEnabled {
@@ -383,6 +410,9 @@ struct SpatialSettingsView: View {
                     Slider(value: binding(\.primaryAmbientLearning), in: 0...1)
                     numberRow("声像保真", "0 = 完整矩阵 Wiener；1 = 左右使用共同掩膜，保持每个时频单元的声道比例与相位差。", \.primaryImagePreservation, digits: 2)
                     Slider(value: binding(\.primaryImagePreservation), in: 0...1)
+                    numberRow("方向聚焦", "0 关闭。将主方向以外的部分声音送入环境声，起音和深低频受保护。声像保真为 1 时停用。", \.directionalFocus, digits: 2)
+                    Slider(value: binding(\.directionalFocus), in: 0...1)
+                        .disabled(draft.primaryImagePreservation >= 1)
                     numberRow("统计偏差修正", "针对有限 STFT 样本导致的虚假特征值差异；较高值保留更多不确定残余。", \.primaryStatisticalShrinkage, digits: 2)
                     Slider(value: binding(\.primaryStatisticalShrinkage), in: 0...1)
                 }
@@ -463,6 +493,24 @@ struct SpatialSettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private var calibratedControls: some View {
+        numberRow("早反射发送量", "0 仅关闭镜像路径，保留晚混响", \.sideReverbBlend)
+        Slider(value:binding(\.sideReverbBlend),in:0...1,step:0.01)
+        numberRow("早反射电平", "路径增益还包含距离损耗、墙面吸声与音箱指向性", \.earlyLevelDb, unit:"dB", digits:1)
+        Toggle("增加二阶反射",isOn:binding(\.next.extraReflections))
+        Toggle("微调左右到达时间",isOn:binding(\.next.staggeredReflections))
+        Text("侧墙时间偏移最多 0.37 ms。中置保持左右对称。").font(.caption).foregroundStyle(.secondary)
+        EarlyReflectionPreview(settings:draft)
+        Toggle("独立晚混响",isOn:binding(\.next.lateEnabled))
+        if draft.next.lateEnabled {
+            numberRow("晚混响电平",nil,\.lateLevelDb,unit:"dB",digits:1)
+            numberRow("基础 RT60","房间尺度会乘到此参数上",\.lateRt60Seconds,unit:"s",digits:2)
+            numberRow("高频阻尼",nil,\.lateDampingHz,unit:"Hz",digits:0)
+            RoomDecayPreview(settings:draft)
+        }
+    }
+
     private var roomSection: some View {
         Section {
             if draft.layout == .adaptive {
@@ -478,7 +526,10 @@ struct SpatialSettingsView: View {
                     Picker("房间引擎",selection:binding(\.next.room)) {
                         Text("Jacket · 早期反射与晚混响").tag(RoomEngine.jacket)
                         Text("Apple Reverb").tag(RoomEngine.apple)
-                        if draft.canUsePhase { Text("镜像反射 + Apple Reverb").tag(RoomEngine.rays) }
+                        if draft.canUsePhase {
+                            Text("镜像反射 + Apple Reverb").tag(RoomEngine.rays)
+                            Text("分频镜像 + Jacket 晚混响（实验）").tag(RoomEngine.calibrated)
+                        }
                     }
                 }
 
@@ -496,6 +547,9 @@ struct SpatialSettingsView: View {
                 if draft.layout == .msThree {
                     numberRow("Mid 房间发送量", "0 = 只有干声", \.centerReverbBlend)
                 }
+                if draft.usesCalibratedRoom {
+                    calibratedControls
+                } else {
                 numberRow(draft.layout == .msThree ? "Side 房间发送量" : "房间发送量", "0 = 无附加房间声；1 = 最大输入发送", \.sideReverbBlend)
                 if draft.usesPhase || draft.next.room != .apple {
                     numberRow("早期反射电平", nil, \.earlyLevelDb, unit: "dB", digits: 1)
@@ -519,11 +573,16 @@ struct SpatialSettingsView: View {
                     Text("Apple Reverb / PHASE 的内部响应未测量，不以 Jacket 模型替代其 RT60。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                }
             }
         } header: {
             Label("房间声学", systemImage: "aqi.medium")
         } footer: {
-            Text("镜像模式为每只前方音箱生成六个独立反射方向。Apple 预设可能自带早反射。关闭房间可单独比较定位。")
+            if draft.usesCalibratedRoom {
+                Text("分频镜像与晚混响分别调节。关闭晚混响可单听早反射。此模式不叠加 Apple Reverb。")
+            } else {
+                Text("传统镜像模式为每只前方音箱生成六个反射方向。Apple 预设可能自带早反射。")
+            }
         }
     }
 

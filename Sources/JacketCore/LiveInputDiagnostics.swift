@@ -126,6 +126,8 @@ public enum LiveInputDiagnostics {
         var notes=[String]()
         for rate in [48000.0,96000.0] {
             var s=SpatialSettings.adaptiveReference
+            s.primaryAmbientAlgorithm = .covarianceModel
+            s.directionalFocus=0.85
             s.adaptiveAmbientBlend=0.8
             s.next.midSend=0.8; s.next.sideSend=0.9; s.stabilizeCenter=true
             let cfg=SpatialPrepConfig(settings:s)
@@ -183,6 +185,25 @@ public enum LiveInputDiagnostics {
                 }
             }
             try require(roomError<1e-6,"live front room history and dry ambience")
+            wetSettings.next.room = .calibrated
+            let tailConfig=SpatialPrepConfig(settings:wetSettings)
+            guard let room=LiveInputDSP(rate:rate,settings:wetSettings) else { throw LiveInputError("Live tail") }
+            var tailReference=SpatialRoomProcessor.State(sampleRate:rate,config:tailConfig,send:1)
+            var tailPeak:Float=0
+            for start in stride(from:0,to:count,by:room.frames) {
+                let range=start..<(start+room.frames)
+                guard let output=room.process(Array(l[range]),Array(r[range]))?.0,
+                      let front=output.buffers[0].floatChannelData?[0],
+                      let bed=output.stereoBuffer?.floatChannelData?[0],
+                      let tail=output.lateBed?.floatChannelData?[0] else { throw LiveInputError("Missing live tail") }
+                for i in range {
+                    let expected=Float(tailReference.lateSample(Double(streamed[0][i])))
+                    let j=i-start
+                    tailPeak=max(tailPeak,abs(tail[j]))
+                    roomError=max(roomError,abs(front[j]-streamed[0][i]),abs(bed[j]-streamed[2][i]),abs(tail[j]-expected))
+                }
+            }
+            try require(roomError<1e-6 && tailPeak>0,"independent live late tail across packets")
             // All routes prepare matching immutable PCM blocks, without a live engine.
             for layout in SpatialLayout.selectableModes {
                 s.layout=layout

@@ -36,6 +36,7 @@ final class LiveInputDSP: @unchecked Sendable {
     let layout: SpatialLayout
     let config: SpatialPrepConfig
     let bypass: Bool
+    private var late: SpatialRoomProcessor.LateField?
     private var frontRoom: SpatialRoomProcessor.FrontRoom?
     private var online: OnlinePrimaryAmbient?
     private var simple: StreamingSpatialProcessor?
@@ -49,6 +50,7 @@ final class LiveInputDSP: @unchecked Sendable {
         bypass = !settings.enabled
         layout = bypass ? .crossfeed : settings.layout
         config = SpatialPrepConfig(settings:settings)
+        if !bypass { late = .init(rate:rate,config:config) }
         let hop = ModelPrimaryAmbientProcessor.analysisSize(sampleRate:rate)/4
         frames = hop*2
         if !bypass && layout == .adaptive {
@@ -78,6 +80,11 @@ final class LiveInputDSP: @unchecked Sendable {
         if let online { guard let q=online.process(left:l,right:r) else { return nil }; channels=q }
         else if bypass { channels=[l,r] }
         else { guard let q=simple?.process(left:l,right:r) else { return nil }; channels=q }
+        var tail: AVAudioPCMBuffer?
+        if let late {
+            tail = SpatialChannels.makeTail(stereoFormat,AVAudioFrameCount(frames))
+            guard channels.count >= 2, late.fill(channels[0],channels[1],tail,0..<frames) else { return nil }
+        }
         if layout == .adaptive {
             guard channels.count==4, let a=buffer([channels[0]],format:monoFormat),
                   let b=buffer([channels[1]],format:monoFormat),
@@ -103,7 +110,7 @@ final class LiveInputDSP: @unchecked Sendable {
                 }
                 routed=out
             }
-            return (.init(layout:layout,buffers:[a,b],monoFormat:monoFormat,stereoBuffer:bed,routed:routed),original)
+            return (.init(layout:layout,buffers:[a,b],monoFormat:monoFormat,stereoBuffer:bed,routed:routed,lateBed:tail),original)
         }
         if layout == .crossfeed || layout == .ambienceBed {
             guard let stereo=buffer(channels,format:stereoFormat) else { return nil }
@@ -111,6 +118,6 @@ final class LiveInputDSP: @unchecked Sendable {
         }
         let buffers=channels.compactMap { buffer([$0],format:monoFormat) }
         guard buffers.count==channels.count else { return nil }
-        return (.init(layout:layout,buffers:buffers,monoFormat:monoFormat),original)
+        return (.init(layout:layout,buffers:buffers,monoFormat:monoFormat,lateBed:tail),original)
     }
 }

@@ -1,0 +1,109 @@
+import Foundation
+import AVFAudio
+
+/// Use in the isolated analyzer only. Render the current front geometry
+/// twice, with identical routing and no music, camera or physical output.
+public enum RoomProbe {
+    enum Failure: Error { case invalid, silent, render }
+    @MainActor public static func report(_ settings:SpatialSettings,side:Int) throws -> String {
+        guard AppleCapabilities.spatialMixer else { return "系统未提供 Spatial Mixer，无法测量双耳输出。" }
+        var s=settings
+        s.normalize()
+        guard s.usesCalibratedRoom, (0..<(s.usesIndependentCenter ? 3 : 2)).contains(side) else { throw Failure.invalid }
+        s.trackingEnabled=false; s.manualYawEnabled=false; s.outputLimiter=false
+        let rate=48000.0
+        let format=AudioPipeline.makeOutputFormat(targetSampleRate:rate)
+        let mono=AVAudioFormat(standardFormatWithSampleRate:rate,channels:1)!
+        let count=Int(min(5,max(1,1.5*s.erPreset.roomScale*s.lateRt60Seconds+0.4))*rate)
+        let start=8192
+        func make(_ fmt:AVAudioFormat) throws -> AVAudioPCMBuffer {
+            guard let b=AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:AVAudioFrameCount(count)) else { throw Failure.invalid }
+            b.frameLength=b.frameCapacity
+            for i in 0..<Int(fmt.channelCount) { b.floatChannelData![i].update(repeating:0,count:count) }
+            return b
+        }
+        @MainActor func capture(wet:Bool) throws -> [[Double]] {
+            var q=s
+            if !wet { q.sideReverbBlend=0 }
+            let input=try make(format)
+            let fronts=try (0..<(q.usesIndependentCenter ? 3 : 2)).map { _ in try make(mono) }
+            fronts[side].floatChannelData![0][start]=0.125
+            let bed=try make(format)
+            let mapper=SpatialScene.Mapper(bed,route:q.effectiveAmbient)
+            guard mapper?.fill(0..<count,cancelled:{false}) == true else { throw Failure.invalid }
+            let tail=try make(format)
+            if wet,let state=SpatialRoomProcessor.LateField(rate:rate,config:.init(settings:q)) {
+                let x=input.floatChannelData!
+                for ch in 0...1 { x[ch][start] = side == 2 ? 0.08838835 : (side == ch ? 0.125 : 0) }
+                guard state.fill(x[0],x[1],tail,0..<count) else { throw Failure.render }
+            }
+            let channels=SpatialChannels(layout:q.layout,buffers:fronts,monoFormat:mono,stereoBuffer:bed,
+                                         routed:mapper?.buffers ?? [],lateBed:tail)
+            let engine=AVAudioEngine()
+            try engine.enableManualRenderingMode(.offline,format:format,maximumFrameCount:2048)
+            let renderer=SpatialRenderer(engine:engine)
+            defer { renderer.stop(); engine.stop(); renderer.disconnect() }
+            renderer.apply(q)
+            try renderer.connect(layout:q.layout,outputFormat:format)
+            engine.prepare(); try engine.start()
+            try renderer.schedule(channels:channels,stereoBuffer:input,layout:q.layout,offset:0,completion:{})
+            renderer.play()
+            let out=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2048)!
+            var pair=[[Double](),[Double]()]
+            while pair[0].count<count {
+                let n=AVAudioFrameCount(min(count-pair[0].count,2048))
+                guard try engine.renderOffline(n,to:out) == .success, out.frameLength == n else { throw Failure.render }
+                for ch in 0...1 {
+                    let src=out.floatChannelData![ch]
+                    for i in 0..<Int(n) { pair[ch].append(Double(src[i])) }
+                }
+            }
+            return pair
+        }
+        let a=try capture(wet:false), b=try capture(wet:true)
+        let peak=a.flatMap{$0}.map(abs).max() ?? 0
+        guard peak>1e-8,let i=(0..<count).first(where:{max(abs(a[0][$0]),abs(a[1][$0]))>peak*0.001}) else { throw Failure.silent }
+        let interval=Int(rate*min(0.001,0.45*(DirectionalRoom.paths(s,side:side).map(\.relativeDelaySeconds).min() ?? 0.002)))
+        var ab=0.0,aa=0.0
+        for ch in 0...1 { for j in i..<min(count,i+interval) { ab+=a[ch][j]*b[ch][j]; aa+=a[ch][j]*a[ch][j] } }
+        guard aa>1e-15,ab>0 else { throw Failure.silent }
+        let gain=ab/aa
+        var dry=[Double](),wet=[Double](),energy=[Double]()
+        for j in i..<count {
+            energy.append(b[0][j]*b[0][j]+b[1][j]*b[1][j])
+            for ch in 0...1 { dry.append(a[ch][j]*gain); wet.append(b[ch][j]-a[ch][j]*gain) }
+        }
+        let split=Int(rate*0.08)
+        let e=energy.prefix(split).reduce(0,+), tail=energy.dropFirst(split).reduce(0,+)
+        func fmt(_ n:Double?) -> String { n.map { String(format:"%.2f",$0) } ?? "—" }
+        let drr=BinauralMetrics.drrDb(direct:dry,reverberant:wet)
+        let edt=DirectionalRoom.earlyDecay(energy,rate:rate)
+        var lines=["Apple 离线脉冲 · 48 kHz · 固定正前 · 关闭限幅",
+                   "DRR "+fmt(drr)+" dB · C80 "+fmt(tail>1e-18 ? 10*log10(e/tail) : nil)+" dB · EDT "+fmt(edt)+" s"]
+        let stop=min(count,i+split)
+        for hz in [250.0,1000,4000] {
+            var l=RoomOctaveFilter(rate:rate,center:hz),r=RoomOctaveFilter(rate:rate,center:hz)
+            let left=b[0][i..<stop].map { l.sample($0) },right=b[1][i..<stop].map { r.sample($0) }
+            let m=BinauralMetrics.measure(left:left,right:right,sampleRate:rate)
+            let base=(i..<stop).reduce(0.0) { sum,j in
+                sum + gain*gain*(a[0][j]*a[0][j]+a[1][j]*a[1][j])
+            }
+            var dl=RoomOctaveFilter(rate:rate,center:hz),dr=RoomOctaveFilter(rate:rate,center:hz)
+            var dryBand=0.0,fullBand=0.0
+            for j in i..<stop {
+                let x=dl.sample(a[0][j]*gain),y=dr.sample(a[1][j]*gain)
+                dryBand+=x*x+y*y
+                fullBand+=left[j-i]*left[j-i]+right[j-i]*right[j-i]
+            }
+            let change=base>0 && dryBand>1e-16 && fullBand>0 ? 10*log10(fullBand/dryBand) : nil
+            var levels=[Double]()
+            for j in stride(from:0,to:left.count-479,by:480) {
+                let el=left[j..<j+480].reduce(0.0){$0+$1*$1}, er=right[j..<j+480].reduce(0.0){$0+$1*$1}
+                if min(el,er)>fullBand*1e-6 { levels.append(10*log10(el/er)) }
+            }
+            let span:Double? = levels.count>1 ? levels.max()! - levels.min()! : nil
+            lines.append("\(Int(hz)) Hz · IACC "+fmt(m?.iacc)+" · ILD 波动 "+fmt(span)+" dB · 相对干声 "+fmt(change)+" dB")
+        }
+        return (lines+["前 80 ms，10 ms 窗间 ILD 极差。仅为 Apple 渲染结果，未经过耳机。"]).joined(separator:"\n")
+    }
+}

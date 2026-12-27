@@ -77,6 +77,12 @@ public enum AppleWorker {
             return .init(status:"Apple 分析未完成，已回退纯 DSP（\(error)）")
         }
     }
+    public static func measureRoom(_ settings:SpatialSettings,side:Int) async -> String {
+        do {
+            let payload = try JSONEncoder().encode(settings).base64EncodedString()
+            return String(decoding:try await run(["room",String(side),payload]),as:UTF8.self)
+        } catch { return "未获得有效双耳响应（\(error)）。模型值仍可查看。" }
+    }
     public static func measure() async -> String {
         do { return String(decoding:try await run(["measure"]),as:UTF8.self) }
         catch { return "测量进程未完成（\(error)），当前播放未受影响。" }

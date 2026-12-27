@@ -157,6 +157,8 @@ public final class LiveInputSession: ObservableObject {
             config.primaryAmbientAlgorithm = .covarianceModel
             notes.append("在线协方差 P/A（并非整曲模型）")
             if config.next.refine || config.next.understand { notes.append("NMF/WPE 和乐器辅助不启用") }
+            if config.next.independentCenter { notes.append("实时输入采用前方双音箱，跳过独立中置") }
+            config.next.independentCenter=false
             config.next.refine=false; config.next.understand=false
         }
         config.normalize()

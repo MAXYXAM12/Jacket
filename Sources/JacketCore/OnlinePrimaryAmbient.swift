@@ -101,7 +101,8 @@ public final class OnlinePrimaryAmbient {
                 let keep=1-(1-bass)*(1-attack)*(1-center)
                 let effective=min(Double(snapshots),max(1,(1+slowAlpha)/(1-slowAlpha)/3.2))
                 let confidence=filter.foregroundConfidence(effectiveSamples:effective,strength:config.primaryStatisticalShrinkage)
-                let q=filter.apply(lr:x,li:y,rr:u,ri:v,preserve:keep,confidence:confidence)
+                let estimate=filter.apply(lr:x,li:y,rr:u,ri:v,preserve:keep,confidence:confidence)
+                let q=mixture.focused(estimate,hz:hz,attack:attack,strength:config.effectiveFocus)
                 lr[k]=q.0; li[k]=q.1; rr[k]=q.2; ri[k]=q.3
                 if k==0 || k==n/2 { li[k]=0; ri[k]=0 }
                 else { lr[n-k]=q.0; li[n-k] = -q.1; rr[n-k]=q.2; ri[n-k] = -q.3 }

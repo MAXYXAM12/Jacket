@@ -1,4 +1,5 @@
 #pragma once
+#include "DirectionalFocus.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -8,7 +9,15 @@ int jacketSolveFIR(double *a, double *b, int rows, int cols, double *work, int c
 // Blend a covariance seed with a regularized spatial EM estimate, then
 // conservatively subtract late energy. Bounded independent analysis windows.
 int jacketRefineWindow(const float *left, const float *right, const float *seedL,
-    const float *seedR, float *residualL, float *residualR, int length, double rate, int stabilizeCenter);
+    const float *seedR, float *residualL, float *residualR, int length, double rate, int stabilizeCenter,
+    double focus, double transientProtection, int useNMF, int useWPE, int protectSustains);
+// Same ambient result as jacketRefineWindow. The optional mono candidate is
+// unscaled and must travel through the same crossfade as the residual.
+int jacketRefineWindowLCR(const float *left, const float *right, const float *seedL,
+    const float *seedR, float *residualL, float *residualR, int length, double rate, int stabilizeCenter,
+    double focus, double transientProtection, int useNMF, int useWPE, int protectSustains, float *candidate);
+// Final front order is L,R,C. Fold C down with 1/sqrt(2) on each side.
+void jacketAllocateCenter(float *left,float *right,float *candidate,int length,double strength);
 #ifdef __cplusplus
 }
 #endif

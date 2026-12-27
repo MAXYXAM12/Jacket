@@ -10,7 +10,23 @@ public enum AmbientRoute: String, CaseIterable, Codable, Sendable {
 }
 
 public enum RoomEngine: String, CaseIterable, Codable, Sendable {
+    case calibrated = "分频镜像 + Jacket 晚混响"
     case jacket = "Jacket", apple = "Apple Reverb", rays = "镜像反射 + Apple Reverb"
+}
+
+/// NMF includes the spatial EM update. WPE is an independent prediction stage.
+public enum RefinementMode: String, Codable, CaseIterable, Sendable {
+    case off, nmf, wpe, combined
+    public var usesNMF: Bool { self == .nmf || self == .combined }
+    public var usesWPE: Bool { self == .wpe || self == .combined }
+    public var label: String {
+        switch self {
+        case .off: return "基础分解"
+        case .nmf: return "NMF/EM"
+        case .wpe: return "WPE"
+        case .combined: return "NMF/EM + WPE"
+        }
+    }
 }
 
 public struct AppleSpatialOptions: Codable, Equatable, Sendable {
@@ -19,7 +35,66 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
     public var ambientAngle = 110.0
     public var midSend = 1.0
     public var sideSend = 1.0
-    public var refine = false
+    // Preserve the original Codable key. Missing selection means the original pair.
+    public var refine = false {
+        didSet { if !refine { singleStage = nil } }
+    }
+    private enum SingleStage: String, Codable, Sendable { case nmf, wpe }
+    private var singleStage: SingleStage?
+    public var refinement: RefinementMode {
+        get {
+            guard refine else { return .off }
+            switch singleStage {
+            case .nmf?: return .nmf
+            case .wpe?: return .wpe
+            case nil: return .combined
+            }
+        }
+        set {
+            refine = newValue != .off
+            singleStage = newValue == .nmf ? .nmf : (newValue == .wpe ? .wpe : nil)
+        }
+    }
+    public var nmfEnabled: Bool {
+        get { refinement.usesNMF }
+        set { refinement = wpeEnabled ? (newValue ? .combined : .wpe) : (newValue ? .nmf : .off) }
+    }
+    public var wpeEnabled: Bool {
+        get { refinement.usesWPE }
+        set { refinement = nmfEnabled ? (newValue ? .combined : .nmf) : (newValue ? .wpe : .off) }
+    }
+    private var protectSustains: Bool?
+    public var sustainProtectionEnabled: Bool {
+        get { protectSustains ?? false }
+        set { protectSustains = newValue ? true : nil }
+    }
+    // Absent fields keep legacy presets bit-for-bit on the original LR path.
+    private var lcrEnabled: Bool?
+    private var lcrAmount: Double?
+    public var independentCenter: Bool {
+        get { lcrEnabled ?? false }
+        set { lcrEnabled = newValue ? true : nil }
+    }
+    public var centerAllocation: Double {
+        get { guard let a = lcrAmount, a.isFinite else { return 0.5 }; return min(1,max(0,a)) }
+        set { lcrAmount = newValue.isFinite ? min(1,max(0,newValue)) : nil }
+    }
+    // Nil preserves the behaviour and encoded shape of earlier presets.
+    private var secondOrder: Bool?
+    private var timingOffset: Bool?
+    private var noTail: Bool?
+    public var extraReflections: Bool {
+        get { secondOrder ?? false }
+        set { secondOrder = newValue ? true : nil }
+    }
+    public var staggeredReflections: Bool {
+        get { timingOffset ?? false }
+        set { timingOffset = newValue ? true : nil }
+    }
+    public var lateEnabled: Bool {
+        get { noTail != true }
+        set { noTail = newValue ? nil : true }
+    }
     public var understand = false
     /// Read only for migrating 0.10.0 preferences to dsp.srcMode.
     public var mastering = false
@@ -30,9 +105,14 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
 }
 
 public extension SpatialSettings {
+    var usesIndependentCenter: Bool {
+        layout == .adaptive && adaptiveAmbientBlend > 0 && primaryAmbientAlgorithm == .covarianceModel &&
+        next.nmfEnabled && next.independentCenter && next.centerAllocation > 0 && !usesPhase
+    }
     var canUsePhase: Bool { layout == .directStereo || layout == .adaptive }
     var usesPhase: Bool { canUsePhase && next.backend == .phase }
-    var usesRays: Bool { canUsePhase && !usesPhase && next.room == .rays && effectiveRoomEnabled }
+    var usesCalibratedRoom: Bool { canUsePhase && !usesPhase && next.room == .calibrated && effectiveRoomEnabled }
+    var usesRays: Bool { usesCalibratedRoom || (canUsePhase && !usesPhase && next.room == .rays && effectiveRoomEnabled) }
     var effectiveAmbient: AmbientRoute { usesPhase ? .points : next.ambient }
     var nativeTracking: Bool {
         enabled && layout.usesHeadTracking && trackingEnabled && !manualYawEnabled &&

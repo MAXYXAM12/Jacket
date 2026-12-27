@@ -32,7 +32,7 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
         case .directStereo: return "左右 HRTF 点声源；关闭房间为 Monitor，打开房间为 Room"
         case .stereoMonitor: return "双点声源 HRTF，不添加房间混响或额外 Crossfeed"
         case .crossfeed: return "仅低通延迟交叉混入与中央声像增益补偿，不经过 HRTF"
-        case .adaptive: return "时频域 Primary–Ambient 估计；主要成分经前方左右音箱渲染，环境成分可分配至侧后方或环境床"
+        case .adaptive: return "P/A 将主声分配至前方双音箱或实验性 L/C/R，环境声可分配至侧后方或环境床"
         case .speakerNatural: return "±32° 虚拟音箱，加入延迟、低通 Crossfeed，空间化更温和"
         case .ambienceBed: return "原立体声整体作为环境床渲染并随头旋转"
         }
@@ -149,6 +149,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var layout: SpatialLayout
     public var stabilizeCenter: Bool = true
+    public var directionalFocus: Double = 0
     public var adaptiveAmbientBlend: Double
     public var primaryAmbientAlgorithm: PrimaryAmbientAlgorithm
     public var primaryTransientProtection: Double
@@ -285,7 +286,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case next, stabilizeCenter, progressiveStart, streamingAnalysis, outputLimiter, enabled, layout, adaptiveAmbientBlend, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
+        case next, directionalFocus, stabilizeCenter, progressiveStart, streamingAnalysis, outputLimiter, enabled, layout, adaptiveAmbientBlend, sideAzimuthDeg, centerElevationMeters, sideElevationMeters
         case primaryAmbientAlgorithm, primaryTransientProtection, primaryBassProtection, primaryImbalanceConstraint
         case primaryAmbientLearning, primaryImagePreservation, primaryStatisticalShrinkage
         case speakerRadiusMeters, centerDistanceFactor, sideDistanceFactor
@@ -311,6 +312,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         outputLimiter = try c.decodeIfPresent(Bool.self, forKey:.outputLimiter) ?? false
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
         layout = try c.decodeIfPresent(SpatialLayout.self, forKey: .layout) ?? layout
+        directionalFocus = try c.decodeIfPresent(Double.self, forKey: .directionalFocus) ?? 0
         stabilizeCenter = try c.decodeIfPresent(Bool.self, forKey: .stabilizeCenter) ?? true
         adaptiveAmbientBlend = try c.decodeIfPresent(Double.self, forKey: .adaptiveAmbientBlend) ?? adaptiveAmbientBlend
         primaryAmbientAlgorithm = try c.decodeIfPresent(PrimaryAmbientAlgorithm.self, forKey: .primaryAmbientAlgorithm) ?? primaryAmbientAlgorithm
@@ -391,7 +393,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
             erEnabled = false
         }
         if !canUsePhase && next.backend == .phase { next.backend = .hrtfHQ }
-        if !canUsePhase && next.room == .rays { next.room = .apple }
+        if !canUsePhase && (next.room == .rays || next.room == .calibrated) { next.room = .apple }
         next.ambientAngle = clamp(next.ambientAngle, 90, 165)
         next.midSend = clamp(next.midSend, 0, 1)
         next.sideSend = clamp(next.sideSend, 0, 1)
@@ -401,6 +403,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         primaryBassProtection = clamp(primaryBassProtection, 0, 1)
         primaryImbalanceConstraint = clamp(primaryImbalanceConstraint, 0, 1)
         primaryAmbientLearning = clamp(primaryAmbientLearning, 0, 1)
+        directionalFocus = clamp(directionalFocus, 0, 1)
         primaryImagePreservation = clamp(primaryImagePreservation, 0, 1)
         primaryStatisticalShrinkage = clamp(primaryStatisticalShrinkage, 0, 1)
         sideAzimuthDeg = clamp(sideAzimuthDeg, 0, 90)
@@ -456,6 +459,8 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
             (layout == .adaptive && effectiveAmbient != old.effectiveAmbient) ||
             (effectiveRoomEnabled && next.room != old.next.room) ||
             effectiveRoomEnabled != old.effectiveRoomEnabled ||
+            (usesCalibratedRoom && (next.extraReflections != old.next.extraReflections ||
+              next.staggeredReflections != old.next.staggeredReflections)) ||
             (usesRays && (speakerRadiusMeters != old.speakerRadiusMeters ||
               sideDistanceFactor != old.sideDistanceFactor || sideElevationMeters != old.sideElevationMeters ||
               sideAzimuthDeg != old.sideAzimuthDeg || erPreset != old.erPreset))) { return true }
@@ -474,11 +479,19 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public var midSend = 1.0
     public var sideSend = 1.0
     public var streaming = false
-    public var refine = false
+    public var separateTail = false
+    public var centerAllocation = 0.0
+    public var protectSustains = false
+    public var refinement = RefinementMode.off
+    public var refine: Bool {
+        get { refinement != .off }
+        set { refinement = newValue ? .combined : .off }
+    }
     public var understand = false
     public var ambient: AmbientRoute = .bed
     public var layout: SpatialLayout
     public var stabilizeCenter: Bool = true
+    public var directionalFocus: Double = 0
     public var adaptiveAmbientBlend: Double
     public var primaryAmbientAlgorithm: PrimaryAmbientAlgorithm
     public var primaryTransientProtection: Double
@@ -585,12 +598,18 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         self.sideReverbBlend = sideReverbBlend
     }
 
+    /// At full image preservation no directional processing is allowed.
+    public var effectiveFocus: Double {
+        directionalFocus * (1 - primaryImagePreservation * primaryImagePreservation)
+    }
+
     /// Canonicalize inactive parameters so GUI edits to irrelevant controls
     /// do not unnecessarily decode/render the current track again.
     public init(settings: SpatialSettings) {
         let defaults = SpatialSettings()
         let ms = settings.layout == .msThree
         let cf = settings.layout.usesCrossfeed
+        let tail = settings.usesCalibratedRoom && settings.next.lateEnabled
         let room = settings.effectiveRoomEnabled && !settings.usesPhase && settings.next.room == .jacket
         let adaptive = settings.layout == .adaptive
         let decomposing = adaptive && settings.adaptiveAmbientBlend > 0
@@ -623,21 +642,25 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             naturalDelayMs: cf ? settings.naturalDelayMs : defaults.naturalDelayMs,
             naturalCutoffHz: cf ? settings.naturalCutoffHz : defaults.naturalCutoffHz,
             roomEnabled: room,
-            roomPreset: room ? settings.erPreset.canonical : defaults.erPreset,
+            roomPreset: (room || tail) ? settings.erPreset.canonical : defaults.erPreset,
             earlyDelayMs: room ? settings.earlyDelayMs : defaults.earlyDelayMs,
             earlyLevelDb: room ? settings.earlyLevelDb : defaults.earlyLevelDb,
-            lateRt60Seconds: room ? settings.lateRt60Seconds : defaults.lateRt60Seconds,
-            lateLevelDb: room ? settings.lateLevelDb : defaults.lateLevelDb,
-            lateDampingHz: room ? settings.lateDampingHz : defaults.lateDampingHz,
+            lateRt60Seconds: (room || tail) ? settings.lateRt60Seconds : defaults.lateRt60Seconds,
+            lateLevelDb: (room || tail) ? settings.lateLevelDb : defaults.lateLevelDb,
+            lateDampingHz: (room || tail) ? settings.lateDampingHz : defaults.lateDampingHz,
             transientProtection: room ? settings.transientProtection : defaults.transientProtection,
             centerReverbBlend: room && ms ? settings.centerReverbBlend : defaults.centerReverbBlend,
             sideReverbBlend: room ? settings.sideReverbBlend : defaults.sideReverbBlend
         )
+        separateTail = tail
+        directionalFocus = model ? settings.directionalFocus : 0
         stabilizeCenter = !decomposing || settings.stabilizeCenter
         midSend = decomposing ? settings.next.midSend : 1
         sideSend = decomposing ? settings.next.sideSend : 1
         streaming = model && settings.streamingAnalysis && !settings.usesPhase
-        refine = model && settings.next.refine
+        centerAllocation = settings.usesIndependentCenter ? settings.next.centerAllocation : 0
+        refinement = model ? settings.next.refinement : .off
+        protectSustains = model && settings.next.wpeEnabled && settings.next.sustainProtectionEnabled
         understand = decomposing && settings.next.understand
         ambient = adaptive ? settings.effectiveAmbient : .bed
     }
@@ -649,19 +672,21 @@ public final class SpatialChannels: @unchecked Sendable {
     public let monoFormat: AVAudioFormat?
     public let stereoBuffer: AVAudioPCMBuffer?
     public let routed: [AVAudioPCMBuffer]
+    public let lateBed: AVAudioPCMBuffer?
 
     public init(
         layout: SpatialLayout,
         buffers: [AVAudioPCMBuffer],
         monoFormat: AVAudioFormat?,
         stereoBuffer: AVAudioPCMBuffer? = nil,
-        routed: [AVAudioPCMBuffer] = []
+        routed: [AVAudioPCMBuffer] = [], lateBed: AVAudioPCMBuffer? = nil
     ) {
         self.layout = layout
         self.buffers = buffers
         self.monoFormat = monoFormat
         self.stereoBuffer = stereoBuffer
         self.routed = routed
+        self.lateBed = lateBed
     }
 
     public var memoryBytes: Int {
@@ -669,6 +694,7 @@ public final class SpatialChannels: @unchecked Sendable {
             sum + Int(buffer.frameLength) * Int(buffer.format.channelCount) * MemoryLayout<Float>.size
         }
         let stereo = stereoBuffer.map { Int($0.frameLength) * Int($0.format.channelCount) * MemoryLayout<Float>.size } ?? 0
-        return mono + stereo + (routed.count == 2 ? [] : routed).reduce(0) { $0 + Int($1.frameLength)*Int($1.format.channelCount)*4 }
+        let tail = Int(lateBed?.frameLength ?? 0) * 8
+        return tail + mono + stereo + (routed.count == 2 ? [] : routed).reduce(0) { $0 + Int($1.frameLength)*Int($1.format.channelCount)*4 }
     }
 }

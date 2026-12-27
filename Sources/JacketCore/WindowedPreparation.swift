@@ -19,6 +19,7 @@ final class WindowedPreparation {
     private final class Window {
         let start: Int
         var left: [Float], right: [Float]
+        var center = [Float]()
         var good = false
         init(start:Int, count:Int) {
             self.start = start
@@ -30,19 +31,26 @@ final class WindowedPreparation {
             guard !cancelled(), let model = ModelPrimaryAmbientProcessor(sampleRate:rate,
                 transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
                 ambientLearning:config.primaryAmbientLearning, imagePreservation:config.primaryImagePreservation,
-                statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter) else { return }
+                focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter) else { return }
             let n = left.count
             var l = [Float](repeating:0,count:n), r = l
             let a = data[0]+start, b = data[1]+start
             guard model.process(left:a,right:b,primaryLeft:&l,primaryRight:&r,
                 ambientLeft:&left,ambientRight:&right,frameCount:n,parallel:false,
                 isCancelled:cancelled), !cancelled() else { return }
-            good = !config.refine || jacketRefineWindow(a,b,&l,&r,&left,&right,Int32(n),rate,config.stabilizeCenter ? 1 : 0) != 0
+            if config.centerAllocation > 0 { center = .init(repeating:0,count:n) }
+            good = !config.refine || center.withUnsafeMutableBufferPointer { buf in
+              jacketRefineWindowLCR(a,b,&l,&r,&left,&right,Int32(n),rate,config.stabilizeCenter ? 1 : 0,
+                config.effectiveFocus,config.primaryTransientProtection,
+                config.refinement.usesNMF ? 1 : 0,config.refinement.usesWPE ? 1 : 0,config.protectSustains ? 1 : 0,
+                config.centerAllocation > 0 ? buf.baseAddress : nil) != 0
+            }
         }
     }
     let output: SpatialChannels
     private let stereo, ambient: AVAudioPCMBuffer
     private let scene: SpatialScene.Mapper
+    private let late: SpatialRoomProcessor.LateField?
     private let frontRoom: SpatialRoomProcessor.FrontRoom?
     private let config: SpatialPrepConfig
     private let work: PreparationWork
@@ -74,10 +82,21 @@ final class WindowedPreparation {
         self.cancelled = cancelled
         self.rate = rate
         self.scene = scene
+        late = .init(rate:rate,config:config)
         frontRoom = .init(rate:rate,config:config)
         ambient = bed
-        output = SpatialChannels(layout:.adaptive,buffers:[l,r],monoFormat:mono,
-                                 stereoBuffer:bed,routed:scene.buffers)
+        var fronts = [l,r]
+        if config.centerAllocation > 0 {
+            guard let c = AVAudioPCMBuffer(pcmFormat:mono,frameCapacity:frames) else {
+                throw AudioPipelineError.trackTooLong
+            }
+            c.frameLength = frames
+            fronts.append(c)
+        }
+        let tail = config.separateTail ? SpatialChannels.makeTail(stereo.format,frames) : nil
+        guard tail != nil || !config.separateTail else { throw AudioPipelineError.trackTooLong }
+        output = SpatialChannels(layout:.adaptive,buffers:fronts,monoFormat:mono,
+                                 stereoBuffer:bed,routed:scene.buffers,lateBed:tail)
         sender = .init(config,Float(config.adaptiveAmbientBlend))
         let hop = rate > 65000 ? 1024 : 512
         length = 384*hop
@@ -92,6 +111,7 @@ final class WindowedPreparation {
               let r = output.buffers[1].floatChannelData?[0] else {
             throw AudioPipelineError.invalidSource
         }
+        let center = output.buffers.count == 3 ? output.buffers[2].floatChannelData?[0] : nil
         // Keep the decoder's possible short-file fade outside published audio.
         let limit = final ? decoded : decoded - max(2,Int(ceil(0.010*rate)))
         while start < limit {
@@ -120,9 +140,11 @@ final class WindowedPreparation {
                         let w = Float(0.5 - 0.5*cos(Double.pi*Double(i)/Double(overlap)))
                         y[0][j] += w*(window.left[i]-y[0][j])
                         y[1][j] += w*(window.right[i]-y[1][j])
+                        if let center { center[j] += w*(window.center[i]-center[j]) }
                     } else {
                         y[0][j] = window.left[i]
                         y[1][j] = window.right[i]
+                        if let center { center[j] = window.center[i] }
                     }
                 }
             }
@@ -141,6 +163,8 @@ final class WindowedPreparation {
                   ResidualRouting.route(x,l,r,y,amount:Float(config.adaptiveAmbientBlend),
                     config:config,music:music,rate:rate,span:span,state:&sender,cancelled:cancelled),
                   frontRoom?.apply(l,r,span,cancelled:cancelled) != false,
+                  late?.fill(l,r,output.lateBed,span,cancelled:cancelled) != false,
+                  ResidualRouting.allocate(l,r,center,span,config.centerAllocation,cancelled),
                   scene.fill(span,cancelled:cancelled), !cancelled() else { throw AudioPipelineError.cancelled }
             sent = start
             if !done {
@@ -151,6 +175,7 @@ final class WindowedPreparation {
         if final {
             guard sent == decoded, sent > 0 else { throw AudioPipelineError.invalidSource }
             if decoded != Int(ambient.frameLength) {
+                output.lateBed?.frameLength = AVAudioFrameCount(decoded)
                 for b in output.buffers + [ambient] + output.routed { b.frameLength = AVAudioFrameCount(decoded) }
             }
         }

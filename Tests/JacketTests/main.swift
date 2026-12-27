@@ -1016,6 +1016,12 @@ if CommandLine.arguments.contains("--pa-model-bench") {
     }
 }
 
+if CommandLine.arguments.contains("--directional-room") {
+    do { try checkDirectionalRoom(); exit(0) } catch { print("FAIL",error); exit(1) }
+}
+if CommandLine.arguments.contains("--lcr") {
+    do { try checkIndependentCenter(); exit(0) } catch { print("FAIL",error); exit(1) }
+}
 if CommandLine.arguments.contains("--stream-tests") {
     do { try checkWindowedPreparation(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
@@ -1091,6 +1097,20 @@ if CommandLine.arguments.contains("--apple-music-analysis") {
         } catch { print(error); exit(1) }
     }
     dispatchMain()
+}
+if let idx = CommandLine.arguments.firstIndex(of:"--refinement") {
+    do {
+        try expect(idx+1 < CommandLine.arguments.count, "supply F preset path")
+        try checkRefinement(CommandLine.arguments[idx+1])
+        exit(0)
+    } catch { print("FAIL",error); exit(1) }
+}
+if let idx = CommandLine.arguments.firstIndex(of:"--separation") {
+    do {
+        try expect(idx+1 < CommandLine.arguments.count, "supply F preset path")
+        try checkSeparation(CommandLine.arguments[idx+1])
+        exit(0)
+    } catch { print("FAIL",error); exit(1) }
 }
 if CommandLine.arguments.contains("--spatial-dsp") {
     do {

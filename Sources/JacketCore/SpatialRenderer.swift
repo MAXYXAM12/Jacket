@@ -18,7 +18,9 @@ public final class SpatialRenderer {
     private let bedPlayer = AVAudioPlayerNode()
 
     private var ambientNodes: [AVAudioPlayerNode] = []
-    private var rays: [(player: AVAudioPlayerNode, side: Int, path: ImageSourceRoom.Reflection)] = []
+    private var filters = [AVAudioNode]()
+    private var latePlayer: AVAudioPlayerNode?
+    private var rays: [(player: AVAudioPlayerNode, mixer: AVAudioMixerNode?, side: Int, path: ImageSourceRoom.Reflection)] = []
     private var phase: PhaseTransport?
     private var limiter: AVAudioUnitEffect?
     private var transportWantsPlay = false
@@ -27,6 +29,8 @@ public final class SpatialRenderer {
     private var lastPreset: SpatialReverbPreset?
     public var onNote: ((String) -> Void)?
     private var connectedLayout: SpatialLayout?
+    private(set) var hasIndependentCenter = false
+    private var frontCount: Int { hasIndependentCenter ? 3 : 2 }
     private var activeClockNode: AVAudioPlayerNode?
     private var currentSettings = SpatialSettings()
     private var volume: Float = 1
@@ -121,6 +125,7 @@ public final class SpatialRenderer {
         }
 
         let s = currentSettings
+        hasIndependentCenter = layout == .adaptive && s.usesIndependentCenter
         route = layout == .adaptive ? s.effectiveAmbient : .bed
         let algorithm: AVAudio3DMixingRenderingAlgorithm = s.next.backend == .automatic ? .auto : .HRTFHQ
         environment.renderingAlgorithm = algorithm
@@ -139,7 +144,7 @@ public final class SpatialRenderer {
             return node
         }
         if layout.hasPointSources {
-            if layout == .msThree { try point(centerPlayer) }
+            if layout == .msThree || hasIndependentCenter { try point(centerPlayer) }
             try point(leftPlayer); try point(rightPlayer)
         }
         if layout == .ambienceBed || layout == .adaptive {
@@ -152,10 +157,37 @@ public final class SpatialRenderer {
                 bedPlayer.renderingAlgorithm = algorithm
             }
         }
+        if s.usesCalibratedRoom && s.next.lateEnabled {
+            let node = AVAudioPlayerNode()
+            engine.attach(node)
+            extraNodes.append(node)
+            latePlayer = node
+            try link(node,environment,outputFormat)
+            node.sourceMode = .ambienceBed
+            node.renderingAlgorithm = algorithm
+            node.reverbBlend = 0
+        }
         if s.usesRays {
-            for side in 0...1 {
+            for side in 0..<frontCount {
                 for path in SpatialScene.reflections(s,side:side) {
-                    rays.append((try extra(),side,path))
+                    if s.usesCalibratedRoom {
+                        let player = AVAudioPlayerNode()
+                        engine.attach(player)
+                        extraNodes.append(player)
+                        let eq = DirectionalRoom.makeEQ(path,rate:outputFormat.sampleRate)
+                        let mix = AVAudioMixerNode()
+                        engine.attach(eq); engine.attach(mix)
+                        filters.append(eq); filters.append(mix)
+                        try link(player,eq,mono)
+                        try link(eq,mix,mono)
+                        try link(mix,environment,mono)
+                        mix.sourceMode = .pointSource
+                        mix.renderingAlgorithm = algorithm
+                        mix.reverbBlend = 0
+                        rays.append((player,mix,side,path))
+                    } else {
+                        rays.append((try extra(),nil,side,path))
+                    }
                 }
             }
         }
@@ -175,6 +207,12 @@ public final class SpatialRenderer {
             engine.detach(node)
         }
         extraNodes.removeAll()
+        latePlayer = nil
+        for node in filters {
+            engine.disconnectNodeOutput(node)
+            engine.detach(node)
+        }
+        filters.removeAll()
         ambientNodes.removeAll()
         rays.removeAll()
         for player in [centerPlayer, leftPlayer, rightPlayer, bedPlayer] {
@@ -187,6 +225,7 @@ public final class SpatialRenderer {
             engine.detach(limiter)
             self.limiter = nil
         }
+        hasIndependentCenter = false
         connectedLayout = nil
         activeClockNode = nil
         isConnected = false
@@ -223,7 +262,9 @@ public final class SpatialRenderer {
         let cR = radius * Float(s.centerDistanceFactor)
         let sR = radius * Float(s.sideDistanceFactor)
 
-        centerPlayer.position = AVAudio3DPoint(x: 0, y: cY, z: -cR)
+        centerPlayer.position = hasIndependentCenter
+            ? AVAudio3DPoint(x:0,y:sY,z:-sR)
+            : AVAudio3DPoint(x:0,y:cY,z:-cR)
         leftPlayer.position = AVAudio3DPoint(x: -sin(az) * sR, y: sY, z: -cos(az) * sR)
         rightPlayer.position = AVAudio3DPoint(x: sin(az) * sR, y: sY, z: -cos(az) * sR)
         for (i,node) in ambientNodes.enumerated() {
@@ -232,8 +273,10 @@ public final class SpatialRenderer {
             node.position = AVAudio3DPoint(x:(i%2 == 0 ? -1:1)*sin(angle)*sR,y:sY,z:-cos(angle)*sR)
         }
         for ray in rays {
-            let v = ray.path.direction * s.distanceReferenceMeters
-            ray.player.position = AVAudio3DPoint(x:Float(v.x),y:Float(v.y),z:Float(v.z))
+            let v = ray.path.direction * (ray.mixer == nil ? s.distanceReferenceMeters : DirectionalRoom.directRadius(s))
+            let position = AVAudio3DPoint(x:Float(v.x),y:Float(v.y),z:Float(v.z))
+            if let mixer = ray.mixer { mixer.position = position }
+            else { ray.player.position = position }
         }
 
         // 侧声道声像（直放布局的左右互换由缓冲顺序决定，这里不需要 pan）
@@ -250,7 +293,7 @@ public final class SpatialRenderer {
     private func applyReverb(_ s: SpatialSettings) {
         // AV fallback for PHASE uses a single Apple preset. Never combine
         // the precomputed Jacket room with an additional wet path.
-        let enabled = s.effectiveRoomEnabled && (s.next.room != .jacket || s.usesPhase)
+        let enabled = s.effectiveRoomEnabled && !s.usesCalibratedRoom && (s.next.room != .jacket || s.usesPhase)
         guard let reverb = environment?.reverbParameters else { return }
         if enabled && lastPreset != s.erPreset {
             reverb.loadFactoryReverbPreset(s.erPreset.nativePreset)
@@ -259,7 +302,7 @@ public final class SpatialRenderer {
         reverb.enable = enabled
         if enabled { reverb.level = Float(s.lateLevelDb) }
         let send = enabled ? Float(s.sideReverbBlend) : 0
-        centerPlayer.reverbBlend = enabled ? Float(s.centerReverbBlend) : 0
+        centerPlayer.reverbBlend = hasIndependentCenter ? send : (enabled ? Float(s.centerReverbBlend) : 0)
         leftPlayer.reverbBlend = send
         rightPlayer.reverbBlend = send
         bedPlayer.reverbBlend = connectedLayout == .ambienceBed ? send : 0
@@ -274,19 +317,29 @@ public final class SpatialRenderer {
     }
 
     private func applyOutputGain() {
-        let rayGain = currentSettings.sideReverbBlend * pow(10, currentSettings.earlyLevelDb / 20)
-        let extra = rays.reduce(0.0) { $0 + $1.path.gain * rayGain }
+        let rayGain = DirectionalRoom.earlySend(currentSettings)
+        // The centre replaces part of a correlated pair. Avoid adding a
+        // second full reserve just for enabling another set of mirror paths.
+        let stereoRays = rays.reduce(0.0) { $0 + ($1.side < 2 ? $1.path.gain * rayGain : 0) }
+        let centerRays = rays.reduce(0.0) { $0 + ($1.side == 2 ? $1.path.gain * rayGain : 0) }
+        let extra = max(stereoRays, sqrt(2.0) * centerRays)
         let gain = volume * headroomGain / Float(1 + extra)
         environment?.outputVolume = gain
         phase?.setGain(gain)
         phase?.audition(adaptiveAudition)
         let adaptive = connectedLayout == .adaptive
         let foreground: Float = adaptive && adaptiveAudition == .ambient ? 0 : 1
+        latePlayer?.volume = foreground
         leftPlayer.volume = foreground
         rightPlayer.volume = foreground
-        for ray in rays { ray.player.volume = foreground * Float(rayGain*ray.path.gain) }
+        for ray in rays {
+            let level = foreground * Float(rayGain*ray.path.gain)
+            // Set gain on the node feeding the environment, downstream of EQ.
+            if let mixer = ray.mixer { mixer.outputVolume = level }
+            else { ray.player.volume = level }
+        }
         for node in ambientNodes { node.volume = adaptive && adaptiveAudition == .primary ? 0 : 1 }
-        centerPlayer.volume = 1
+        centerPlayer.volume = hasIndependentCenter ? foreground : 1
         bedPlayer.volume = connectedLayout == .crossfeed ? volume * headroomGain
             : (adaptive && adaptiveAudition == .primary ? 0 : 1)
     }
@@ -345,9 +398,9 @@ public final class SpatialRenderer {
                 }
             }
         case .directStereo, .speakerNatural, .stereoMonitor, .adaptive:
-            guard let channels, channels.buffers.count == 2 else { throw AudioPipelineError.invalidSource }
+            guard let channels, channels.buffers.count == frontCount else { throw AudioPipelineError.invalidSource }
             let front = channels.buffers.compactMap { PCMWindow.view($0,start:Int(startFrame),end:through) }
-            guard front.count == 2 else { throw AudioPipelineError.invalidSource }
+            guard front.count == frontCount else { throw AudioPipelineError.invalidSource }
             var rear: [AVAudioPCMBuffer] = []
             if layout == .adaptive {
                 let buffers = channels.routed.isEmpty ? [channels.stereoBuffer].compactMap { $0 } : channels.routed
@@ -356,8 +409,15 @@ public final class SpatialRenderer {
                 guard rear.count == nodes.count else { throw AudioPipelineError.invalidSource }
                 for (node,b) in zip(nodes,rear) { node.scheduleBuffer(b) }
             }
+            if let latePlayer {
+                guard let bed = channels.lateBed, let slice = PCMWindow.view(bed,start:Int(startFrame),end:through) else {
+                    throw AudioPipelineError.invalidSource
+                }
+                latePlayer.scheduleBuffer(slice)
+            }
             leftPlayer.scheduleBuffer(front[0],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
             rightPlayer.scheduleBuffer(front[1])
+            if hasIndependentCenter { centerPlayer.scheduleBuffer(front[2]) }
             activeClockNode = leftPlayer
             for ray in rays {
                 let delay = AVAudioFramePosition((ray.path.relativeDelaySeconds * rate).rounded())
@@ -394,11 +454,18 @@ public final class SpatialRenderer {
         let windows = (channels.buffers + rear).compactMap {
             PCMWindow.view($0,start:frames.lowerBound,end:frames.upperBound)
         }
-        guard channels.buffers.count == 2, rear.count == nodes.count,
-              windows.count == 2+nodes.count else { throw AudioPipelineError.invalidSource }
-        for (i,node) in nodes.enumerated() { node.scheduleBuffer(windows[i+2]) }
+        guard channels.buffers.count == frontCount, rear.count == nodes.count,
+              windows.count == frontCount+nodes.count else { throw AudioPipelineError.invalidSource }
+        if let latePlayer {
+            guard let bed = channels.lateBed, let slice = PCMWindow.view(bed,start:frames.lowerBound,end:frames.upperBound) else {
+                throw AudioPipelineError.invalidSource
+            }
+            latePlayer.scheduleBuffer(slice)
+        }
+        for (i,node) in nodes.enumerated() { node.scheduleBuffer(windows[i+frontCount]) }
         for ray in rays { ray.player.scheduleBuffer(windows[ray.side]) }
         rightPlayer.scheduleBuffer(windows[1])
+        if hasIndependentCenter { centerPlayer.scheduleBuffer(windows[2]) }
         leftPlayer.scheduleBuffer(windows[0],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
     }
 
@@ -424,6 +491,10 @@ public final class SpatialRenderer {
         for i in players.indices {
             if i == 0 { players[i].scheduleBuffer(channels.buffers[i],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() } }
             else { players[i].scheduleBuffer(channels.buffers[i]) }
+        }
+        if let latePlayer {
+            guard let bed = channels.lateBed else { throw AudioPipelineError.invalidSource }
+            latePlayer.scheduleBuffer(bed)
         }
         for ray in rays { ray.player.scheduleBuffer(channels.buffers[ray.side]) }
     }
@@ -456,15 +527,18 @@ public final class SpatialRenderer {
         activeClockNode = nil
         transportWantsPlay = false
         phase?.stop(); phase = nil
-        for node in ambientNodes + rays.map({ $0.player }) { node.stop() }
+        for node in extraNodes { node.stop() }
         for player in [centerPlayer, leftPlayer, rightPlayer, bedPlayer] { player.stop() }
     }
 
     private var activePlayers: [AVAudioPlayerNode] {
         switch connectedLayout {
         case .msThree: return [centerPlayer, leftPlayer, rightPlayer]
-        case .directStereo, .speakerNatural, .stereoMonitor: return [leftPlayer, rightPlayer] + rays.map { $0.player }
-        case .adaptive: return [leftPlayer, rightPlayer] + (ambientNodes.isEmpty ? [bedPlayer] : ambientNodes) + rays.map { $0.player }
+        case .directStereo, .speakerNatural, .stereoMonitor: return [leftPlayer, rightPlayer] + extraNodes
+        case .adaptive:
+            let front = hasIndependentCenter ? [leftPlayer,rightPlayer,centerPlayer] : [leftPlayer,rightPlayer]
+            let rear = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
+            return front + rear + rays.map { $0.player } + (latePlayer.map { [$0] } ?? [])
         case .ambienceBed, .crossfeed: return [bedPlayer]
         case nil: return []
         }
