@@ -31,7 +31,7 @@ final class WindowedPreparation {
             guard !cancelled(), let model = ModelPrimaryAmbientProcessor(sampleRate:rate,
                 transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
                 ambientLearning:config.primaryAmbientLearning, imagePreservation:config.primaryImagePreservation,
-                focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter) else { return }
+                focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength) else { return }
             let n = left.count
             var l = [Float](repeating:0,count:n), r = l
             let a = data[0]+start, b = data[1]+start
@@ -73,7 +73,7 @@ final class WindowedPreparation {
         l.frameLength = frames
         r.frameLength = frames
         bed.frameLength = frames
-        guard let scene = SpatialScene.Mapper(bed,route:config.ambient) else {
+        guard let scene = SpatialScene.Mapper(bed,config:config) else {
             throw AudioPipelineError.trackTooLong
         }
         self.stereo = stereo
@@ -93,7 +93,7 @@ final class WindowedPreparation {
             c.frameLength = frames
             fronts.append(c)
         }
-        let tail = config.separateTail ? SpatialChannels.makeTail(stereo.format,frames) : nil
+        let tail = config.separateTail ? SpatialChannels.makeTail(stereo.format,frames,fdn:config.fdnEnabled) : nil
         guard tail != nil || !config.separateTail else { throw AudioPipelineError.trackTooLong }
         output = SpatialChannels(layout:.adaptive,buffers:fronts,monoFormat:mono,
                                  stereoBuffer:bed,routed:scene.buffers,lateBed:tail)

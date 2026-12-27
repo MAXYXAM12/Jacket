@@ -78,8 +78,15 @@ public enum DirectionalRoom {
 }
 
 extension SpatialChannels {
-    static func makeTail(_ format:AVAudioFormat,_ frames:AVAudioFrameCount) -> AVAudioPCMBuffer? {
-        guard let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:frames) else { return nil }
+    static func makeTail(_ format:AVAudioFormat,_ frames:AVAudioFrameCount,fdn:Bool = false) -> AVAudioPCMBuffer? {
+        var fmt=format
+        if fdn {
+            guard let layout=AVAudioChannelLayout(layoutTag:kAudioChannelLayoutTag_DiscreteInOrder | 8)
+            else { return nil }
+            fmt=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:format.sampleRate,
+                              interleaved:false,channelLayout:layout)
+        }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:frames) else { return nil }
         buffer.frameLength = frames
         return buffer
     }
@@ -112,7 +119,15 @@ public extension DirectionalRoom {
             energy[index] += gain*gain
             early += gain*gain
         }
-        if config.separateTail {
+        if config.fdnEnabled {
+            let network=DiffuseFDN.Multiband(rate:rate,config:config)
+            for i in energy.indices {
+                if i%4096==0 && Task.isCancelled { return nil }
+                let x = i == 0 ? (side==2 ? sqrt(0.5):1.0) : 0
+                let wet=network.sample(side==1 ? 0:x,side==0 ? 0:x)
+                energy[i]+=(wet*wet).sum()
+            }
+        } else if config.separateTail {
             var a = SpatialRoomProcessor.State(sampleRate:rate,config:config,send:1)
             var b = SpatialRoomProcessor.State(sampleRate:rate,config:config,send:1,channelVariant:1)
             for i in energy.indices {

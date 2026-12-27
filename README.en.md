@@ -38,11 +38,17 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings �
 
 **Primary–Ambient decomposition** (P/A) estimates front sources and ambience from stereo. Audition each path separately. Directional focus adjusts the split. For local playback, NMF / EM refinement and WPE are independent. With the covariance model, NMF / EM and Apple Auto or HRTF HQ, an optional center speaker carries stable centered content. It can include instruments as well as vocals.
 
-**Room acoustics** adds reflections to the front sources while keeping extracted ambience separate. With virtual speakers or P/A, choose Apple Auto or HRTF HQ to use frequency-dependent image sources and a separate Jacket late tail. Inspect timing and band levels per source, or measure the binaural response offline when the system mixer is available. PHASE uses its own room. [Listening presets](Experiments/013c/Presets) · [Comparison guide in Chinese](Docs/DirectionalRoom.md)
+**Covariance controls** offer long windows for low-frequency direction estimates and short windows for high-frequency transients. Target covariance adjusts residual stereo correlation. Live input keeps a causal single window.
+
+**Ambient diffusion** offers the original four-direction route as well as adaptive multiband diffusion with bass and onset protection. [Comparison guide (Chinese)](Docs/AdaptiveDiffusion.md)
+
+**Room acoustics** adds reflections to the front sources while keeping extracted ambience separate. With virtual speakers or P/A, choose Apple Auto or HRTF HQ to use frequency-dependent image sources and a separate Jacket late tail. Choose a stereo tail or an eight-direction FDN and preview decay by frequency. Inspect timing and band levels per source, or measure the binaural response offline when the system mixer is available. PHASE uses its own room. [Listening presets](Experiments/013c/Presets) · [Comparison guide in Chinese](Docs/DirectionalRoom.md)
 
 **Binaural rendering** turns virtual sources into left and right ear signals. Choose Apple Auto or HRTF HQ. Virtual Speakers and Adaptive Enhancement also support PHASE, which uses the system default output.
 
-**Head tracking** uses a camera or motion sensors in compatible headphones. For camera tracking, face the screen and calibrate. Turn your head slowly and check whether the front speakers seem to stay in place.
+**Head tracking** uses a camera or motion sensors in compatible headphones. For camera tracking, face the screen and calibrate. Turn your head slowly and check whether the front speakers seem to stay in place. Calibrate yaw direction per tracking source and optionally enable short-term yaw prediction.
+
+[Listening guide and measurements (Chinese)](Docs/Spatial14.md) · [M0–M7 presets](Experiments/014/Presets)
 
 ### Local playback signal path
 

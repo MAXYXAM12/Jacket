@@ -295,6 +295,8 @@ public final class AudioPlayer: ObservableObject {
     private var pendingStartOffset: Double = 0
     @Published public private(set) var pendingAutoplay = false
     private var lastPoseYaw: Double = 0
+    private var lastTrackedPoseTime: Double?
+    private var lastTrackedPosition = SIMD3<Float>.zero
     private var lastPosePitch: Double = 0
     private var lastPoseRoll: Double = 0
     private var trackerRequestToken = 0
@@ -429,15 +431,15 @@ public final class AudioPlayer: ObservableObject {
         spatialRenderer.apply(spatialSettings)
         spatialRenderer.setVolume(volume)
         spatialRenderer.onNote = { [weak self] in self?.rendererNote = $0 }
-        faceTracker.onFrame = { [weak self] yaw, pitch, roll, position in
+        faceTracker.onFrame = { [weak self] yaw, pitch, roll, position, timing in
             guard let self, self.spatialSettings.trackerSource == .visionCamera else { return }
             self.handleTrackedPose(yaw: yaw, pitch: pitch, roll: roll,
-                                   position: self.spatialSettings.next.translation ? position : .zero)
+                                   position: self.spatialSettings.next.translation ? position : .zero,timing:timing)
         }
-        headphoneTracker.onPose = { [weak self] yaw, pitch, roll in
+        headphoneTracker.onPose = { [weak self] yaw, pitch, roll, timing in
             Task { @MainActor [weak self] in
                 guard self?.spatialSettings.trackerSource == .airPodsMotion else { return }
-                self?.handleTrackedPose(yaw: yaw, pitch: pitch, roll: roll)
+                self?.handleTrackedPose(yaw: yaw, pitch: pitch, roll: roll,timing:timing)
             }
         }
         // Enumerating the library must not switch the system output. Bind
@@ -602,6 +604,9 @@ public final class AudioPlayer: ObservableObject {
         connectedSpatial = false
         stopTransport()
         stopTrackers()
+        spatialRenderer.resetListener()
+        lastTrackedPoseTime=nil
+        lastPoseYaw=0; lastPosePitch=0; lastPoseRoll=0; lastTrackedPosition = .zero
         updateSpatialStatusText()
         isPlaying = false
         listeningEvent = nil; listeningBegan = nil
@@ -1264,10 +1269,7 @@ public final class AudioPlayer: ObservableObject {
                 through: prefixEnd,
                 completion: advance
             )
-            spatialRenderer.resetListener()
-            if spatialSettings.manualYawEnabled {
-                spatialRenderer.setManualListener(yawDegrees: spatialSettings.manualYawDeg)
-            }
+            spatialRenderer.restoreListener()
             configureTrackers()
             if autoplay {
                 spatialRenderer.play()
@@ -1711,6 +1713,13 @@ public final class AudioPlayer: ObservableObject {
             // freezing the scene at the last (possibly stale) head angle.
             spatialRenderer.resetListener()
             lastPoseYaw = 0; lastPosePitch = 0; lastPoseRoll = 0
+            lastTrackedPoseTime=nil
+            lastTrackedPosition = .zero
+        } else if s.effectiveYawSign != old.effectiveYawSign {
+            spatialRenderer.resetListener()
+            if let time=lastTrackedPoseTime,ProcessInfo.processInfo.systemUptime-time<0.35 {
+                spatialRenderer.ingestPose(yaw:lastPoseYaw,pitch:lastPosePitch,roll:lastPoseRoll,position:lastTrackedPosition)
+            }
         }
         configureTrackers()
         switch change {
@@ -1733,7 +1742,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     public func listeningPreset(name:String) -> ListeningPreset {
-        ListeningPreset(name:name,spatial:spatialSettings,upsampling:upsamplingEnabled,
+        ListeningPreset(name:name,spatial:spatialSettings.withoutYawCalibration(),upsampling:upsamplingEnabled,
                         factor:upsamplingFactor,converter:srcMode,filter:designSpec,
                         normalization:normalizationEnabled,targetLUFS:normalizationTargetLufs,
                         peakProtection:peakProtection,ceilingDB:ceilingDb)
@@ -1762,7 +1771,8 @@ public final class AudioPlayer: ObservableObject {
         primaryAmbientAudition = .combined
         forcePresetReload=reload
         defer { forcePresetReload=false }
-        if spatialSettings != value.spatial { spatialSettings=value.spatial }
+        let spatial=value.spatial.preservingYawCalibration(from:spatialSettings)
+        if spatialSettings != spatial { spatialSettings=spatial }
         else if reload { reloadPreservingTransport() }
     }
     private var forcePresetReload=false
@@ -1801,6 +1811,8 @@ public final class AudioPlayer: ObservableObject {
             lastPoseYaw = 0
             lastPosePitch = 0
             lastPoseRoll = 0
+            lastTrackedPoseTime=nil
+            lastTrackedPosition = .zero
         }
         updateSpatialStatusText()
         return ok
@@ -1814,6 +1826,8 @@ public final class AudioPlayer: ObservableObject {
         lastPoseYaw = 0
         lastPosePitch = 0
         lastPoseRoll = 0
+        lastTrackedPoseTime=nil
+        lastTrackedPosition = .zero
         if spatialSettings.manualYawEnabled {
             updateSpatialSettings { $0.manualYawDeg = 0 }
         }
@@ -1821,12 +1835,32 @@ public final class AudioPlayer: ObservableObject {
         updateSpatialStatusText()
     }
 
-    private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero) {
+    private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero,timing:PoseTiming) {
         guard spatialSettings.enabled, spatialSettings.layout.usesHeadTracking, spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return }
         lastPoseYaw = yaw
         lastPosePitch = pitch
         lastPoseRoll = roll
-        spatialRenderer.ingestPose(yaw: yaw, pitch: pitch, roll: roll, position: position)
+        lastTrackedPosition=position
+        lastTrackedPoseTime=ProcessInfo.processInfo.systemUptime
+        spatialRenderer.ingestPose(yaw: yaw, pitch: pitch, roll: roll, position: position,timing:timing)
+    }
+
+    /// User explicitly confirms the current physical pose is to the right.
+    /// Store only a local per-source mapping, never a song-dependent sign.
+    @discardableResult public func confirmRightTurnDirection() -> Bool {
+        let s=spatialSettings
+        guard !liveInput.busy,s.enabled,s.layout.usesHeadTracking,s.trackingEnabled,!s.manualYawEnabled,
+              s.trackerSource != .system,let t=lastTrackedPoseTime,
+              ProcessInfo.processInfo.systemUptime-t < 0.35,
+              let sign=HeadYawCalibration.signForRightTurn(rawYaw:lastPoseYaw) else { return false }
+        if s.trackerSource == .visionCamera {
+            let snapshot=faceTracker.snapshot
+            guard faceTracker.isRunningNow,snapshot.detected,snapshot.yawCueTrusted else { return false }
+        } else if !headphoneTracker.isRunning { return false }
+        updateSpatialSettings {
+            $0.next.setYawOverride(sign == HeadYawCalibration.defaultSign ? nil : sign,for:s.trackerSource)
+        }
+        return true
     }
 
     private func configureTrackers() {
@@ -1970,8 +2004,11 @@ public final class AudioPlayer: ObservableObject {
                 let auth = FacePoseTracker.cameraAuthorizationText
                 if faceTracker.isRunningNow {
                     text = String(
-                        format: "摄像头%@ · 帧 %d · 脸 %d · 鼻偏移 %+.3f · 姿态 yaw %+.1f° / pitch %+.1f°",
-                        auth, st.frames, st.faces, st.noseOffset, lastPoseYaw, lastPosePitch
+                        format: "摄像头%@ · %@ · 头部 %@%.0f° · 正前声源相对 %@%.0f° · %@",
+                        auth, st.detected ? "已检测人脸":"等待人脸",
+                        spatialRenderer.listenerYawDegrees >= 0 ? "右":"左",abs(spatialRenderer.listenerYawDegrees),
+                        spatialRenderer.listenerYawDegrees >= 0 ? "左":"右",abs(spatialRenderer.listenerYawDegrees),
+                        st.yawFallbackVerified ? "Vision 备用方向已验证":"使用关键点 / 等待备用方向验证"
                     )
                 } else if auth == "已授权" {
                     text = currentTrack == nil ? "摄像头已授权 · 播放曲目后启动" : "摄像头已授权 · 等待启动"
@@ -1982,12 +2019,17 @@ public final class AudioPlayer: ObservableObject {
                 }
             case .airPodsMotion:
                 text = String(
-                    format: "%@ · 姿态 yaw %+.1f° / pitch %+.1f° / roll %+.1f°",
-                    headphoneTracker.statusText, lastPoseYaw, lastPosePitch, lastPoseRoll
+                    format: "%@ · 头部 %@%.0f° · 正前声源相对 %@%.0f°",
+                    headphoneTracker.statusText,
+                    spatialRenderer.listenerYawDegrees >= 0 ? "右":"左",abs(spatialRenderer.listenerYawDegrees),
+                    spatialRenderer.listenerYawDegrees >= 0 ? "左":"右",abs(spatialRenderer.listenerYawDegrees)
                 )
             }
         }
-        if spatialStatusText != text { spatialStatusText = text }
+        let extra = s.trackingEnabled && s.enabled && !s.manualYawEnabled && s.trackerSource != .system
+            ? spatialRenderer.predictionStatus : ""
+        let report = extra.isEmpty ? text : text+"\n"+extra
+        if spatialStatusText != report { spatialStatusText = report }
     }
 
     /// 高级设置页/状态栏用的空间链路摘要。

@@ -20,6 +20,7 @@ public final class SpatialRenderer {
     private var ambientNodes: [AVAudioPlayerNode] = []
     private var filters = [AVAudioNode]()
     private var latePlayer: AVAudioPlayerNode?
+    private var latePoints = [AVAudioPlayerNode]()
     private var rays: [(player: AVAudioPlayerNode, mixer: AVAudioMixerNode?, side: Int, path: ImageSourceRoom.Reflection)] = []
     private var phase: PhaseTransport?
     private var limiter: AVAudioUnitEffect?
@@ -45,6 +46,11 @@ public final class SpatialRenderer {
     private var cameraTarget = SIMD3<Float>.zero
     private var cameraPosition = SIMD3<Float>.zero
     private var lastCameraUpdate = 0.0
+    private var prediction=HeadPrediction()
+    private var cameraMeasuredYaw: Float=0
+    private var nextLatencyRead=0.0
+    private var outputLag=0.0
+    public private(set) var predictionStatus=""
 
     public private(set) var isConnected = false
     public var connectedLayout_: SpatialLayout? { connectedLayout }
@@ -148,7 +154,7 @@ public final class SpatialRenderer {
             try point(leftPlayer); try point(rightPlayer)
         }
         if layout == .ambienceBed || layout == .adaptive {
-            if route == .points || route == .diffuse {
+            if route == .points || route == .diffuse || route == .multiband {
                 ambientNodes = try (0..<(route == .points ? 2 : 4)).map { _ in try extra() }
             } else {
                 let format = route == .quad ? SpatialScene.quadFormat(outputFormat.sampleRate) : outputFormat
@@ -157,7 +163,9 @@ public final class SpatialRenderer {
                 bedPlayer.renderingAlgorithm = algorithm
             }
         }
-        if s.usesCalibratedRoom && s.next.lateEnabled {
+        if s.usesCalibratedRoom && s.next.lateEnabled && s.next.fdnEnabled {
+            latePoints = try (0..<8).map { _ in try extra() }
+        } else if s.usesCalibratedRoom && s.next.lateEnabled {
             let node = AVAudioPlayerNode()
             engine.attach(node)
             extraNodes.append(node)
@@ -208,6 +216,7 @@ public final class SpatialRenderer {
         }
         extraNodes.removeAll()
         latePlayer = nil
+        latePoints.removeAll()
         for node in filters {
             engine.disconnectNodeOutput(node)
             engine.detach(node)
@@ -239,6 +248,9 @@ public final class SpatialRenderer {
 
     /// 应用全部实时参数（几何位置、距离衰减、混响、各源 reverbBlend、音量）。
     public func apply(_ settings: SpatialSettings) {
+        if currentSettings.next.predictionMS != settings.next.predictionMS {
+            resetPrediction()
+        }
         currentSettings = settings
         if #available(macOS 15, *) {
             environment?.isListenerHeadTrackingEnabled = settings.nativeTracking && phase == nil
@@ -267,6 +279,12 @@ public final class SpatialRenderer {
             : AVAudio3DPoint(x:0,y:cY,z:-cR)
         leftPlayer.position = AVAudio3DPoint(x: -sin(az) * sR, y: sY, z: -cos(az) * sR)
         rightPlayer.position = AVAudio3DPoint(x: sin(az) * sR, y: sY, z: -cos(az) * sR)
+        for (i,node) in latePoints.enumerated() {
+            let angle=Float(DiffuseFDN.Multiband.angles[i])*Float.pi/180
+            let r=Float(s.distanceReferenceMeters)
+            let h:Float=(i/2)%2==0 ? 0.25 : -0.25
+            node.position=AVAudio3DPoint(x:sin(angle)*r*sqrt(1-h*h),y:h*r,z:-cos(angle)*r*sqrt(1-h*h))
+        }
         for (i,node) in ambientNodes.enumerated() {
             let degrees = i < 2 ? s.next.ambientAngle : 65.0
             let angle = Float(degrees) * .pi/180
@@ -330,6 +348,7 @@ public final class SpatialRenderer {
         let adaptive = connectedLayout == .adaptive
         let foreground: Float = adaptive && adaptiveAudition == .ambient ? 0 : 1
         latePlayer?.volume = foreground
+        for point in latePoints { point.volume=foreground }
         leftPlayer.volume = foreground
         rightPlayer.volume = foreground
         for ray in rays {
@@ -409,6 +428,7 @@ public final class SpatialRenderer {
                 guard rear.count == nodes.count else { throw AudioPipelineError.invalidSource }
                 for (node,b) in zip(nodes,rear) { node.scheduleBuffer(b) }
             }
+            try scheduleLatePoints(channels,start:Int(startFrame),end:through)
             if let latePlayer {
                 guard let bed = channels.lateBed, let slice = PCMWindow.view(bed,start:Int(startFrame),end:through) else {
                     throw AudioPipelineError.invalidSource
@@ -442,6 +462,16 @@ public final class SpatialRenderer {
         }
     }
 
+    private func scheduleLatePoints(_ channels:SpatialChannels,start:Int,end:Int?) throws {
+        guard !latePoints.isEmpty else { return }
+        guard let bed=channels.lateBed,Int(bed.format.channelCount)==latePoints.count else {
+            throw AudioPipelineError.invalidSource
+        }
+        let mono=latePoints.indices.compactMap { PCMWindow.view(bed,start:start,end:end,channel:$0) }
+        guard mono.count==latePoints.count else { throw AudioPipelineError.invalidSource }
+        for (node,b) in zip(latePoints,mono) { node.scheduleBuffer(b) }
+    }
+
     /// Queue exactly the new, immutable PCM interval. The initial rays already
     /// carry their propagation delays, so subsequent slices use contiguous time.
     func appendAdaptive(_ channels: SpatialChannels, frames: Range<Int>,
@@ -456,6 +486,7 @@ public final class SpatialRenderer {
         }
         guard channels.buffers.count == frontCount, rear.count == nodes.count,
               windows.count == frontCount+nodes.count else { throw AudioPipelineError.invalidSource }
+        try scheduleLatePoints(channels,start:frames.lowerBound,end:frames.upperBound)
         if let latePlayer {
             guard let bed = channels.lateBed, let slice = PCMWindow.view(bed,start:frames.lowerBound,end:frames.upperBound) else {
                 throw AudioPipelineError.invalidSource
@@ -492,6 +523,7 @@ public final class SpatialRenderer {
             if i == 0 { players[i].scheduleBuffer(channels.buffers[i],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() } }
             else { players[i].scheduleBuffer(channels.buffers[i]) }
         }
+        try scheduleLatePoints(channels,start:0,end:nil)
         if let latePlayer {
             guard let bed = channels.lateBed else { throw AudioPipelineError.invalidSource }
             latePlayer.scheduleBuffer(bed)
@@ -538,7 +570,7 @@ public final class SpatialRenderer {
         case .adaptive:
             let front = hasIndependentCenter ? [leftPlayer,rightPlayer,centerPlayer] : [leftPlayer,rightPlayer]
             let rear = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
-            return front + rear + rays.map { $0.player } + (latePlayer.map { [$0] } ?? [])
+            return front + rear + rays.map { $0.player } + (latePlayer.map { [$0] } ?? []) + latePoints
         case .ambienceBed, .crossfeed: return [bedPlayer]
         case nil: return []
         }
@@ -561,15 +593,32 @@ public final class SpatialRenderer {
     // MARK: - 姿态 / listener
 
     /// 写入追踪到的姿态（度）。按设置做符号、限幅与指数平滑。
-    public func ingestPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero) {
+    public func ingestPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero,
+                           timing:PoseTiming? = nil) {
         guard !currentSettings.nativeTracking else { return }
         let s = currentSettings
-        let target = SIMD3(clamp(Float(yaw)*Float(s.yawSign), Float(s.maxYawDeg)),
+        let now=CACurrentMediaTime()
+        var estimate=yaw
+        if let timing, s.next.predictionMS>0, s.trackingEnabled, !s.manualYawEnabled {
+            if now>=nextLatencyRead {
+                nextLatencyRead=now+0.5
+                outputLag = phase == nil && engine.isRunning ? (environment?.outputPresentationLatency ?? 0) : 0
+                if !outputLag.isFinite || outputLag<0 || outputLag>1 { outputLag=0 }
+            }
+            estimate=prediction.predict(filtered:yaw,timing:timing,now:now,outputDelay:outputLag,limitMS:s.next.predictionMS)
+            let age=now-timing.captured
+            if age.isFinite && age>=0 && age<0.5 {
+                let output=outputLag>0 ? String(format:"%.0f ms",outputLag*1000) : "未知"
+                predictionStatus=String(format:"帧龄 %.0f ms（处理 %.0f）· 滤波估计 %.0f ms · 输出上限 %@ · 预测 %.0f ms",
+                    age*1000,timing.processing*1000,prediction.filterLag*1000,output,prediction.horizon*1000)
+            } else { predictionStatus="姿态时钟未同步，暂停预测" }
+        }
+        let target = SIMD3(clamp(Float(estimate)*Float(s.effectiveYawSign), Float(s.maxYawDeg)),
                            clamp(Float(pitch)*Float(s.pitchSign), 45),
                            clamp(Float(roll)*Float(s.rollSign), 45))
-        let now = CACurrentMediaTime()
         if s.trackerSource == .visionCamera && s.trackingEnabled && !s.manualYawEnabled {
             cameraTarget = target
+            cameraMeasuredYaw=clamp(Float(yaw)*Float(s.effectiveYawSign),Float(s.maxYawDeg))
             cameraPosition = position
             lastCameraUpdate = now
             if poseTimer == nil {
@@ -596,10 +645,19 @@ public final class SpatialRenderer {
             endCameraInterpolation()
             return
         }
+        if age>0.08 { cameraTarget.x=cameraMeasuredYaw }
         advance(cameraTarget, now:now, position:currentSettings.next.translation ? cameraPosition : .zero)
     }
 
+    private func resetPrediction() {
+        prediction=HeadPrediction()
+        predictionStatus=""
+        cameraTarget.x=cameraMeasuredYaw
+        nextLatencyRead=0
+    }
+
     private func endCameraInterpolation() {
+        resetPrediction()
         poseTimer?.invalidate()
         poseTimer = nil
         lastPoseTime = nil
@@ -653,6 +711,20 @@ public final class SpatialRenderer {
     public func setTranslation(_ vector: SIMD3<Float>) {
         let position = AVAudio3DPoint(x:vector.x,y:vector.y,z:vector.z)
         environment?.listenerPosition = position
+        phase?.pose(listenerOrientation,position)
+    }
+
+    /// Reapply the current head pose after graph/song/seek scheduling. Only
+    /// an explicit recenter, tracker change or tracking off resets calibration.
+    public func restoreListener() {
+        let s=currentSettings
+        if s.manualYawEnabled { setManualListener(yawDegrees:s.manualYawDeg); return }
+        if s.nativeTracking { return }
+        guard s.enabled,s.layout.usesHeadTracking,s.trackingEnabled,hasListenerState else {
+            resetListener(); return
+        }
+        environment?.listenerAngularOrientation=listenerOrientation
+        let position=environment?.listenerPosition ?? AVAudio3DPoint(x:0,y:0,z:0)
         phase?.pose(listenerOrientation,position)
     }
 

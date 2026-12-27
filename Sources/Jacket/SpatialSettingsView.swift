@@ -218,7 +218,7 @@ struct SpatialSettingsView: View {
     private var statusSection: some View {
         Section {
             Button("载入 P/A 参考配置 · 前方 ±30° / 环境 ±110°") {
-                draft = .adaptiveReference
+                draft = SpatialSettings.adaptiveReference.preservingYawCalibration(from:draft)
             }
             LabeledContent("已应用配置") {
                 Text(player.spatialRenderSummary)
@@ -319,9 +319,21 @@ struct SpatialSettingsView: View {
                     ForEach(AmbientRoute.allCases,id:\.self) { item in Text(item.rawValue).tag(item) }
                 }
             }
-            if draft.effectiveAmbient == .points || draft.effectiveAmbient == .diffuse {
+            if draft.effectiveAmbient == .points || draft.effectiveAmbient == .diffuse || draft.effectiveAmbient == .multiband {
                 numberRow("侧后方方位角","从正前方量起，允许 90° 到 165°",\.next.ambientAngle,unit:"°",digits:0,live:true)
                 Slider(value:binding(\.next.ambientAngle,live:true),in:90...165,step:1)
+            }
+            if draft.effectiveAmbient == .multiband {
+                Toggle("自适应扩散",isOn:binding(\.next.diffusionAdaptive))
+                numberRow("总体扩散量","0 保留原环境声的两个侧后方向",\.next.diffusionAmount)
+                Slider(value:binding(\.next.diffusionAmount),in:0...1)
+                numberRow("中低频扩散","120–500 Hz 优先，120 Hz 以下渐进保护",\.next.diffusionLowMid)
+                Slider(value:binding(\.next.diffusionLowMid),in:0...1)
+                if draft.next.diffusionAdaptive {
+                    numberRow("瞬态保护","在鼓点和拨弦的起音处减少扩散",\.next.diffusionTransient)
+                    Slider(value:binding(\.next.diffusionTransient),in:0...1)
+                }
+                Text("分频后按左右共享的能量与相关性调节侧后方向。关闭自适应可比较固定扩散，旧四向扩散仍可选择。").font(.caption).foregroundStyle(.secondary)
             }
         } header: { Label("环境声源",systemImage:"point.3.connected.trianglepath.dotted") }
     }
@@ -370,6 +382,14 @@ struct SpatialSettingsView: View {
                     ForEach(PrimaryAmbientAlgorithm.allCases) { item in Text(item.title).tag(item) }
                 }
                 if draft.primaryAmbientAlgorithm == .covarianceModel {
+                    Toggle("多分辨率分析",isOn:binding(\.next.multiResolution))
+                    if draft.next.multiResolution {
+                        Text("长窗估计低频方向，短窗跟踪高频瞬态。整曲和分块分析会增加计算量，实时输入仍使用因果单窗。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    numberRow("目标协方差","降低环境残余的声道相关性。0 关闭，声像保真为 1 时停用。",\.next.covarianceStrength)
+                    Slider(value:binding(\.next.covarianceStrength),in:0...1,step:0.05)
+                        .disabled(draft.primaryImagePreservation >= 1)
                     Toggle("NMF / EM 空间精修", isOn: binding(\.next.nmfEnabled))
                     independentCenterControls
                     Toggle("WPE 晚期能量抑制", isOn: binding(\.next.wpeEnabled))
@@ -504,6 +524,11 @@ struct SpatialSettingsView: View {
         EarlyReflectionPreview(settings:draft)
         Toggle("独立晚混响",isOn:binding(\.next.lateEnabled))
         if draft.next.lateEnabled {
+            Toggle("八向 FDN 晚混响",isOn:binding(\.next.fdnEnabled))
+            if draft.next.fdnEnabled {
+                Text("八条反馈延迟线独立定位，高频衰减更快。相对双声道晚混响，每分钟音频在 48 kHz 约多用 66 MiB 缓存。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             numberRow("晚混响电平",nil,\.lateLevelDb,unit:"dB",digits:1)
             numberRow("基础 RT60","房间尺度会乘到此参数上",\.lateRt60Seconds,unit:"s",digits:2)
             numberRow("高频阻尼",nil,\.lateDampingHz,unit:"Hz",digits:0)
@@ -613,7 +638,7 @@ struct SpatialSettingsView: View {
                         Text("本地签名可使用摄像头或 Core Motion。系统自动头追需要单独签名授权。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("正视屏幕时校准。先关闭位移，再轻缓转头，确认正中声像稳定。")
+                    Text("正视屏幕时校准。摄像头自动锁定非镜像坐标；备用角度经自动对齐后才参与追踪。")
                         .font(.caption).foregroundStyle(.secondary)
                     LabeledContent("摄像头权限", value: player.spatialCameraAuthorizationText)
                     HStack {
@@ -641,11 +666,45 @@ struct SpatialSettingsView: View {
                     }
                 }
                 .disabled(dirty)
+                LabeledContent("左右方向",value:draft.next.yawOverride(for:draft.trackerSource) == nil ? "自动（传感器坐标）":"已按姿态来源校准")
+                Text(player.spatialStatusText).font(.caption).foregroundStyle(.secondary)
+                Text("若物理右转仍显示头部向左，先正视屏幕校准正前方，再向右转约 20° 并点击下方按钮。曲目和音乐预设不会改变此校准。").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("识别当前姿态为右转") {
+                        actionMessage=player.confirmRightTurnDirection() ? "校准成功，已保存此姿态来源的方向":"未取得有效偏航。请先校准正前方，向右转至少 12° 后重试。"
+                        draft=player.spatialSettings
+                    }
+                    Button("恢复自动方向") {
+                        edit(live:true) { $0.next.setYawOverride(nil,for:$0.trackerSource) }
+                    }
+                }.disabled(dirty || player.liveInput.busy)
+                Toggle("短时偏航预测",isOn:Binding(
+                    get:{ draft.next.predictionMS > 0 },
+                    set:{ enabled in edit(live:true) { $0.next.predictionMS = enabled ? 25:0 } }
+                ))
+                if draft.next.predictionMS>0 {
+                    HStack {
+                        Text("预测上限")
+                        Slider(value:binding(\.next.predictionMS,live:true),in:1...45,step:1)
+                        Text("\(Int(draft.next.predictionMS)) ms").monospacedDigit()
+                    }
+                    Text("根据帧龄、滤波滞后与输出延迟估算，最多补偿 5°。停止、反向或失去可靠姿态时暂停预测。延迟为软件估计。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 numberRow("偏航灵敏度", nil, \.sensitivity, unit: "×", live: true)
                 DisclosureGroup("高级追踪参数", isExpanded: $showTrackingDetails) {
                     numberRow("最大偏航角", nil, \.maxYawDeg, unit: "°", digits: 0, live: true)
                     numberRow("Listener 响应系数", "60 Hz 等效：0 = 冻结，1 = 不额外平滑", \.smoothing, live: true)
-                    signToggle("翻转左右（yaw）", \.yawSign)
+                    Picker("Yaw 方向覆盖",selection:Binding<Double>(
+                        get:{ draft.next.yawOverride(for:draft.trackerSource) ?? 0 },
+                        set:{ value in edit(live:true) { settings in
+                            settings.next.setYawOverride(value==0 ? nil:value,for:settings.trackerSource)
+                        }}
+                    )) {
+                        Text("自动").tag(0.0)
+                        Text("传感器负角 → 右转").tag(-1.0)
+                        Text("传感器正角 → 右转").tag(1.0)
+                    }
                     signToggle("翻转俯仰（pitch）", \.pitchSign)
                     signToggle("翻转侧倾（roll）", \.rollSign)
                     numberRow("One-Euro 最小截止", "越低越平稳、延迟可能越大", \.oneEuroMinCutoff, unit: "Hz", live: true)

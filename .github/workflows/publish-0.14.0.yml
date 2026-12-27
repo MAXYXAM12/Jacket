@@ -1,0 +1,104 @@
+name: Publish Jacket 0.14.0
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.14.0.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: jacket-v0.14.0
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift --version
+          test "$(uname -m)" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" = 0.14.0
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" = 67
+          test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 26
+          zsh Scripts/package.sh --dmg
+          bin="$(swift build --disable-sandbox -c release -debug-info-format none --show-bin-path)"
+          for suite in --render-14 --diffusion --directional-room --lcr --refinement --separation --adaptive-dsp --stream-tests --spatial-dsp; do
+            "$bin/JacketChecks" "$suite" Jacket-F-Focus.json
+          done
+          zip -qj dist/Jacket-0.14.0-M0-M7.zip Experiments/014/Presets/M[0-7].json
+          unzip -t dist/Jacket-0.14.0-M0-M7.zip
+          (cd dist && shasum -a 256 -c Jacket-0.14.0.dmg.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jacket-0.14.0-release
+          if-no-files-found: error
+          retention-days: 3
+          path: |
+            dist/Jacket-0.14.0.dmg
+            dist/Jacket-0.14.0.dmg.sha256
+            dist/Jacket-0.14.0-M0-M7.zip
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Jacket-0.14.0-release
+          path: dist
+      - name: Verify uploaded assets and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v0.14.0
+          asset=Jacket-0.14.0.dmg
+          (cd dist && sha256sum -c "$asset.sha256")
+          cat > release-notes.md <<'NOTES'
+          Apple Silicon · macOS 14.2+ · Build 67
+
+          ### 空间音频
+          - 自适应 P/A 提供多分辨率分析和目标协方差调节，支持整曲与分块处理。实时输入保留因果分析，可选目标协方差。
+          - 分频镜像房间支持八向 FDN 晚混响，按实际网络测量分频衰减。另有自适应分频扩散和瞬态保护。
+          - 统一摄像头坐标和偏航备用信号，按姿态来源保存方向校准。可启用受限的短时偏航预测。
+          - 各项新算法默认关闭。建议先备份设置，比较 M0 与 M5，再用 M6 和 M7 比较头动。M6/M7 使用摄像头。试听预设关闭峰值保护、归一化和限幅，请先降低音量。
+
+          [试听与测量说明](https://github.com/MAXYXAM12/Jacket/blob/v0.14.0/Docs/Spatial14.md)
+
+          ### Spatial audio
+          - Optional multi-resolution P/A and target covariance processing. Live input uses a causal single-window estimator.
+          - Adaptive multiband diffusion and an eight-direction FDN late field for the image-source room.
+          - Source-specific yaw calibration and optional bounded yaw prediction. System-managed head tracking stays independent.
+
+          Back up your settings before importing M0–M7. M6/M7 use camera tracking. Presets disable normalization, peak protection and limiting. Start at low volume.
+
+          临时签名，未经 Apple 公证。Ad-hoc signed and not notarized.
+          NOTES
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          gh release create "$tag" "dist/$asset" "dist/$asset.sha256" dist/Jacket-0.14.0-M0-M7.zip \
+            --target "$GITHUB_SHA" --title "Jacket 0.14.0" --notes-file release-notes.md --draft
+          gh release download "$tag" --pattern "$asset" --pattern "$asset.sha256" --pattern "Jacket-0.14.0-M0-M7.zip" --dir verified
+          cmp dist/Jacket-0.14.0-M0-M7.zip verified/Jacket-0.14.0-M0-M7.zip
+          cmp "dist/$asset.sha256" "verified/$asset.sha256"
+          (cd verified && sha256sum -c "$asset.sha256")
+          gh release edit "$tag" --draft=false --latest
+          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
+          gh release view "$tag" --json url,assets --jq '{url, files: [.assets[] | {name,size,url}]}'
+          echo "DMG SHA-256: $(sha256sum "verified/$asset")"

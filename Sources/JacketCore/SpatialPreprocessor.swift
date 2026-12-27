@@ -49,10 +49,10 @@ public enum SpatialPreprocessor {
                   let destination = ambient.floatChannelData else { return nil }
             ambient.frameLength = stereo.frameLength
             let amount = Float(min(max(config.adaptiveAmbientBlend, 0), 1))
-            guard let mapper = SpatialScene.Mapper(ambient,route:config.ambient) else { return nil }
+            guard let mapper = SpatialScene.Mapper(ambient,config:config) else { return nil }
             let frontRoom = SpatialRoomProcessor.FrontRoom(rate:fs,config:config)
             let late = SpatialRoomProcessor.LateField(rate:fs,config:config)
-            let tail = config.separateTail ? SpatialChannels.makeTail(stereo.format,stereo.frameLength) : nil
+            let tail = config.separateTail ? SpatialChannels.makeTail(stereo.format,stereo.frameLength,fdn:config.fdnEnabled) : nil
             guard !config.separateTail || tail != nil else { return nil }
             let monoCenter = config.centerAllocation > 0 ? makeMono() : nil
             guard monoCenter != nil || config.centerAllocation == 0 else { return nil }
@@ -77,7 +77,7 @@ public enum SpatialPreprocessor {
                         bassProtection: config.primaryBassProtection,
                         ambientLearning: config.primaryAmbientLearning,
                         imagePreservation: config.primaryImagePreservation,
-                        focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter) else { return nil }
+                        focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength) else { return nil }
                     completed = processor.process(left: source[0], right: source[1],
                         primaryLeft: primaryL, primaryRight: primaryR,
                         ambientLeft: destination[0], ambientRight: destination[1],
@@ -238,7 +238,7 @@ public enum SpatialPreprocessor {
             }
             var tail: AVAudioPCMBuffer?
             if let late = SpatialRoomProcessor.LateField(rate:fs,config:config) {
-                tail = SpatialChannels.makeTail(stereo.format,stereo.frameLength)
+                tail = SpatialChannels.makeTail(stereo.format,stereo.frameLength,fdn:config.fdnEnabled)
                 guard late.fill(lo,ro,tail,0..<frames,cancelled:isCancelled) else { return nil }
             }
             return SpatialChannels(layout: config.layout, buffers: [lBuf, rBuf], monoFormat: monoFormat,lateBed:tail)

@@ -480,6 +480,9 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public var sideSend = 1.0
     public var streaming = false
     public var separateTail = false
+    public var multiResolution = false
+    public var covarianceStrength = 0.0
+    public var fdnEnabled = false
     public var centerAllocation = 0.0
     public var protectSustains = false
     public var refinement = RefinementMode.off
@@ -489,6 +492,14 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     }
     public var understand = false
     public var ambient: AmbientRoute = .bed
+    public var diffusionAmount = 0.8
+    public var diffusionLowMid = 0.85
+    public var diffusionAdaptive = true
+    public var diffusionTransient = 0.9
+    func makeDiffusion(rate:Double) -> AdaptiveDiffusion {
+        AdaptiveDiffusion(rate:rate,amount:diffusionAmount,lowMid:diffusionLowMid,
+                         adaptive:diffusionAdaptive,transientProtection:diffusionTransient)
+    }
     public var layout: SpatialLayout
     public var stabilizeCenter: Bool = true
     public var directionalFocus: Double = 0
@@ -653,6 +664,9 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             sideReverbBlend: room ? settings.sideReverbBlend : defaults.sideReverbBlend
         )
         separateTail = tail
+        fdnEnabled = tail && settings.next.fdnEnabled
+        multiResolution = model && settings.next.multiResolution
+        covarianceStrength = model ? settings.next.covarianceStrength*(1-settings.primaryImagePreservation) : 0
         directionalFocus = model ? settings.directionalFocus : 0
         stabilizeCenter = !decomposing || settings.stabilizeCenter
         midSend = decomposing ? settings.next.midSend : 1
@@ -663,6 +677,12 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         protectSustains = model && settings.next.wpeEnabled && settings.next.sustainProtectionEnabled
         understand = decomposing && settings.next.understand
         ambient = adaptive ? settings.effectiveAmbient : .bed
+        if ambient == .multiband {
+            diffusionAmount=settings.next.diffusionAmount
+            diffusionLowMid=diffusionAmount > 0 ? settings.next.diffusionLowMid : 0.85
+            diffusionAdaptive=diffusionAmount > 0 && settings.next.diffusionAdaptive
+            diffusionTransient=diffusionAdaptive ? settings.next.diffusionTransient : 0.9
+        }
     }
 }
 
@@ -694,7 +714,7 @@ public final class SpatialChannels: @unchecked Sendable {
             sum + Int(buffer.frameLength) * Int(buffer.format.channelCount) * MemoryLayout<Float>.size
         }
         let stereo = stereoBuffer.map { Int($0.frameLength) * Int($0.format.channelCount) * MemoryLayout<Float>.size } ?? 0
-        let tail = Int(lateBed?.frameLength ?? 0) * 8
+        let tail = Int(lateBed?.frameLength ?? 0) * Int(lateBed?.format.channelCount ?? 0) * 4
         return tail + mono + stereo + (routed.count == 2 ? [] : routed).reduce(0) { $0 + Int($1.frameLength)*Int($1.format.channelCount)*4 }
     }
 }

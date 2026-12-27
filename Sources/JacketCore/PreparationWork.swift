@@ -95,6 +95,9 @@ public extension SpatialSettings {
                 steps.append(primaryAmbientAlgorithm == .covarianceModel && next.refine ? "P/A · " + next.refinement.label : "P/A")
                 if SpatialPrepConfig(settings:self).protectSustains { steps.append("持续音保护") }
                 if SpatialPrepConfig(settings:self).effectiveFocus > 0 { steps.append("方向聚焦") }
+                let c=SpatialPrepConfig(settings:self)
+                if c.multiResolution { steps.append("多分辨率") }
+                if c.covarianceStrength>0 { steps.append("目标协方差") }
                 if next.understand { steps.append("乐器辅助") }
                 steps.append("M/S 发送")
                 if usesIndependentCenter { steps.append("L/C/R 独立中置") }
@@ -104,6 +107,7 @@ public extension SpatialSettings {
         default: steps.append(layout.title)
         }
         if effectiveRoomEnabled { steps.append(usesPhase ? "PHASE 房间" : next.room.rawValue) }
+        if SpatialPrepConfig(settings:self).fdnEnabled { steps.append("八向 FDN") }
         steps.append(next.backend.rawValue)
         return steps.joined(separator:" → ")
     }

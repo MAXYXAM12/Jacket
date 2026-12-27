@@ -276,7 +276,7 @@ private func runHeadTurnRender() throws {
     try renderer.connect(layout: .msThree, outputFormat: stereo.format)
     engine.prepare(); try engine.start()
     var settings = SpatialSettings()
-    settings.enabled = true; settings.layout = .msThree; settings.yawSign = 1
+    settings.enabled = true; settings.layout = .msThree; settings.next.setYawOverride(1,for:settings.trackerSource)
     settings.pitchSign = 1; settings.rollSign = 1; settings.smoothing = 1
     settings.maxYawDeg = 60; settings.erEnabled = false; settings.sideAzimuthDeg = 55
     settings.centerGain = 0.95; settings.sideGain = 1.35; settings.speakerRadiusMeters = 1.5

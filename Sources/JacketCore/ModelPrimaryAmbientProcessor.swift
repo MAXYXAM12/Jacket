@@ -20,6 +20,8 @@ public final class ModelPrimaryAmbientProcessor {
     private let ambientLearning: Double
     private let imagePreservation: Double
     private let focus: Double
+    private let multiResolution: Bool
+    private let covarianceStrength: Double
     private let stabilizeCenter: Bool
     private let statisticalShrinkage: Double
     private let longEffectiveCount: Double
@@ -33,7 +35,10 @@ public final class ModelPrimaryAmbientProcessor {
     }
 
     public init?(sampleRate: Double, transientProtection: Double = 0.65,
-                 bassProtection: Double = 0.6, ambientLearning: Double = 0.9, imagePreservation: Double = 0.35, focus: Double = 0, statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = false) {
+                 bassProtection: Double = 0.6, ambientLearning: Double = 0.9, imagePreservation: Double = 0.35, focus: Double = 0, statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = false,
+                 multiResolution: Bool = false, covarianceStrength: Double = 0) {
+        self.multiResolution=multiResolution
+        self.covarianceStrength=covarianceStrength
         self.focus = focus
         self.stabilizeCenter = stabilizeCenter
         guard sampleRate.isFinite, sampleRate > 0 else { return nil }
@@ -210,7 +215,7 @@ public final class ModelPrimaryAmbientProcessor {
             let worker = ModelPrimaryAmbientProcessor(sampleRate:self.rate,
                 transientProtection:self.transientProtection,bassProtection:self.bassProtection,
                 ambientLearning:self.ambientLearning,imagePreservation:self.imagePreservation,
-                focus:self.focus, statisticalShrinkage:self.statisticalShrinkage,stabilizeCenter:self.stabilizeCenter)
+                focus:self.focus, statisticalShrinkage:self.statisticalShrinkage,stabilizeCenter:self.stabilizeCenter, multiResolution:self.multiResolution,covarianceStrength:self.covarianceStrength)
             guard let worker, worker.render(left:left,right:right,primaryLeft:primaryLeft,
                 primaryRight:primaryRight,ambientLeft:ambientLeft,ambientRight:ambientRight,
                 frameCount:frameCount, shapes:shapes, span:start..<end,
@@ -230,6 +235,8 @@ public final class ModelPrimaryAmbientProcessor {
                         frameCount: Int, shapes: [StereoCovariance], span: Range<Int>,
                         isCancelled: () -> Bool) -> Bool {
         let n = fftSize, h = hopSize, bins = n/2+1
+        let extra = multiResolution ? MultiResolutionAnalysis(rate:rate,n:n) : nil
+        if multiResolution && extra == nil { return false }
         let radius = covarianceRadius, ringCount = 2 * radius + 1
         let firstStart = -n + h
         let total = (frameCount - firstStart + h - 1) / h
@@ -249,6 +256,7 @@ public final class ModelPrimaryAmbientProcessor {
             if isCancelled() { return false }
             let frame = ring[(head + radius) % ringCount]
             let start = firstStart + m*h
+            extra?.read(center:start+n/2,left:left,right:right,count:frameCount)
             // Centered covariance avoids the directional lag of one-sided
             // exponential averaging. Each outer product is PSD.
             for k in 0..<bins {
@@ -300,7 +308,8 @@ public final class ModelPrimaryAmbientProcessor {
                 let directionalRise = max(0,sn.contrast-ln.contrast)
                 let stability = smoothstep((sn.contrast-0.72)/0.25)
                 let locality = 0.65*stability*smoothstep((directionalRise-0.10)/0.35)
-                let mix = ln.mixed(with:sn,amount:locality)
+                let base = ln.mixed(with:sn,amount:locality)
+                let mix = extra?.blend(base,k:k,hz:Double(k)*rate/Double(n),onset:onset) ?? base
                 let filter = PrimaryAmbientCovarianceFilter(mixture: mix, ambient: shapes[k],
                                                             imagePreservation:imagePreservation)
                 let frequency = Double(k)*rate/Double(n)
@@ -311,8 +320,8 @@ public final class ModelPrimaryAmbientProcessor {
                 let keep = 1-(1-bass)*(1-attack)*(1-(stabilizeCenter ? mix.centerWeight : 0))
                 let effective = (1-locality)*longEffectiveCount + locality*shortEffectiveCount
                 let confidence = filter.foregroundConfidence(effectiveSamples:effective,strength:statisticalShrinkage)
-                let estimate = filter.apply(lr:frame.lr[k],li:frame.li[k],rr:frame.rr[k],ri:frame.ri[k],preserve:keep,confidence:confidence)
-                let values = mix.focused(estimate,hz:frequency,attack:attack,strength:focus)
+                let values = mix.allocateSpatially(filter:filter,input:SIMD4(frame.lr[k],frame.li[k],frame.rr[k],frame.ri[k]),
+                    keep:keep,confidence:confidence,hz:frequency,attack:attack,focus:focus,amount:covarianceStrength)
                 lr[k] = values.0; li[k] = values.1; rr[k] = values.2; ri[k] = values.3
                 if k == 0 || k == n/2 { li[k] = 0; ri[k] = 0 }
                 else {

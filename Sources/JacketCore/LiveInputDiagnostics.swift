@@ -128,6 +128,7 @@ public enum LiveInputDiagnostics {
             var s=SpatialSettings.adaptiveReference
             s.primaryAmbientAlgorithm = .covarianceModel
             s.directionalFocus=0.85
+            if rate==96000 { s.next.covarianceStrength=0.65 }
             s.adaptiveAmbientBlend=0.8
             s.next.midSend=0.8; s.next.sideSend=0.9; s.stabilizeCenter=true
             let cfg=SpatialPrepConfig(settings:s)
@@ -204,6 +205,35 @@ public enum LiveInputDiagnostics {
                 }
             }
             try require(roomError<1e-6 && tailPeak>0,"independent live late tail across packets")
+            wetSettings.next.ambient = .multiband
+            guard let diffuse=LiveInputDSP(rate:rate,settings:wetSettings) else { throw LiveInputError("diffusion DSP") }
+            let diffusionReference=SpatialPrepConfig(settings:wetSettings).makeDiffusion(rate:rate)
+            for start in stride(from:0,to:count,by:diffuse.frames) {
+                let range=start..<(start+diffuse.frames)
+                guard let packet=diffuse.process(Array(l[range]),Array(r[range]))?.0,
+                      let channels=packet.stereoBuffer?.floatChannelData else { throw LiveInputError("diffusion packet") }
+                let out=packet.routed.compactMap { $0.floatChannelData?[0] }
+                try require(out.count==4,"diffusion route")
+                for j in 0..<diffuse.frames {
+                    let expected=diffusionReference.process(channels[0][j],channels[1][j])
+                    for k in 0..<4 { try require(out[k][j]==expected[k],"diffusion live state") }
+                }
+            }
+            wetSettings.next.fdnEnabled=true
+            let fdn=DiffuseFDN.Multiband(rate:rate,config:.init(settings:wetSettings))
+            guard let stream=LiveInputDSP(rate:rate,settings:wetSettings) else { throw LiveInputError("FDN live") }
+            for start in stride(from:0,to:count,by:stream.frames) {
+                let range=start..<(start+stream.frames)
+                guard let output=stream.process(Array(l[range]),Array(r[range]))?.0,
+                      let late=output.lateBed,late.format.channelCount==8,let values=late.floatChannelData
+                else { throw LiveInputError("FDN layout") }
+                for i in range {
+                    let y=fdn.sample(Double(streamed[0][i]),Double(streamed[1][i]))
+                    for j in 0..<8 {
+                        try require(abs(values[j][i-start]-Float(y[j]))<1e-6,"FDN live continuity")
+                    }
+                }
+            }
             // All routes prepare matching immutable PCM blocks, without a live engine.
             for layout in SpatialLayout.selectableModes {
                 s.layout=layout

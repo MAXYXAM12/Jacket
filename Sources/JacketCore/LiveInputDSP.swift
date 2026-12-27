@@ -40,6 +40,7 @@ final class LiveInputDSP: @unchecked Sendable {
     private var frontRoom: SpatialRoomProcessor.FrontRoom?
     private var online: OnlinePrimaryAmbient?
     private var simple: StreamingSpatialProcessor?
+    private var diffusion: AdaptiveDiffusion?
     private var diffusers: [SpatialScene.Mapper.Diffuser] = []
     let stereoFormat: AVAudioFormat, monoFormat: AVAudioFormat
     var algorithmDelay: Int { online?.delayFrames ?? 0 }
@@ -57,6 +58,7 @@ final class LiveInputDSP: @unchecked Sendable {
             guard let p=OnlinePrimaryAmbient(sampleRate:rate,config:config) else { return nil }
             online=p
             frontRoom = .init(rate:rate,config:config)
+            if config.ambient == .multiband { diffusion=config.makeDiffusion(rate:rate) }
             if config.ambient == .diffuse {
                 for (i,delay) in [0.0037,0.0037,0.0078,0.0078].enumerated() {
                     diffusers.append(.init(history:[Float](repeating:0,count:max(1,Int((rate*delay).rounded()))),gain:i<2 ? 0.53 : -0.47))
@@ -82,7 +84,7 @@ final class LiveInputDSP: @unchecked Sendable {
         else { guard let q=simple?.process(left:l,right:r) else { return nil }; channels=q }
         var tail: AVAudioPCMBuffer?
         if let late {
-            tail = SpatialChannels.makeTail(stereoFormat,AVAudioFrameCount(frames))
+            tail = SpatialChannels.makeTail(stereoFormat,AVAudioFrameCount(frames),fdn:config.fdnEnabled)
             guard channels.count >= 2, late.fill(channels[0],channels[1],tail,0..<frames) else { return nil }
         }
         if layout == .adaptive {
@@ -101,6 +103,18 @@ final class LiveInputDSP: @unchecked Sendable {
                 let data=[channels[2].map{$0*0.5},channels[3].map{$0*0.5},
                           channels[2].map{$0*0.8660254},channels[3].map{$0*0.8660254}]
                 guard let q=buffer(data,format:SpatialScene.quadFormat(rate)) else { return nil }; routed=[q]
+            case .multiband:
+                guard let diffusion else { return nil }
+                let out=(0..<4).compactMap { _ in AVAudioPCMBuffer(pcmFormat:monoFormat,frameCapacity:AVAudioFrameCount(frames)) }
+                guard out.count==4 else { return nil }
+                for b in out { b.frameLength=AVAudioFrameCount(frames) }
+                let ptr=out.compactMap { $0.floatChannelData?[0] }
+                guard ptr.count==4 else { return nil }
+                for j in 0..<frames {
+                    let y=diffusion.process(channels[2][j],channels[3][j])
+                    ptr[0][j]=y[0]; ptr[1][j]=y[1]; ptr[2][j]=y[2]; ptr[3][j]=y[3]
+                }
+                routed=out
             case .diffuse:
                 var out:[AVAudioPCMBuffer]=[]
                 for i in diffusers.indices {

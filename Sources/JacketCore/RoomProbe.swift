@@ -29,9 +29,10 @@ public enum RoomProbe {
             let fronts=try (0..<(q.usesIndependentCenter ? 3 : 2)).map { _ in try make(mono) }
             fronts[side].floatChannelData![0][start]=0.125
             let bed=try make(format)
-            let mapper=SpatialScene.Mapper(bed,route:q.effectiveAmbient)
+            let mapper=SpatialScene.Mapper(bed,config:.init(settings:q))
             guard mapper?.fill(0..<count,cancelled:{false}) == true else { throw Failure.invalid }
-            let tail=try make(format)
+            guard let tail=SpatialChannels.makeTail(format,AVAudioFrameCount(count),fdn:SpatialPrepConfig(settings:q).fdnEnabled) else { throw Failure.invalid }
+            for ch in 0..<Int(tail.format.channelCount) { tail.floatChannelData![ch].update(repeating:0,count:count) }
             if wet,let state=SpatialRoomProcessor.LateField(rate:rate,config:.init(settings:q)) {
                 let x=input.floatChannelData!
                 for ch in 0...1 { x[ch][start] = side == 2 ? 0.08838835 : (side == ch ? 0.125 : 0) }

@@ -129,14 +129,26 @@ public enum SpatialRoomProcessor {
     // centre split. Never feed its output back into the mirror paths.
     final class LateField {
         private var left, right: State
+        private let network:DiffuseFDN.Multiband?
         init?(rate:Double, config:SpatialPrepConfig) {
             guard config.separateTail else { return nil }
+            network=config.fdnEnabled ? .init(rate:rate,config:config) : nil
             left = State(sampleRate:rate,config:config,send:1)
             right = State(sampleRate:rate,config:config,send:1,channelVariant:1)
         }
         func fill(_ l: UnsafePointer<Float>, _ r: UnsafePointer<Float>, _ bed: AVAudioPCMBuffer?,
                   _ span: Range<Int>, cancelled: () -> Bool = {false}) -> Bool {
-            guard let data = bed?.floatChannelData else { return false }
+            guard let bed, let data = bed.floatChannelData,
+                  bed.format.channelCount == (network==nil ? 2:8), span.lowerBound>=0,
+                  span.upperBound<=Int(bed.frameLength) else { return false }
+            if let network {
+                for i in span {
+                    if i%4096==0 && cancelled() { return false }
+                    let y=network.sample(Double(l[i]),Double(r[i]))
+                    for c in 0..<8 { data[c][i]=Float(y[c]) }
+                }
+                return true
+            }
             for i in span {
                 if i % 8192 == 0 && cancelled() { return false }
                 data[0][i] = Float(left.lateSample(Double(l[i])))
@@ -201,18 +213,24 @@ public enum SpatialRoomProcessor {
         var state = State(sampleRate: sampleRate, config: config, send: 1)
         var energy = [Double](repeating: 0, count: frameCount)
         let centers: [Double] = includeBands ? [125, 250, 500, 1000, 2000, 4000, 8000] : []
-        var filters = centers.map { RoomOctaveFilter(rate: sampleRate, center: $0) }
+        let network=config.fdnEnabled ? DiffuseFDN.Multiband(rate:sampleRate,config:config) : nil
+        let count=network==nil ? 1:8
+        var filters = (0..<count).flatMap { _ in centers.map { RoomOctaveFilter(rate:sampleRate,center:$0) } }
         // Sum energy in 1 ms bins to bound the band analysis memory, even
         // at the longest room scale. Broadband remains sample-resolved.
         let binWidth = 48
         var bandEnergy = centers.map { _ in [Double](repeating: 0, count: (frameCount + binWidth - 1) / binWidth) }
         for frame in energy.indices {
             if frame % 4096 == 0 && Task.isCancelled { return nil }
-            let sample = state.lateSample(frame == 0 ? 1 : 0)
-            energy[frame] = sample * sample
-            for i in filters.indices {
-                let filtered = filters[i].sample(sample)
-                bandEnergy[i][frame / binWidth] += filtered * filtered
+            let input = frame == 0 ? 1.0:0.0
+            let taps = network?.sample(input,0)
+            for channel in 0..<count {
+                let sample=taps?[channel] ?? state.lateSample(input)
+                energy[frame]+=sample*sample
+                for i in centers.indices {
+                    let filtered=filters[channel*centers.count+i].sample(sample)
+                    bandEnergy[i][frame/binWidth]+=filtered*filtered
+                }
             }
         }
         guard let overall = RoomDecayMeasurement.integrate(energy, sampleRate: sampleRate, design: design) else { return nil }

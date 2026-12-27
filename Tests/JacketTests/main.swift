@@ -1016,6 +1016,21 @@ if CommandLine.arguments.contains("--pa-model-bench") {
     }
 }
 
+if CommandLine.arguments.contains("--render-14") {
+    do { try checkSpatial14Render(); exit(0) } catch { print("FAIL",error); exit(1) }
+}
+if CommandLine.arguments.contains("--benchmark-14") {
+    do { try benchmarkSpatial14(); exit(0) } catch { print("FAIL",error); exit(1) }
+}
+if CommandLine.arguments.contains("--spatial-14") {
+    do { try checkSpatial14(); exit(0) } catch { print("FAIL",error); exit(1) }
+}
+if CommandLine.arguments.contains("--yaw-calibration") {
+    do { try checkHeadYawCalibration(); exit(0) } catch { print("FAIL",error); exit(1) }
+}
+if CommandLine.arguments.contains("--diffusion") {
+    do { try checkDiffusion(); exit(0) } catch { print("FAIL",error); exit(1) }
+}
 if CommandLine.arguments.contains("--directional-room") {
     do { try checkDirectionalRoom(); exit(0) } catch { print("FAIL",error); exit(1) }
 }

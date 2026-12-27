@@ -6,7 +6,7 @@ import QuartzCore
 /// 作为 Vision 摄像头追踪之外的备选姿态源：需要佩戴支持头部追踪的 AirPods。
 public final class HeadphoneMotionTracker: NSObject {
 
-    public var onPose: ((Double, Double, Double) -> Void)?
+    public var onPose: ((Double, Double, Double, PoseTiming) -> Void)?
 
     private let manager = CMHeadphoneMotionManager()
     private var referenceAttitude: CMAttitude?
@@ -102,8 +102,9 @@ public final class HeadphoneMotionTracker: NSObject {
         if let referenceAttitude {
             attitude.multiply(byInverseOf: referenceAttitude)
         }
-        // CMAttitude.yaw：绕竖直轴，正方向为逆时针（向左转头）。与 Vision /
-        // environment 的约定一致（向右转 → 负 yaw），直接输出度。
+        // Keep Core Motion raw yaw here. SpatialRenderer converts the sensor
+        // convention into AVAudio3DAngularOrientation (positive = right).
+        // A guided right-turn check can override the mapping for this source.
         let yawDeg = attitude.yaw * 180.0 / Double.pi
         let pitchDeg = attitude.pitch * 180.0 / Double.pi
         let rollDeg = attitude.roll * 180.0 / Double.pi
@@ -121,6 +122,6 @@ public final class HeadphoneMotionTracker: NSObject {
         lock.lock(); lastPose = (yaw, pitch, roll); lock.unlock()
 
         let callback = onPose
-        callback?(yaw, pitch, roll)
+        callback?(yaw, pitch, roll, PoseTiming(captured:motion.timestamp,processing:0,rawYaw:clampedYaw,reliable:true))
     }
 }

@@ -91,3 +91,64 @@ public struct DiffuseFDN {
         }
     }
 }
+
+extension DiffuseFDN {
+    /// Stereo injection, eight independent taps, normalized Hadamard feedback.
+    /// A bilinear low/high split has orthogonal (quadrature) responses.
+    /// Feedback gains g and their complementary sqrt(1-g*g) taps conserve
+    /// integrated impulse energy across the two bands before the wet trim.
+    public final class Multiband {
+        private var lines:[[Double]]
+        private var cursor=SIMD8<Int>(repeating:0)
+        private var memory=SIMD8<Double>.zero
+        private let lowGain,highGain,lowOut,highOut:SIMD8<Double>
+        private let pole:Double
+        private let norm=1/sqrt(8.0)
+        private static let left=SIMD8<Double>(1,1,-1,-1,1,-1,1,-1)
+        private static let right=SIMD8<Double>(1,-1,1,-1,-1,-1,1,1)
+        // One delay per world-space direction, interleaved L/R. No feedback
+        // from the HRTF renderer, the ambient bed or image sources.
+        public static let angles=[-38.0,38,-82,82,-124,124,-160,160]
+        public init(rate:Double,config:SpatialPrepConfig) {
+            let scale=config.roomPreset.roomScale
+            let rt=max(0.05,scale*config.lateRt60Seconds)
+            let delays=[0.0297,0.0371,0.0437,0.0411,0.0597,0.0533,0.0677,0.0739]
+            let ns=delays.map { max(3,Int(($0*rate*sqrt(scale)).rounded()) | 1) }
+            lines=ns.map { [Double](repeating:0,count:$0) }
+            let p=tan(Double.pi*min(rate*0.42,max(300,config.lateDampingHz))/rate)
+            pole=p/(1+p)
+            var a=SIMD8<Double>.zero,b=a,c=a,d=a
+            let level=pow(10,config.lateLevelDb/20)
+            for i in 0..<8 {
+                let t=Double(ns[i])/rate
+                a[i]=pow(10,-3*t/rt); b[i]=pow(10,-3*t/(rt*0.47))
+                c[i]=sqrt(1-a[i]*a[i])*level
+                d[i]=sqrt(1-b[i]*b[i])*level
+            }
+            lowGain=a; highGain=b; lowOut=c; highOut=d
+        }
+        public func sample(_ l:Double,_ r:Double)->SIMD8<Double> {
+            var x=SIMD8<Double>.zero
+            for i in 0..<8 { x[i]=lines[i][cursor[i]] }
+            let delta=(x-memory)*pole
+            let bass=memory+delta
+            memory=bass+delta
+            let treble=x-bass
+            var v=bass*lowGain+treble*highGain
+            for step in [1,2,4] {
+                for j in 0..<4 {
+                    let i=(j/step)*step*2+(j%step)
+                    let a=v[i],b=v[i+step]
+                    v[i]=a+b; v[i+step]=a-b
+                }
+            }
+            let y=(v+Self.left*l+Self.right*r)*norm
+            for i in 0..<8 {
+                lines[i][cursor[i]]=y[i]
+                cursor[i]+=1
+                if cursor[i]==lines[i].count { cursor[i]=0 }
+            }
+            return bass*lowOut+treble*highOut
+        }
+    }
+}

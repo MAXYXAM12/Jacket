@@ -18,12 +18,15 @@ func checkWindowedPreparation() throws {
     defer { try? FileManager.default.removeItem(at:url) }
     let routes: [(Int, SRCMode, RefinementMode, AmbientRoute)] = [
         (1,.jacket,.combined,.diffuse),(2,.jacket,.off,.quad),
-        (1,.jacket,.nmf,.diffuse),(2,.jacket,.wpe,.quad),
-        (2,.jacket,.combined,.points)]
+        (1,.jacket,.nmf,.multiband),(2,.jacket,.wpe,.quad),
+        (2,.jacket,.combined,.multiband)]
         + SRCMode.allCases.filter { $0 != .jacket }.map { (2,$0,RefinementMode.off,AmbientRoute.points) }
     for (factor,mode,refine,route) in routes {
         s.directionalFocus = mode == .jacket ? 0.85 : 0
         let lcr = factor == 2 && refine == .combined
+        s.next.multiResolution=lcr
+        s.next.fdnEnabled=lcr
+        s.next.covarianceStrength=lcr ? 0.65:0
         s.next.adaptiveRoom = lcr
         s.next.room = lcr ? .calibrated : .jacket
         s.next.independentCenter = lcr
@@ -34,7 +37,7 @@ func checkWindowedPreparation() throws {
         let plan = PlaybackPlan(s,peakProtection:false)
         let flag = DispatchSemaphore(value:0)
         var prefix = [Float]()
-        var prefixC = [Float](), prefixTail = [Float]()
+        var prefixC = [Float](), prefixTail = [Float](), prefixDiffusion = [Float]()
         let guide = MusicGuidance(vocal:[.init(0,0.5),.init(18,0.9)],status:"test")
         let work = PreparationWork(expectsMusic:true,prefix:{ audio,end in
             let a = audio.spatial!.buffers[0].floatChannelData![0]
@@ -44,6 +47,10 @@ func checkWindowedPreparation() throws {
                 prefixTail.append(contentsOf:UnsafeBufferPointer(start:tail+prefix.count,count:end-prefix.count))
                 let c = audio.spatial!.buffers[2].floatChannelData![0]
                 prefixC.append(contentsOf:UnsafeBufferPointer(start:c+prefix.count,count:end-prefix.count))
+            }
+            if route == .multiband {
+                let d=audio.spatial!.routed[2].floatChannelData![0]
+                prefixDiffusion.append(contentsOf:UnsafeBufferPointer(start:d+prefix.count,count:end-prefix.count))
             }
             prefix.append(contentsOf:UnsafeBufferPointer(start:a+prefix.count,count:end-prefix.count))
         })
@@ -61,6 +68,7 @@ func checkWindowedPreparation() throws {
         let center = lcr ? spatial.buffers[2].floatChannelData?[0] : nil
         if let center {
             let tail = try require(spatial.lateBed,"missing streaming tail")
+            try expect(tail.format.channelCount==8,"FDN stream")
             let samples = tail.floatChannelData![0]
             try expect(Int(tail.frameLength)==n && prefixTail.elementsEqual(UnsafeBufferPointer(start:samples,count:prefix.count)),"late prefix mutated")
             try expect(prefixC.count == prefix.count && prefixC.elementsEqual(
@@ -80,6 +88,18 @@ func checkWindowedPreparation() throws {
         }
         try expect(worst < 1e-6,"complement across stream seams")
         try expect(spatial.routed.allSatisfy { Int($0.frameLength) == n },"route length")
+        if route == .multiband {
+            let d=spatial.routed[2].floatChannelData![0]
+            try expect(prefixDiffusion.elementsEqual(UnsafeBufferPointer(start:d,count:prefix.count)),"diffusion prefix mutated")
+            let a=spatial.stereoBuffer!.floatChannelData!
+            let processor=AdaptiveDiffusion(rate:rate,amount:s.next.diffusionAmount,lowMid:s.next.diffusionLowMid,
+                                             adaptive:s.next.diffusionAdaptive,transientProtection:s.next.diffusionTransient)
+            let outputs=spatial.routed.map { $0.floatChannelData![0] }
+            for i in 0..<n {
+                let q=processor.process(a[0][i],a[1][i])
+                for k in 0..<4 { if q[k] != outputs[k][i] { throw CheckError(message:"diffusion state across published windows") } }
+            }
+        }
         if factor == 1 {
             var roomSettings=s
             roomSettings.next.room = .jacket

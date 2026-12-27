@@ -6,7 +6,7 @@ public enum SpatialBackend: String, CaseIterable, Codable, Sendable {
 }
 
 public enum AmbientRoute: String, CaseIterable, Codable, Sendable {
-    case bed = "双声道环境床", points = "独立侧后方声源", quad = "四声道环境床", diffuse = "四向扩散"
+    case bed = "双声道环境床", points = "独立侧后方声源", quad = "四声道环境床", diffuse = "四向扩散", multiband = "分频扩散"
 }
 
 public enum RoomEngine: String, CaseIterable, Codable, Sendable {
@@ -95,6 +95,77 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
         get { noTail != true }
         set { noTail = newValue ? nil : true }
     }
+    // Optional persistence fields keep old listening presets unchanged.
+    private var spreadAmount: Double?
+    private var spreadLowMid: Double?
+    private var spreadFixed: Bool?
+    private var spreadTransient: Double?
+    private func unit(_ v: Double?, _ fallback: Double) -> Double {
+        guard let v, v.isFinite else { return fallback }
+        return min(1,max(0,v))
+    }
+    public var diffusionAmount: Double {
+        get { unit(spreadAmount,0.8) }
+        set { spreadAmount=unit(newValue,0.8) }
+    }
+    public var diffusionLowMid: Double {
+        get { unit(spreadLowMid,0.85) }
+        set { spreadLowMid=unit(newValue,0.85) }
+    }
+    public var diffusionAdaptive: Bool {
+        get { spreadFixed != true }
+        set { spreadFixed=newValue ? nil : true }
+    }
+    public var diffusionTransient: Double {
+        get { unit(spreadTransient,0.9) }
+        set { spreadTransient=unit(newValue,0.9) }
+    }
+    private var multiscale: Bool?
+    private var spatialTarget: Double?
+    private var predictionLimit: Double?
+    private var directionalTail: Bool?
+    public var multiResolution: Bool {
+        get { multiscale == true }
+        set { multiscale = newValue ? true : nil }
+    }
+    public var covarianceStrength: Double {
+        get { unit(spatialTarget,0) }
+        set { spatialTarget = unit(newValue,0)>0 ? unit(newValue,0) : nil }
+    }
+    public var predictionMS: Double {
+        get { guard let n=predictionLimit,n.isFinite else { return 0 }; return max(0,min(45,n)) }
+        set { predictionLimit = newValue.isFinite && newValue>0 ? min(45,newValue) : nil }
+    }
+    public var fdnEnabled: Bool {
+        get { directionalTail == true }
+        set { directionalTail = newValue ? true : nil }
+    }
+    // Device/source calibration is local. Missing fields use the automatic
+    // sensor convention, even when an old listening preset contains yawSign.
+    private var cameraYawOverride: Double?
+    private var motionYawOverride: Double?
+    public func yawOverride(for source: SpatialTrackerSource) -> Double? {
+        let v:Double?
+        switch source {
+        case .visionCamera: v=cameraYawOverride
+        case .airPodsMotion: v=motionYawOverride
+        case .system: v=nil
+        }
+        guard let v, v.isFinite, v != 0 else { return nil }
+        return v<0 ? -1:1
+    }
+    public mutating func setYawOverride(_ sign:Double?, for source: SpatialTrackerSource) {
+        let v=sign.flatMap { $0.isFinite && $0 != 0 ? ($0<0 ? -1.0:1.0) : nil }
+        switch source {
+        case .visionCamera: cameraYawOverride=v
+        case .airPodsMotion: motionYawOverride=v
+        case .system: break
+        }
+    }
+    public mutating func copyYawCalibration(from old: AppleSpatialOptions) {
+        cameraYawOverride=old.yawOverride(for:.visionCamera)
+        motionYawOverride=old.yawOverride(for:.airPodsMotion)
+    }
     public var understand = false
     /// Read only for migrating 0.10.0 preferences to dsp.srcMode.
     public var mastering = false
@@ -105,6 +176,21 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
 }
 
 public extension SpatialSettings {
+    var effectiveYawSign: Double {
+        next.yawOverride(for:trackerSource) ?? HeadYawCalibration.defaultSign
+    }
+    func preservingYawCalibration(from old:SpatialSettings) -> SpatialSettings {
+        var result=self
+        result.next.copyYawCalibration(from:old.next)
+        return result
+    }
+    func withoutYawCalibration() -> SpatialSettings {
+        var result=self
+        result.next.setYawOverride(nil,for:.visionCamera)
+        result.next.setYawOverride(nil,for:.airPodsMotion)
+        result.yawSign=HeadYawCalibration.defaultSign
+        return result
+    }
     var usesIndependentCenter: Bool {
         layout == .adaptive && adaptiveAmbientBlend > 0 && primaryAmbientAlgorithm == .covarianceModel &&
         next.nmfEnabled && next.independentCenter && next.centerAllocation > 0 && !usesPhase
@@ -126,6 +212,7 @@ public extension SpatialSettings {
         settings.trackingEnabled = trackingEnabled
         settings.manualYawEnabled = manualYawEnabled
         settings.trackerSource = trackerSource
+        settings.next.copyYawCalibration(from:next)
         settings.normalize()
         return settings
     }

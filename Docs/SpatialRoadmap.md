@@ -1,5 +1,7 @@
 # Jacket spatial DSP roadmap
 
+For current P/A, head tracking and FDN controls, see the [listening and measurement guide](Spatial14.md). The sections below describe earlier designs.
+
 ## 0.10.0
 
 The local-file path now has two analysis schedules. The default estimates a track-wide covariance prior. The opt-in windowed path starts decoding, sample rate conversion and spatial separation before EOF. Both schedules can use NMF/WPE refinement, M/S sends and a separate Apple activity timeline. Direct speakers and adaptive playback can choose PHASE. The growing-buffer scheduler is limited to Auto and HRTF HQ.

@@ -71,7 +71,7 @@ func checkAdaptiveSettings() throws {
             cfg.understand = true
             guard let ch = SpatialPreprocessor.process(stereo:input,config:cfg,music:guide),
                 let a = ch.stereoBuffer?.floatChannelData else { throw CheckError(message:"路由失败") }
-            let routes: [AmbientRoute:Int] = [.bed:0,.points:2,.quad:1,.diffuse:4]
+            let routes: [AmbientRoute:Int] = [.bed:0,.points:2,.quad:1,.diffuse:4,.multiband:4]
             try expect(ch.routed.count == routes[route],"环境路由通道数")
             if route == .quad { try expect(ch.routed[0].format.channelCount==4 && ch.routed[0].format.channelLayout != nil,"Quad layout") }
             for c in 0..<2 {
@@ -105,7 +105,7 @@ func checkAdaptiveSettings() throws {
         try expect(SpatialPreprocessor.process(stereo:input,config:cfg,isCancelled:{true}) == nil,"未取消")
     }
     try expect(sum>0,"环境声静音")
-    print("PASS  Spatial settings, 12 rays, 4 rates × 4 routes, guidance, complement, bypass, cancellation")
+    print("PASS  Spatial settings, 12 rays, 4 rates × 5 routes, guidance, complement, bypass, cancellation")
     for (rate,n) in [(48000.0,217123),(96000.0,54002)] {
         let input = testSignal(rate:rate,count:n)
         var cfg = SpatialPrepConfig(settings:settings)

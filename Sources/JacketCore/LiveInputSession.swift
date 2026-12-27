@@ -158,6 +158,8 @@ public final class LiveInputSession: ObservableObject {
             notes.append("在线协方差 P/A（并非整曲模型）")
             if config.next.refine || config.next.understand { notes.append("NMF/WPE 和乐器辅助不启用") }
             if config.next.independentCenter { notes.append("实时输入采用前方双音箱，跳过独立中置") }
+            if config.next.multiResolution { notes.append("多分辨率长窗改用因果单窗，保留目标协方差设置") }
+            config.next.multiResolution=false
             config.next.independentCenter=false
             config.next.refine=false; config.next.understand=false
         }
@@ -346,8 +348,8 @@ public final class LiveInputSession: ObservableObject {
             guard AVCaptureDevice.authorizationStatus(for:.video) == .authorized else { trackerStatus="摄像头未授权，请在头动设置授权后重启"; return }
             let face=FacePoseTracker()
             face.configure(sensitivity:s.sensitivity,maxYawDeg:s.maxYawDeg,minCutoff:s.oneEuroMinCutoff,beta:s.oneEuroBeta,derivativeCutoff:s.oneEuroDerivativeCutoff)
-            face.onFrame={ [weak self] yaw,pitch,roll,position in
-                self?.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll,position:position)
+            face.onFrame={ [weak self] yaw,pitch,roll,position,timing in
+                self?.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll,position:s.next.translation ? position:.zero,timing:timing)
             }
             frameTracker=face
             do { try face.start(); trackerStatus="Vision 头追运行中" }
@@ -355,8 +357,8 @@ public final class LiveInputSession: ObservableObject {
         case .airPodsMotion:
             let motion=HeadphoneMotionTracker()
             motion.configure(sensitivity:s.sensitivity,maxYawDeg:s.maxYawDeg,minCutoff:s.oneEuroMinCutoff,beta:s.oneEuroBeta,derivativeCutoff:s.oneEuroDerivativeCutoff)
-            motion.onPose={ [weak self] yaw,pitch,roll in
-                Task { @MainActor [weak self] in self?.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll) }
+            motion.onPose={ [weak self] yaw,pitch,roll,timing in
+                Task { @MainActor [weak self] in self?.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll,timing:timing) }
             }
             motionTracker=motion; motion.start(); trackerStatus=motion.statusText
         }

@@ -14,11 +14,12 @@ struct RoomDecayPreview: View {
         let preset: SpatialReverbPreset
         let rt60: Double
         let damping: Double
+        let fdn:Bool
         let hasSend: Bool
     }
     private var key: Key {
         Key(preset: settings.erPreset, rt60: settings.lateRt60Seconds,
-            damping: settings.lateDampingHz,
+            damping: settings.lateDampingHz,fdn:SpatialPrepConfig(settings:settings).fdnEnabled,
             hasSend: (settings.usesCalibratedRoom ? settings.next.lateEnabled : settings.sideReverbBlend > 0) ||
                 (settings.layout == .msThree && settings.centerReverbBlend > 0))
     }
