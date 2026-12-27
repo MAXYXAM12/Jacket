@@ -13,7 +13,12 @@ public enum PreparedPCMAllocator {
             let lo = (base + 4*from + page - 1) / page * page
             let hi = (base + 4*to) / page * page
             if hi > lo, let address = UnsafeMutableRawPointer(bitPattern:lo) {
-                _ = madvise(address,hi-lo,MADV_DONTNEED)
+                // MADV_DONTNEED alone can retain dirty file-backed pages on
+                // macOS. Write back and evict complete pages on the producer
+                // thread. Never use MS_KILLPAGES: a seek needs exact samples.
+                if msync(address,hi-lo,MS_SYNC | MS_INVALIDATE) != 0 {
+                    _ = madvise(address,hi-lo,MADV_DONTNEED)
+                }
             }
         }
     }

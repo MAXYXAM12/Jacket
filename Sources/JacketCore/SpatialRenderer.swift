@@ -35,6 +35,8 @@ public final class SpatialRenderer {
     private var activeClockNode: AVAudioPlayerNode?
     private var currentSettings = SpatialSettings()
     private var volume: Float = 1
+    private var auditionFade: Task<Void,Never>?
+    private var frontMix: Float = 1, rearMix: Float = 1
     private var adaptiveAudition: PrimaryAmbientAudition = .combined
 
     private var smoothedYaw: Float = 0
@@ -347,7 +349,7 @@ public final class SpatialRenderer {
         phase?.setGain(gain)
         phase?.audition(adaptiveAudition)
         let adaptive = connectedLayout == .adaptive
-        let foreground: Float = adaptive && adaptiveAudition == .ambient ? 0 : 1
+        let foreground: Float = adaptive ? frontMix : 1
         latePlayer?.volume = foreground
         for point in latePoints { point.volume=foreground }
         leftPlayer.volume = foreground
@@ -358,15 +360,33 @@ public final class SpatialRenderer {
             if let mixer = ray.mixer { mixer.outputVolume = level }
             else { ray.player.volume = level }
         }
-        for node in ambientNodes { node.volume = adaptive && adaptiveAudition == .primary ? 0 : 1 }
+        for node in ambientNodes { node.volume = adaptive ? rearMix : 1 }
         centerPlayer.volume = hasIndependentCenter ? foreground : 1
         bedPlayer.volume = connectedLayout == .crossfeed ? volume * headroomGain
-            : (adaptive && adaptiveAudition == .primary ? 0 : 1)
+            : (adaptive ? rearMix : 1)
     }
 
     public func setAdaptiveAudition(_ selection: PrimaryAmbientAudition) {
         adaptiveAudition = selection
-        applyOutputGain()
+        auditionFade?.cancel()
+        let front: Float = selection == .ambient ? 0 : 1
+        let rear: Float = selection == .primary ? 0 : 1
+        guard connectedLayout == .adaptive, phase == nil, isPlaying, !engine.isInManualRenderingMode else {
+            frontMix = front; rearMix = rear
+            applyOutputGain()
+            return
+        }
+        let a = frontMix, b = rearMix
+        auditionFade = Task { @MainActor [weak self] in
+            for step in 1...10 {
+                guard !Task.isCancelled, let self else { return }
+                let t = Float(0.5 - 0.5*cos(Double.pi*Double(step)/10))
+                self.frontMix = a + t*(front-a)
+                self.rearMix = b + t*(rear-b)
+                self.applyOutputGain()
+                if step < 10 { try? await Task.sleep(nanoseconds:2_000_000) }
+            }
+        }
     }
 
     public func setVolume(_ value: Float) {
@@ -557,6 +577,11 @@ public final class SpatialRenderer {
     }
 
     private func stopPlayers() {
+        auditionFade?.cancel()
+        auditionFade = nil
+        frontMix = adaptiveAudition == .ambient ? 0 : 1
+        rearMix = adaptiveAudition == .primary ? 0 : 1
+        if connectedLayout == .adaptive && phase == nil { applyOutputGain() }
         activeClockNode = nil
         transportWantsPlay = false
         phase?.stop(); phase = nil

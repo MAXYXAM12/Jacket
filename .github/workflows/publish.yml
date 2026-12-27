@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 40
     outputs:
       version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,6 +33,7 @@ jobs:
           test "$GITHUB_REF_NAME" = "release/$version"
           test -f "Docs/Release-$version.md"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Build and verify Apple Silicon DMG
         shell: bash
@@ -79,6 +81,7 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.package.outputs.version }}
+          BUILD: ${{ needs.package.outputs.build }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -89,6 +92,27 @@ jobs:
           files=("$dmg" "$dmg.sha256" "Jacket-$VERSION-Presets.zip")
           (cd dist && sha256sum -c "$dmg.sha256")
           if gh release view "$tag" >/dev/null 2>&1; then
+            # One additional build for the existing 0.15.0 release. Keep the
+            # original tag, files, checksums and links intact.
+            if [[ "$VERSION" == 0.15.0 && "$BUILD" == 71 ]]; then
+              test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = 2b47809739e846370ec80ab7bce0473c566d9692
+              test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
+              extra="Jacket-$VERSION-build$BUILD.dmg"
+              mv "dist/$dmg" "dist/$extra"
+              (cd dist && sha256sum "$extra" > "$extra.sha256")
+              gh release upload "$tag" "dist/$extra" "dist/$extra.sha256"
+              for file in "$extra" "$extra.sha256"; do
+                gh release download "$tag" --pattern "$file" --dir verified
+                cmp "dist/$file" "verified/$file"
+              done
+              (cd verified && sha256sum -c "$extra.sha256" && cat "$extra.sha256")
+              echo "[$extra](https://github.com/$GH_REPO/releases/download/$tag/$extra) · [Build $BUILD source](https://github.com/$GH_REPO/tree/$GITHUB_SHA)" > notes.md
+              echo >> notes.md
+              cat dist/release-notes.md >> notes.md
+              gh release edit "$tag" --notes-file notes.md
+              gh release view "$tag" --json url,assets --jq '{url, files: [.assets[] | {name,size,url}]}'
+              exit 0
+            fi
             echo "Release $tag already exists; refusing to overwrite it." >&2
             exit 1
           fi

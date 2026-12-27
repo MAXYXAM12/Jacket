@@ -2077,7 +2077,7 @@ public final class AudioPlayer: ObservableObject {
 
     private func configureTrackers() {
         let s = spatialSettings
-        guard s.enabled, s.layout.usesHeadTracking, s.trackingEnabled, !s.manualYawEnabled else {
+        guard !previewingExport, s.enabled, s.layout.usesHeadTracking, s.trackingEnabled, !s.manualYawEnabled else {
             stopTrackers()
             updateSpatialStatusText()
             return

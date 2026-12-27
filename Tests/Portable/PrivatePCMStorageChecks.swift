@@ -14,6 +14,9 @@ import Foundation
             precondition(buffer.base.load(fromByteOffset: offset, as: UInt32.self) == 0)
             buffer.base.storeBytes(of: UInt32(offset), toByteOffset: offset, as: UInt32.self)
         }
+        #if canImport(Darwin)
+        precondition(msync(buffer.base,length,MS_SYNC | MS_INVALIDATE) == 0)
+        #endif
         for offset in stride(from: 0, to: length, by: 4096) {
             precondition(buffer.base.load(fromByteOffset: offset, as: UInt32.self) == UInt32(offset))
         }
