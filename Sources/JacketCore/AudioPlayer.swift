@@ -108,6 +108,8 @@ public final class AudioPlayer: ObservableObject {
     @Published public private(set) var preparedFraction = 0.0
     private var prepareStart = 0.0
     private var prefixEnd: Int?
+    private var pendingPCM: BoundedPrefetchQueue<Int>?
+    private var rollingTransport = false
     private var waitFrame: Int?
     private var elapsedPreparation: Double { (ProcessInfo.processInfo.systemUptime-prepareStart)*1000 }
     @Published public private(set) var outputDevice = OutputDeviceInfo()
@@ -501,6 +503,25 @@ public final class AudioPlayer: ObservableObject {
         }
     }
 
+    private var previewID: UUID?
+    public var previewingExport: Bool { previewID != nil && currentTrack?.id == previewID }
+
+    /// Use the same hardware volume and device as normal playback. A transient
+    /// row owns the bypass, never a filename heuristic or a saved preference.
+    public func auditionExport(_ url: URL) {
+        do {
+            let file = try AVAudioFile(forReading:url)
+            let rate = file.processingFormat.sampleRate
+            guard file.processingFormat.channelCount == 2, file.length > 0, rate > 0 else {
+                throw AudioPipelineError.invalidSource
+            }
+            let track = Track(path:url.path,title:url.deletingPathExtension().lastPathComponent,
+                artist:"双耳 WAV · 直通试听",format:"WAV",duration:Double(file.length)/rate,sampleRate:rate,bitDepth:32)
+            previewID = track.id
+            play(track,queue:[track])
+        } catch { errorMessage = error.localizedDescription }
+    }
+
     public func play(_ track: Track, queue newQueue: [Track]) {
         if liveInput.busy { liveInput.stop() }
         let resolvedQueue = newQueue.isEmpty ? [track] : newQueue
@@ -563,6 +584,7 @@ public final class AudioPlayer: ObservableObject {
     private func advanceTrack(direction: Int, automatic: Bool) {
         guard !playlist.isEmpty, playlist.indices.contains(playlistIndex) else { return }
 
+        if automatic && previewingExport { stop(); return }
         if automatic && playbackMode == .repeatOne {
             loadCurrent(autoplay: true)
             return
@@ -697,7 +719,7 @@ public final class AudioPlayer: ObservableObject {
         // system default at the chosen endpoint *before* AUHAL starts, then
         // re-assert the binding afterwards just like the playback path does.
         OutputDeviceManager.setDefaultOutputDeviceIfNeeded(device.id)
-        _ = lockEngineToSelectedDevice(reportError: false)
+        guard lockEngineToSelectedDevice(reportError:true) else { return }
 
         // Verify at the rate that is actually in use: with a loaded track
         // that is the prepared buffer rate; idle it is the device's current
@@ -739,7 +761,9 @@ public final class AudioPlayer: ObservableObject {
             if !engine.isRunning {
                 engine.stop()
                 Thread.sleep(forTimeInterval: 0.15)
-                _ = lockEngineToSelectedDevice(reportError: false)
+                guard lockEngineToSelectedDevice(reportError:true) else {
+                    throw AudioPipelineError.conversionFailed("输出设备绑定失败，已停止播放。")
+                }
                 try engine.start()
                 waited = 0
                 while !engine.isRunning && waited < 20 {
@@ -747,7 +771,9 @@ public final class AudioPlayer: ObservableObject {
                     waited += 1
                 }
             }
-            _ = lockEngineToSelectedDevice(reportError: false)
+            guard lockEngineToSelectedDevice(reportError:true) else {
+                throw AudioPipelineError.conversionFailed("输出设备绑定失败，已停止播放。")
+            }
             items.append(OutputVerificationItem(
                 id: "engine",
                 label: "音频引擎",
@@ -1096,7 +1122,8 @@ public final class AudioPlayer: ObservableObject {
         duration = track.duration
         errorMessage = nil
 
-        let targetRate = targetOutputSampleRate(for: track)
+        let preview = previewID == track.id
+        let targetRate = preview ? track.sampleRate : targetOutputSampleRate(for:track)
         playbackSampleRate = targetRate
         // Changing the device's nominal rate (e.g. 96k → 88.2k for a 44.1k
         // source) while AUHAL is rendering can leave a silent graph. Stop the
@@ -1122,17 +1149,18 @@ public final class AudioPlayer: ObservableObject {
         let spec = useApple ? FilterDesignSpec.standard : designSpec.compatibleWithConversion(
             inputRate: track.sampleRate, outputRate: targetRate)
         let filter = spec.resolvedFilter
-        let plan = PlaybackPlan(spatialSettings,peakProtection:protection,normalization:normalization)
+        var referenceSettings = spatialSettings
+        if preview { referenceSettings.enabled = false }
+        let plan = PlaybackPlan(referenceSettings,peakProtection:protection,normalization:normalization)
         let spatialConfig = plan.spatial
-        let gate = plan.streaming ? StreamingDecodeGate() : nil
+        let gate = plan.streaming ? StreamingDecodeGate(leadSeconds:12) : nil
         gate?.orient(to:resumeAt)
         streamingGate = gate
-        let referenceSettings = spatialSettings
         let requestedHRIR = referenceHRIR
         let headphone = referenceHeadphone
         let customHRIR = OfflineHRIRPlayback.supports(referenceSettings) ? requestedHRIR : nil
         // 空间模式必须走带空间预处理的 prepare；直通快路径只留给纯立体声。
-        let direct = usesDirectFloatPath && spatialConfig == nil && abs(targetRate - track.sampleRate) < 1
+        let direct = preview || (usesDirectFloatPath && spatialConfig == nil && abs(targetRate - track.sampleRate) < 1)
         configureTrackers()
         rendererNote = ""
         guidanceStatus = spatialConfig?.understand == true ? "正在分析乐器活动与响度…" : ""
@@ -1187,7 +1215,7 @@ public final class AudioPlayer: ObservableObject {
                     do {
                         let matching = headphone.flatMap { abs($0.sampleRate-dataset.sampleRate) < 0.01 ? $0 : nil }
                         result = try OfflineHRIRPlayback.render(result, dataset:dataset, headphone:matching,
-                            settings:referenceSettings, cancelled:{ cancellation.isCancelled })
+                            settings:referenceSettings, protect:protection, cancelled:{ cancellation.isCancelled })
                         if case .brir = dataset { note += " · 实测 BRIR · 未叠加人工房间" }
                         else { note += " · 自定义 HRIR · 静态预渲染" }
                         if matching != nil { note += " · HpTF 校正" }
@@ -1220,6 +1248,7 @@ public final class AudioPlayer: ObservableObject {
     private func accept(_ result: PreparedAudio, through end: Int?, token: Int) {
         guard token == loadToken, activePrepare?.isCancelled == false else { return }
         let previous = prefixEnd
+        if previous == nil { rollingTransport = end != nil }
         let limit = end ?? Int(result.buffer.frameLength)
         guard limit > (previous ?? 0) else { return }
         prefixEnd = end
@@ -1244,9 +1273,8 @@ public final class AudioPlayer: ObservableObject {
             cumulativeDSPBlocks += stats.blockCount
         }
         do {
-            if let previous, !waiting, let channels = result.spatial {
-                try spatialRenderer.appendAdaptive(channels,frames:previous..<limit,
-                    completion:completion(for:scheduleToken,end:end))
+            if previous != nil, !waiting, pendingPCM != nil {
+                try queueAvailable(result,token:scheduleToken)
             } else {
                 try schedule(result,offset:pendingStartOffset,autoplay:pendingAutoplay)
                 if !isLoading && firstReadyMs == nil { firstReadyMs = elapsedPreparation }
@@ -1299,6 +1327,39 @@ public final class AudioPlayer: ObservableObject {
         }
     }
 
+    // Keep four short immutable windows in flight. Published but unscheduled
+    // PCM lives in the seek cache. A new schedule token fences stale callbacks.
+    private func queueAvailable(_ audio: PreparedAudio, token: Int, first: Bool = false) throws {
+        guard let channels = audio.spatial, var queue = pendingPCM else { throw AudioPipelineError.invalidSource }
+        let limit = prefixEnd ?? Int(audio.buffer.frameLength)
+        var initial = first
+        while queue.count < 4, queue.nextFrame < limit {
+            let start = queue.nextFrame, end = min(limit,start + queue.frameLimitPerBlock)
+            guard queue.enqueue(generation:queue.generation,start:start,count:end-start,payload:end) == .appended
+            else { throw AudioPipelineError.invalidSource }
+            let finished: () -> Void = { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.scheduleToken == token, let current = self.prepared,
+                          let block = self.pendingPCM?.dequeue(), block.payload == end else { return }
+                    do {
+                        try self.queueAvailable(current,token:token)
+                        if self.pendingPCM?.count == 0 {
+                            self.completion(for:token,end:self.prefixEnd)()
+                        }
+                    } catch { self.failLoading(error,token:self.loadToken) }
+                }
+            }
+            if initial {
+                try spatialRenderer.schedule(channels:channels,stereoBuffer:audio.buffer,layout:.adaptive,
+                    offset:Double(start)/audio.buffer.format.sampleRate,through:end,completion:finished)
+                initial = false
+            } else {
+                try spatialRenderer.appendAdaptive(channels,frames:start..<end,completion:finished)
+            }
+        }
+        pendingPCM = queue
+    }
+
     private func schedule(_ audio: PreparedAudio, offset: Double, autoplay: Bool) throws {
         scheduleToken += 1
         let token = scheduleToken
@@ -1316,7 +1377,7 @@ public final class AudioPlayer: ObservableObject {
         waitFrame = nil
         isLoading = false
         let offset = Double(target)/format.sampleRate
-        let useSpatial = spatialSettings.enabled && !audio.usesPreparedBinauralBuffer
+        let useSpatial = !previewingExport && spatialSettings.enabled && !audio.usesPreparedBinauralBuffer
         if useSpatial && audio.spatial?.layout != spatialSettings.layout {
             throw AudioPipelineError.conversionFailed("空间准备结果与当前渲染模式不一致，请重新准备曲目。")
         }
@@ -1339,7 +1400,9 @@ public final class AudioPlayer: ObservableObject {
             if let id = selectedOutputDevice?.id {
                 OutputDeviceManager.setDefaultOutputDeviceIfNeeded(id)
             }
-            _ = lockEngineToSelectedDevice(reportError: false)
+            guard lockEngineToSelectedDevice(reportError:true) else {
+                throw AudioPipelineError.conversionFailed("输出设备绑定失败，已停止播放。")
+            }
             playerNode.stop()
             spatialRenderer.disconnect()
             engine.disconnectNodeOutput(playerNode)
@@ -1355,20 +1418,27 @@ public final class AudioPlayer: ObservableObject {
         }
         MemoryDiagnostics.log("start \(renderFormatSummary) · reusedGraph=\(reusableGraph) · spatial=\(useSpatial)")
 
+        pendingPCM = nil
         let advance = completion(for:token,end:prefixEnd)
 
         if useSpatial {
             spatialRenderer.apply(spatialSettings)
             spatialRenderer.setHeadroomGain(audio.spatialHeadroomGain)
             spatialRenderer.setVolume(currentNodeGain)
-            try spatialRenderer.schedule(
-                channels: audio.spatial,
-                stereoBuffer: audio.buffer,
-                layout: spatialSettings.layout,
-                offset: offset,
-                through: prefixEnd,
-                completion: advance
-            )
+            if rollingTransport && spatialSettings.layout == .adaptive && !spatialSettings.usesPhase {
+                pendingPCM = BoundedPrefetchQueue(blockCapacity:4,frameLimitPerBlock:Int(format.sampleRate * 2))
+                pendingPCM?.reset(at:target)
+                try queueAvailable(audio,token:token,first:true)
+            } else {
+                try spatialRenderer.schedule(
+                    channels: audio.spatial,
+                    stereoBuffer: audio.buffer,
+                    layout: spatialSettings.layout,
+                    offset: offset,
+                    through: prefixEnd,
+                    completion: advance
+                )
+            }
             spatialRenderer.restoreListener()
             configureTrackers()
             if autoplay {
@@ -1399,18 +1469,22 @@ public final class AudioPlayer: ObservableObject {
         return result
     }
 
-    public func spatialExportSettings() throws -> SpatialExportSettings {
-        var spatial = spatialSettings
+    public func spatialExportSettings(for track: Track? = nil, solo: Bool = false) throws -> SpatialExportSettings {
+        guard !previewingExport || track?.id != previewID else { throw AudioPipelineError.conversionFailed("当前曲目已是双耳导出文件。") }
+        let spatial = spatialSettings
         guard spatial.enabled else {
             throw AudioPipelineError.conversionFailed("请先启用空间音频并应用设置。")
         }
         guard !spatial.usesPhase else {
             throw AudioPipelineError.conversionFailed("PHASE 是实时渲染后端。请将后端切换为 Apple HRTF HQ 或 Auto 后导出。")
         }
-        spatial.trackingEnabled = false
-        let custom = OfflineHRIRPlayback.supports(spatial) ? referenceHRIR : nil
-        return SpatialExportSettings(spatial:spatial, audition:primaryAmbientAudition, upsample:upsamplingEnabled,
-            fixed96:prefersFixed96, factor:effectiveUpsamplingFactor, converter:srcMode, design:designSpec,
+        let loaded = track?.id == currentTrack?.id ? prepared : nil
+        let rate = loaded?.buffer.format.sampleRate ?? track.map { targetOutputSampleRate(for:$0) }
+        let custom = OfflineHRIRPlayback.supports(spatial) && loaded?.usesPreparedBinauralBuffer != false ? referenceHRIR : nil
+        let fallback = srcMode != .jacket && loaded?.filterInfo != nil
+        return SpatialExportSettings(spatial:spatial, plannedRate:rate, audition:solo ? primaryAmbientAudition : .combined,
+            upsample:upsamplingEnabled, fixed96:fixed96Active, factor:effectiveUpsamplingFactor,
+            converter:fallback ? .jacket : srcMode, design:fallback ? .standard : designSpec,
             protection:peakProtection && canUsePeakHeadroom, ceilingDb:ceilingDb,
             normalization:normalizationEnabled, targetLufs:normalizationTargetLufs,
             reference:custom, headphone:referenceHeadphone)
@@ -1507,6 +1581,24 @@ public final class AudioPlayer: ObservableObject {
             engine.isRunning ? "running" : "stopped",
             outputDevice.isHogOwnedByThisProcess ? "yes" : "no"
         )
+    }
+
+    public var appliedPathDetails: String {
+        guard let audio = prepared else { return "等待曲目准备" }
+        let rate = audio.buffer.format.sampleRate
+        let converted = abs(audio.sourceSampleRate-rate) > 0.5
+        let src = !converted ? "同率旁路" : (audio.filterInfo == nil ? srcMode.title : "Jacket FIR")
+        let mirror = connectedSpatial ? spatialRenderer.mirrorAttenuationDb : 0
+        let node = Double(currentNodeGain)
+        let backend = audio.usesPreparedBinauralBuffer ? "静态 HRIR / BRIR" :
+            (connectedSpatial ? spatialSettings.signalPath : "双声道")
+        let levels = String(format:"前级 %.2f · 空间余量 %.2f · 镜像 %.2f · 播放 %.2f dB",
+            audio.analysis.gainAppliedDb,20 * log10(max(1e-12,Double(audio.spatialHeadroomGain))),
+            mirror,20 * log10(max(1e-12,node)))
+        let clock = String(format:"解码 Float32 %.4g → %.4g kHz · %@ · HAL %.4g kHz",
+                           audio.sourceSampleRate/1000,rate/1000,src,outputDevice.sampleRate/1000)
+        let warning = abs(rate-outputDevice.sampleRate) > 1 ? " · 时钟不一致，可能有系统 SRC" : ""
+        return [clock + warning,backend,levels].joined(separator:"\n")
     }
 
     public var deviceRateMatchesEngine: Bool {
@@ -1918,7 +2010,7 @@ public final class AudioPlayer: ObservableObject {
     /// 校准当前头位为正前方（yaw = 0）。
     @discardableResult
     public func calibrateSpatialCenter() -> Bool {
-        guard spatialSettings.enabled, spatialSettings.layout.usesHeadTracking,
+        guard !previewingExport, spatialSettings.enabled, spatialSettings.layout.usesHeadTracking,
               spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return false }
         let ok: Bool
         switch spatialSettings.trackerSource {
@@ -1956,7 +2048,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero,timing:PoseTiming) {
-        guard spatialSettings.enabled, spatialSettings.layout.usesHeadTracking, spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return }
+        guard !previewingExport, spatialSettings.enabled, spatialSettings.layout.usesHeadTracking, spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return }
         lastPoseYaw = yaw
         lastPosePitch = pitch
         lastPoseRoll = roll
@@ -2157,6 +2249,7 @@ public final class AudioPlayer: ObservableObject {
 
     /// 高级设置页/状态栏用的空间链路摘要。
     public var spatialRenderSummary: String {
+        if previewingExport { return "双耳 WAV · 直通试听" }
         let s = spatialSettings
         guard s.enabled else { return "空间音频关闭 · 立体声直出" }
         let state = isLoading ? "正在准备" : (connectedSpatial ? "空间图已连接" : "待播放")

@@ -175,7 +175,7 @@ public enum AudioPipeline {
             !peakProtection && !normalizationEnabled
         // Keep very long rolling PCM on disk rather than in heap buffers.
         // Short tracks retain the ordinary memory path.
-        let diskBacked = usesWindowedPath && Double(totalFrames) / targetSampleRate >= 120
+        let diskBacked = usesWindowedPath && Double(totalFrames) / targetSampleRate >= 30
         guard let buffer = PreparedPCMAllocator.make(format, frames: AVAudioFrameCount(totalFrames + tailFrames),
                                                      diskBacked: diskBacked),
               buffer.floatChannelData != nil else {
@@ -284,12 +284,12 @@ public enum AudioPipeline {
                 }
             } else { prefix = nil }
             spatialChannels = SpatialPreprocessor.process(stereo:buffer,config:spatial,music:music,
-                work:work,onPrefix:prefix,isCancelled:isCancelled)
+                work:work,onPrefix:prefix,tailFrames:tailFrames,isCancelled:isCancelled)
             if isCancelled() { throw AudioPipelineError.cancelled }
             guard let spatialChannels else { throw AudioPipelineError.conversionFailed("空间预处理失败") }
             if peakProtection {
                 spatialHeadroomGain = SpatialHeadroom.gain(channels: spatialChannels, original: buffer,
-                    ceilingDb: ceilingDb, isCancelled: isCancelled)
+                    ceilingDb: ceilingDb, programFrames:written, isCancelled: isCancelled)
             }
             if isCancelled() { throw AudioPipelineError.cancelled }
         }

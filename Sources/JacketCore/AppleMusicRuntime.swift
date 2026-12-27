@@ -165,7 +165,7 @@ public final class AppleMusicRuntime: ObservableObject {
     private enum Keys {
         static let toolDirectory = "appleMusic.toolPath"
         static let image = "appleMusic.wrapperImage"
-        static let containerName = "appleMusic.containerName"
+        static let containerName = "appleMusic.privateContainer"
         static let autoStop = "appleMusic.autoStopAfterQueue"
         static let stopOnQuit = "appleMusic.stopOnQuit"
         static let remember = "appleMusic.rememberPassword"
@@ -174,7 +174,18 @@ public final class AppleMusicRuntime: ObservableObject {
 
     private static let repository = "https://github.com/zhaarey/apple-music-downloader.git"
     private static let defaultToolDirectory = "~/apple-music-downloader"
-    private static let defaultImage = "ghcr-pull.ygxz.in/itouakirai/wrapper:arm"
+    private static let sourceRevision = "792a43514e8d37fc360fdeb33529fde342ed1e95"
+    private static let defaultImage = "ghcr.io/itouakirai/wrapper@sha256:c360064203d6f2ed1d2c04972bbe72dd0b8ba9e41cc952a4be14d132173bf884"
+    private var containerData: URL { runtimeDirectory.appendingPathComponent("ContainerData",isDirectory:true) }
+    private func preparePrivateMount() -> Bool {
+        guard imageReference.range(of:#"^[a-zA-Z0-9][a-zA-Z0-9./_:-]*@sha256:[a-f0-9]{64}$"#,options:.regularExpression) != nil else { return false }
+        do {
+            try fileManager.createDirectory(at:containerData,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            guard try containerData.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true else { return false }
+            try fileManager.setAttributes([.posixPermissions:0o700],ofItemAtPath:containerData.path)
+            return true
+        } catch { return false }
+    }
 
     private let defaults: UserDefaults
     private let fileManager = FileManager.default
@@ -192,9 +203,9 @@ public final class AppleMusicRuntime: ObservableObject {
     private var runtimeDirectory: URL {
         applicationSupport.appendingPathComponent(JacketAppVariant.applicationSupportName, isDirectory: true)
     }
-    private var twoFactorFile: URL { home.appendingPathComponent("2fa.txt") }
+    private var twoFactorFile: URL { containerData.appendingPathComponent("2fa.txt") }
     private var androidDataDirectory: URL {
-        home.appendingPathComponent("data/com.apple.android.music", isDirectory: true)
+        containerData.appendingPathComponent("data/com.apple.android.music", isDirectory: true)
     }
 
     // MARK: Init
@@ -202,8 +213,9 @@ public final class AppleMusicRuntime: ObservableObject {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         toolDirectoryPath = defaults.string(forKey: Keys.toolDirectory) ?? Self.defaultToolDirectory
-        imageReference = defaults.string(forKey: Keys.image) ?? Self.defaultImage
-        containerName = defaults.string(forKey: Keys.containerName) ?? "am-wrapper"
+        let stored = defaults.string(forKey: Keys.image)
+        imageReference = stored == "ghcr-pull.ygxz.in/itouakirai/wrapper:arm" ? Self.defaultImage : stored ?? Self.defaultImage
+        containerName = defaults.string(forKey: Keys.containerName) ?? "jacket-private-v1"
         autoStopAfterQueue = defaults.object(forKey: Keys.autoStop) as? Bool ?? true
         stopOnQuit = defaults.object(forKey: Keys.stopOnQuit) as? Bool ?? true
         rememberPassword = defaults.object(forKey: Keys.remember) as? Bool ?? true
@@ -322,6 +334,7 @@ public final class AppleMusicRuntime: ObservableObject {
             return
         }
         guard !isPreparing else { return }
+        guard preparePrivateMount() else { fail("请确认镜像使用 @sha256 摘要并检查专用目录权限。"); return }
         isPreparing = true
         lastError = nil
         stage = .preparing
@@ -427,9 +440,10 @@ public final class AppleMusicRuntime: ObservableObject {
     }
 
     /// Apple ID sign-in. The password reaches the wrapper through a 0600 env
-    /// file (never as an argument), and the 2FA code through `~/2fa.txt`, which
+    /// file (never as an argument), and the 2FA code through `ContainerData/2fa.txt`, which
     /// is exactly the channel the wrapper documents.
     public func signIn(email: String, password: String, remember: Bool) async {
+        guard preparePrivateMount(), !email.contains(where: \.isNewline), !password.contains(where: \.isNewline) else { loginError = "请检查固定镜像、专用目录与登录信息。"; return }
         let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !email.isEmpty, !password.isEmpty else {
             loginError = "请输入 Apple ID 和密码"
@@ -460,7 +474,7 @@ public final class AppleMusicRuntime: ObservableObject {
         }
 
         // The long-running wrapper and the login container share the mounted
-        // home; stopping the former avoids two processes touching the same
+        // session directory; stopping the former avoids two processes touching the same
         // Apple Music session.
         if containerRunning {
             _ = await run(container, ["stop", containerName], timeout: 60)
@@ -484,13 +498,13 @@ public final class AppleMusicRuntime: ObservableObject {
             redactions = []
         }
 
-        let scriptPath = "/app/rootfs/data/" + scriptURL.path.replacingOccurrences(of: home.path + "/", with: "")
+        let scriptPath = "/app/rootfs/data/" + scriptURL.lastPathComponent
         let arguments = [
             "run", "--rm",
             "--name", "\(containerName)-login",
             "--platform", "linux/arm64",
             "--env-file", envURL.path,
-            "-v", "\(home.path):/app/rootfs/data",
+            "-v", "\(containerData.path):/app/rootfs/data",
             "--entrypoint", "bash",
             imageReference,
             scriptPath
@@ -686,10 +700,12 @@ public final class AppleMusicRuntime: ObservableObject {
         append("git clone \(Self.repository)")
         let result = await run(
             git,
-            ["clone", "--depth", "1", Self.repository, toolDirectory.path],
+            ["clone", "--no-checkout", Self.repository, toolDirectory.path],
             timeout: 600
         )
-        return result.status == 0 && isToolInstalled
+        guard result.status == 0 else { return false }
+        let checkout = await run(git, ["checkout","--detach",Self.sourceRevision], cwd:toolDirectory, timeout:120)
+        return checkout.status == 0 && isToolInstalled
     }
 
     private func buildDownloaderIfNeeded() async -> Bool {
@@ -821,9 +837,9 @@ public final class AppleMusicRuntime: ObservableObject {
                 "create",
                 "--name", containerName,
                 "--platform", "linux/arm64",
-                "-v", "\(home.path):/app/rootfs/data",
-                "-p", "\(toolConfig.decryptPort):10020",
-                "-p", "\(toolConfig.manifestPort):\(toolConfig.manifestPort)",
+                "-v", "\(containerData.path):/app/rootfs/data",
+                "-p", "127.0.0.1:\(toolConfig.decryptPort):10020",
+                "-p", "127.0.0.1:\(toolConfig.manifestPort):\(toolConfig.manifestPort)",
                 "-e", "args=-M \(toolConfig.manifestPort) -H 0.0.0.0",
                 imageReference
             ]
@@ -931,7 +947,7 @@ public final class AppleMusicRuntime: ObservableObject {
 
     private func writeLoginScript() -> URL {
         try? fileManager.createDirectory(at: runtimeDirectory, withIntermediateDirectories: true)
-        let url = runtimeDirectory.appendingPathComponent("login.sh")
+        let url = containerData.appendingPathComponent("login.sh")
         let script = """
         #!/bin/bash
         cd /app || exit 1
@@ -1075,6 +1091,9 @@ public final class AppleMusicRuntime: ObservableObject {
         for secret in redactions where !secret.isEmpty {
             line = line.replacingOccurrences(of: secret, with: "••••••")
         }
+        line = line.replacingOccurrences(of:home.path,with:"~")
+            .replacingOccurrences(of:#"(?i)(authorization|cookie|token|password|am_pass)\s*[:=].*"#,
+                                  with:"[已隐藏]",options:.regularExpression)
         if log.last == line { return }
         log.append(String(line.prefix(600)))
         if log.count > 500 { log.removeFirst(log.count - 500) }

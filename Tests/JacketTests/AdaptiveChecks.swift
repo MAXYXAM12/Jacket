@@ -230,7 +230,8 @@ func checkAdaptiveFingerprint() throws {
 }
 
 func profileFirstBlock() async throws {
-    let rate = 44100.0
+    let m5 = CommandLine.arguments.contains("--m5")
+    let rate = m5 ? 48000.0 : 44100.0
     let outputRate = CommandLine.arguments.contains("--double-rate") ? 2*rate : rate
     let duration = Double(ProcessInfo.processInfo.environment["JACKET_BENCH_SECONDS"] ?? "") ?? 180
     let url = try makeTestFile(rate:rate,seconds:duration)
@@ -240,22 +241,25 @@ func profileFirstBlock() async throws {
     s.next.midSend = 0.9; s.next.ambient = .diffuse
     s.next.adaptiveRoom = true; s.next.room = .rays; s.next.backend = .hrtfHQ
     s.erPreset = .cathedral
+    if m5 {
+        s = try ListeningPreset.imported(Data(contentsOf:URL(fileURLWithPath:"Experiments/014/Presets/M5.json")),existing:[]).spatial
+    }
     s.streamingAnalysis = CommandLine.arguments.contains("--streaming")
     let plan = PlaybackPlan(s,peakProtection:false)
-    try expect(plan.canAppend,"progressive plan")
+    try expect(m5 || plan.canAppend,"progressive plan")
     for run in 1...2 {
         let started = ProcessInfo.processInfo.systemUptime
         func time() -> Double { ProcessInfo.processInfo.systemUptime-started }
         var end = 0, markers = 0
-        let work = PreparationWork(expectsMusic:true,prefix:{ audio, n in
+        let work = PreparationWork(expectsMusic:s.next.understand,prefix:plan.canAppend ? { audio, n in
             if end == 0 {
                 print(String(format:"run %d first %.3f s · %.2f s PCM",run,time(),Double(n)/outputRate))
                 fflush(stdout)
             }
             precondition(n > end && n < audio.buffer.frameLength)
             end = n; markers += 1
-        })
-        let job = Task.detached(priority:.userInitiated) { work.supply(await AppleWorker.guidance(url)) }
+        } : nil)
+        let job = s.next.understand ? Task.detached(priority:.userInitiated) { work.supply(await AppleWorker.guidance(url)) } : nil
         let result = try await withCheckedThrowingContinuation { (continuation:CheckedContinuation<PreparedAudio,Error>) in
             DispatchQueue.global(qos:.userInitiated).async {
                 continuation.resume(with:Result {
@@ -266,7 +270,7 @@ func profileFirstBlock() async throws {
             }
         }
         let complete = time()
-        await job.value
+        await job?.value
         try expect(result.buffer.frameLength == Int(duration*rate)*Int(outputRate/rate),"invalid total frames")
         if markers == 0 { print(String(format:"run %d first %.3f s · whole track",run,time())) }
         print(String(format:"run %d all %.3f s · %d prefixes",run,complete,markers),work.status)

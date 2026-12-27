@@ -1,24 +1,38 @@
-name: Verify and publish Jacket 0.14.1
+name: Publish Jacket
 
 on:
   push:
-    branches: [main, release/0.14.1]
-    paths: ['Sources/**', 'Tests/**', 'Scripts/**', 'Resources/Info.plist', 'Docs/Release-0.14.1.md', '.github/workflows/publish-0.14.1.yml']
+    branches: ['release/[0-9]*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 concurrency:
-  group: jacket-v0.14.1-${{ github.ref }}
+  group: jacket-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   package:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check release identity
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "release/$version"
+          test -f "Docs/Release-$version.md"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Build and verify Apple Silicon DMG
         shell: bash
         run: |
@@ -26,36 +40,31 @@ jobs:
           xcodebuild -version
           swift --version
           test "$(uname -m)" = arm64
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" = 0.14.1
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" = 68
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Resources/Info.plist)" = app.jacket.audio
           test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 26
           bash Scripts/check-portable-development.sh
-          zsh Scripts/package.sh --dmg
+          zsh Scripts/package.sh --dmg | tee "$RUNNER_TEMP/package.log"
+          grep -Fq 'PASS Apple WAV graph' "$RUNNER_TEMP/package.log"
           bin="$(swift build --disable-sandbox -c release -debug-info-format none --show-bin-path)"
           for suite in --render-14 --diffusion --directional-room --lcr --refinement --separation --adaptive-dsp --stream-tests; do
             "$bin/JacketChecks" "$suite" Jacket-F-Focus.json
           done
-          zip -qj dist/Jacket-0.14.1-M0-M7.zip Experiments/014/Presets/M[0-7].json
-          zip -qj dist/Jacket-0.14.1-N6-N7.zip Experiments/015b/Presets/N[67].json
-          unzip -t dist/Jacket-0.14.1-M0-M7.zip
-          unzip -t dist/Jacket-0.14.1-N6-N7.zip
-          (cd dist && shasum -a 256 -c Jacket-0.14.1.dmg.sha256)
-          cp Docs/Release-0.14.1.md dist/release-notes.md
+          zip -qj "dist/Jacket-$VERSION-Presets.zip" Experiments/014/Presets/M[0-7].json Experiments/015b/Presets/N[67].json Experiments/015/Presets/*.json Experiments/015/README.md
+          unzip -t "dist/Jacket-$VERSION-Presets.zip"
+          (cd dist && shasum -a 256 -c "Jacket-$VERSION.dmg.sha256")
+          cp "Docs/Release-$VERSION.md" dist/release-notes.md
       - uses: actions/upload-artifact@v4
         with:
-          name: Jacket-0.14.1-release
+          name: Jacket-release
           if-no-files-found: error
           retention-days: 3
           path: |
-            dist/Jacket-0.14.1.dmg
-            dist/Jacket-0.14.1.dmg.sha256
-            dist/Jacket-0.14.1-M0-M7.zip
-            dist/Jacket-0.14.1-N6-N7.zip
+            dist/Jacket-*.dmg
+            dist/Jacket-*.dmg.sha256
+            dist/Jacket-*-Presets.zip
             dist/release-notes.md
 
   release:
-    if: github.ref == 'refs/heads/main'
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -64,18 +73,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Jacket-0.14.1-release
+          name: Jacket-release
           path: dist
       - name: Verify draft assets and publish
         shell: bash
         env:
+          VERSION: ${{ needs.package.outputs.version }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=v0.14.1
-          dmg=Jacket-0.14.1.dmg
-          files=("$dmg" "$dmg.sha256" Jacket-0.14.1-M0-M7.zip Jacket-0.14.1-N6-N7.zip)
+          tag="v$VERSION"
+          dmg="Jacket-$VERSION.dmg"
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          files=("$dmg" "$dmg.sha256" "Jacket-$VERSION-Presets.zip")
           (cd dist && sha256sum -c "$dmg.sha256")
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; refusing to overwrite it." >&2
@@ -84,7 +95,7 @@ jobs:
           paths=()
           for file in "${files[@]}"; do paths+=("dist/$file"); done
           gh release create "$tag" "${paths[@]}" --target "$GITHUB_SHA" \
-            --title "Jacket 0.14.1" --notes-file dist/release-notes.md --draft
+            --title "Jacket $VERSION" --notes-file dist/release-notes.md --draft
           for file in "${files[@]}"; do
             gh release download "$tag" --pattern "$file" --dir verified
             cmp "dist/$file" "verified/$file"

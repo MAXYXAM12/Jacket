@@ -9,7 +9,7 @@ enum OfflineHRIRPlayback {
 
     static func render(_ audio: PreparedAudio, dataset: ReferenceBinauralDataset,
                        headphone: ReferenceBinauralDataset.HeadphoneProfile? = nil,
-                       settings: SpatialSettings, cancelled: () -> Bool) throws -> PreparedAudio {
+                       settings: SpatialSettings, protect: Bool = true, cancelled: () -> Bool) throws -> PreparedAudio {
         let format = audio.buffer.format
         guard abs(dataset.sampleRate - format.sampleRate) < 0.5 else {
             throw AudioPipelineError.conversionFailed("HRIR 采样率与输出不匹配")
@@ -57,7 +57,7 @@ enum OfflineHRIRPlayback {
                 destination[1][start + j] = Float(b)
             }
         }
-        if peak > 1 {
+        if protect && peak > 1 {
             let gain = Float(1 / peak)
             for i in 0..<lengthWithTail {
                 if i % 4096 == 0 && cancelled() { throw AudioPipelineError.cancelled }

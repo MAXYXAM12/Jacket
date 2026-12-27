@@ -1,9 +1,23 @@
+import Darwin
 import AVFAudio
 import Foundation
 
 /// Opted into by the long, windowed preparation path only. Each plane stays
 /// in one planar mapping, keeping compatibility with prepared-buffer views.
 public enum PreparedPCMAllocator {
+    static func cool(_ buffer: AVAudioPCMBuffer, from: Int, to: Int) {
+        guard from >= 0, to <= Int(buffer.frameLength), let data = buffer.floatChannelData else { return }
+        let page = Int(getpagesize())
+        for c in 0..<Int(buffer.format.channelCount) {
+            let base = Int(bitPattern:data[c])
+            let lo = (base + 4*from + page - 1) / page * page
+            let hi = (base + 4*to) / page * page
+            if hi > lo, let address = UnsafeMutableRawPointer(bitPattern:lo) {
+                _ = madvise(address,hi-lo,MADV_DONTNEED)
+            }
+        }
+    }
+
     public static func make(_ format: AVAudioFormat, frames: AVAudioFrameCount,
                      diskBacked: Bool = false) -> AVAudioPCMBuffer? {
         guard diskBacked else { return AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) }

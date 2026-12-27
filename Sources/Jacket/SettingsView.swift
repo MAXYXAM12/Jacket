@@ -583,6 +583,7 @@ struct BasicSettingsView: View {
                 Label(player.preparationStage, systemImage:"waveform")
                 if player.preparedFraction > 0 { ProgressView(value:player.preparedFraction) }
             }
+            Text(player.appliedPathDetails).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
             LabeledContent("首批可播放",value:player.firstReadyMs.map { String(format:"%.2f 秒",$0/1000) } ?? "—")
             LabeledContent("整曲准备完成",value:player.lastPreparationMs.map { String(format:"%.2f 秒",$0/1000) } ?? "—")
             if !player.guidanceStatus.isEmpty { Text(player.guidanceStatus).font(.caption) }
@@ -594,15 +595,16 @@ struct BasicSettingsView: View {
     }
 
     private var pipelineDescription: String {
+        if player.previewingExport { return "已渲染 WAV → 同率 Float32 → 输出" }
         if player.usesDirectFloatPath {
             return "解码 → Float32 → 32-bit Float 输出"
         }
-        var parts = ["解码 → Float64"]
+        var parts = ["解码 Float32"]
         if player.upsamplingEnabled {
             let ratio = player.fixed96Active ? "96 kHz" : "\(player.effectiveUpsamplingFactor)×"
             parts.append(ratio + " " + (usesAppleSRC ? player.srcMode.title : (spec.interpolation == .polyphaseSinc ? "多相 FIR" : spec.interpolation.rawValue)))
         }
-        if player.normalizationEnabled { parts.append("响度归一化") }
+        if player.normalizationEnabled { parts.append("仅向下归一化") }
         if player.peakProtection && player.canUsePeakHeadroom { parts.append("输出余量") }
         parts.append("Float32")
         if player.spatialSettings.enabled {

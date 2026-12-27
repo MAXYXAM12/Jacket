@@ -18,6 +18,7 @@ struct SpatialSettingsView: View {
     @ViewState private var showTrackingDetails = false
     @ViewState private var measuring = false
     @ViewState private var measurements = ""
+    @ViewState private var audit: SpatialAudit?
     @ViewState private var confirmReset = false
 
     private enum ListeningPose: String, CaseIterable, Identifiable {
@@ -360,6 +361,50 @@ struct SpatialSettingsView: View {
             LabeledContent("个性化空间音频", value: AppleCapabilities.profile
                 ? "已签名授权，由系统根据个人配置应用" : "当前签名无权限，使用通用渲染")
             DisclosureGroup("双耳测量与诊断",isExpanded:$showDiagnostics) {
+            if draft.layout == .adaptive && draft.adaptiveAmbientBlend > 0 {
+                HStack {
+                    Button("分析 P/A 与房间发送") {
+                        let snapshot = draft
+                        measuring = true
+                        Task {
+                            let report = await Task.detached(priority:.utility) { try? SpatialAudit.run(snapshot) }.value
+                            audit = report
+                            measuring = false
+                            if report == nil { actionMessage = "分析未完成" }
+                        }
+                    }.disabled(measuring)
+                    if let audit {
+                        Button("导出诊断 JSON") {
+                            let panel = NSSavePanel()
+                            panel.allowedContentTypes = [.json]
+                            panel.nameFieldStringValue = "Jacket-Signal-Report.json"
+                            if panel.runModal() == .OK, let url = panel.url {
+                                do {
+                                    let encoder = JSONEncoder()
+                                    encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
+                                    try encoder.encode(audit).write(to:url,options:.atomic)
+                                } catch { actionMessage = error.localizedDescription }
+                            }
+                        }
+                    }
+                }
+                Text("使用合成信号和当前草稿，记录双耳渲染前的各级能量，不读取曲库。").font(.caption).foregroundStyle(.secondary)
+                if let audit {
+                    Text(audit.path).font(.caption)
+                    if audit.residualRetention.contains(where:{ $0 != nil }) {
+                        Text("置信保护后保留的候选环境能量").font(.caption)
+                        ForEach(0..<3,id:\.self) { i in
+                            if let fraction = audit.residualRetention[i] {
+                                HStack {
+                                    Text("\(audit.bandsHz[i])–\(audit.bandsHz[i+1]) Hz").frame(width:100,alignment:.leading)
+                                    ProgressView(value:fraction)
+                                    Text(fraction,format:.percent.precision(.fractionLength(1))).monospacedDigit()
+                                }.font(.caption)
+                            }
+                        }
+                    }
+                }
+            }
             HStack {
                 Button("离线测量 Apple 双耳输出") {
                     measuring = true

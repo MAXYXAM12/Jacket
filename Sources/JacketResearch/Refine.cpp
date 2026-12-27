@@ -31,6 +31,10 @@ void jacketAllocateCenter(float *left,float *right,float *candidate,int n,double
 }
 int jacketRefineWindowLCR(const float *l,const float *r,const float *pl,const float *pr,
                        float *al,float *ar,int n,double rate,int stabilizeCenter,double focus,double transientProtection,int useNMF,int useWPE,int protectSustains,float *candidate) {
+ return jacketRefineWindowProbe(l,r,pl,pr,al,ar,n,rate,stabilizeCenter,focus,transientProtection,useNMF,useWPE,protectSustains,candidate,nullptr);
+}
+int jacketRefineWindowProbe(const float *l,const float *r,const float *pl,const float *pr,
+                       float *al,float *ar,int n,double rate,int stabilizeCenter,double focus,double transientProtection,int useNMF,int useWPE,int protectSustains,float *candidate,float *stages) {
  if(candidate && !useNMF) return 0;
  if(!l||!r||!pl||!pr||!al||!ar||n<=0||n>524288||!(rate>0)||!isfinite(rate)) return 0;
  // The Swift playback paths bypass this call altogether when both stages are off.
@@ -41,6 +45,6 @@ int jacketRefineWindowLCR(const float *l,const float *r,const float *pl,const fl
    }
    return 1;
  }
- try { return (rate>65000?doubleRate::process:standardRate::process)(l,r,pl,pr,al,ar,n,stabilizeCenter,rate,focus,transientProtection,useNMF!=0,useWPE!=0,protectSustains!=0,candidate); }
+ try { return (rate>65000?doubleRate::process:standardRate::process)(l,r,pl,pr,al,ar,n,stabilizeCenter,rate,focus,transientProtection,useNMF!=0,useWPE!=0,protectSustains!=0,candidate,stages); }
  catch (...) {return 0;}
 }

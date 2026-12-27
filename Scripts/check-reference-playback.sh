@@ -7,7 +7,7 @@ extra=()
 if [[ -n ${SWIFT_CLANG_INCLUDE:-} ]]; then
   extra=(-Xcc -isystem -Xcc "$SWIFT_CLANG_INCLUDE")
 fi
-"${SWIFTC:-swiftc}" -module-cache-path "$tmp/cache" "${extra[@]}" -O \
+"${SWIFTC:-swiftc}" -module-cache-path "$tmp/cache" ${extra[@]+"${extra[@]}"} -O \
     Sources/JacketCore/{BinauralConvolver,SOFAHRIRReference,DecodedSOFAHRIR,ReferenceBinauralDataset,OfflineHRIRRenderer,PartitionedFFTConvolver,BinauralRoomKernelReference,HeadphoneCompensationReference}.swift \
     Tests/Portable/ReferenceBinauralChecks.swift -o "$tmp/check"
 "$tmp/check"

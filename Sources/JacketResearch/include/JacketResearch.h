@@ -13,6 +13,10 @@ int jacketRefineWindow(const float *left, const float *right, const float *seedL
     double focus, double transientProtection, int useNMF, int useWPE, int protectSustains);
 // Same ambient result as jacketRefineWindow. The optional mono candidate is
 // unscaled and must travel through the same crossfade as the residual.
+// Optional planar foreground snapshots [post-EM L,R, post-WPE L,R], 4*length floats.
+int jacketRefineWindowProbe(const float *left, const float *right, const float *seedL,
+    const float *seedR, float *residualL, float *residualR, int length, double rate, int stabilizeCenter,
+    double focus, double transientProtection, int useNMF, int useWPE, int protectSustains, float *candidate, float *stages);
 int jacketRefineWindowLCR(const float *left, const float *right, const float *seedL,
     const float *seedR, float *residualL, float *residualR, int length, double rate, int stabilizeCenter,
     double focus, double transientProtection, int useNMF, int useWPE, int protectSustains, float *candidate);

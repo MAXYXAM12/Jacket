@@ -10,21 +10,14 @@ struct ArtistPageView: View {
     let openAlbum: (AlbumGroup) -> Void
     let showTrack: (Track) -> Void
 
-    private var tracks: [Track] {
-        artistGroup(named: artist.name, in: library.tracks)?.tracks ?? []
-    }
-
-    private var albumCount: Int {
-        Set(tracks.map(\.albumGroupingKey)).count
-    }
-
     var body: some View {
+        let tracks = artistGroup(named: artist.name, in: library.tracks)?.tracks ?? []
         VStack(spacing: 0) {
             topBar
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    artistHeader
-                    trackTable
+                    artistHeader(tracks)
+                    trackTable(tracks)
                 }
                 .padding(.horizontal, 30)
                 .padding(.bottom, 160)
@@ -48,8 +41,9 @@ struct ArtistPageView: View {
         .padding(.bottom, 4)
     }
 
-    private var artistHeader: some View {
-        HStack(alignment: .bottom, spacing: 24) {
+    private func artistHeader(_ tracks: [Track]) -> some View {
+        let albumCount = Set(tracks.map(\.albumGroupingKey)).count
+        return HStack(alignment: .bottom, spacing: 24) {
             ArtworkView(data: artist.artworkData, title: artist.name, cornerRadius: 20)
                 .frame(width: 190, height: 190)
                 .shadow(color: .black.opacity(0.35), radius: 26, y: 12)
@@ -82,8 +76,8 @@ struct ArtistPageView: View {
         }
     }
 
-    private var trackTable: some View {
-        VStack(spacing: 2) {
+    private func trackTable(_ tracks: [Track]) -> some View {
+        LazyVStack(spacing: 2) {
             HStack(spacing: 12) {
                 Text("#").frame(width: 30, alignment: .leading)
                 Text("曲名").frame(maxWidth: .infinity, alignment: .leading)
@@ -99,7 +93,8 @@ struct ArtistPageView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 4)
 
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            ForEach(tracks.indices, id: \.self) { index in
+                let track = tracks[index]
                 ArtistTrackRow(
                     track: track,
                     number: index + 1,
@@ -115,7 +110,6 @@ struct ArtistPageView: View {
     private func openAlbumGroup(for track: Track) {
         let album = makeAlbums(from: library.tracks)
             .first(where: { $0.id == track.albumGroupingKey })
-            ?? makeAlbums(from: tracks).first(where: { $0.id == track.albumGroupingKey })
         if let album {
             openAlbum(album)
         }

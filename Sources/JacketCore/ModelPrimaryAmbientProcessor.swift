@@ -22,6 +22,7 @@ public final class ModelPrimaryAmbientProcessor {
     private let focus: Double
     private let multiResolution: Bool
     private let covarianceStrength: Double
+    var auditEvidence: SpatialAudit.Evidence?
     private let confidenceProtection: Bool
     private let stabilizeCenter: Bool
     private let statisticalShrinkage: Double
@@ -207,7 +208,7 @@ public final class ModelPrimaryAmbientProcessor {
         guard let shapes = estimateAmbient(left:left,right:right,count:frameCount,cancelled:isCancelled) else { return false }
         // Learn the prior once. Each lane reads the same global STFT grid,
         // including neighboring frames, and owns a disjoint output range.
-        let lanes = min(parallel ? 12 : 1, max(1, ProcessInfo.processInfo.activeProcessorCount-2),
+        let lanes = min(parallel && auditEvidence == nil ? 12 : 1, max(1, ProcessInfo.processInfo.activeProcessorCount-2),
                         max(1, frameCount/(h*160)))
         let stride = ((frameCount+h*lanes-1)/(h*lanes))*h
         let failed = PrepareCancellation()
@@ -218,6 +219,7 @@ public final class ModelPrimaryAmbientProcessor {
                 transientProtection:self.transientProtection,bassProtection:self.bassProtection,
                 ambientLearning:self.ambientLearning,imagePreservation:self.imagePreservation,
                 focus:self.focus, statisticalShrinkage:self.statisticalShrinkage,stabilizeCenter:self.stabilizeCenter, multiResolution:self.multiResolution,covarianceStrength:self.covarianceStrength, confidenceProtection:self.confidenceProtection)
+            worker?.auditEvidence = self.auditEvidence
             guard let worker, worker.render(left:left,right:right,primaryLeft:primaryLeft,
                 primaryRight:primaryRight,ambientLeft:ambientLeft,ambientRight:ambientRight,
                 frameCount:frameCount, shapes:shapes, span:start..<end,
@@ -332,6 +334,7 @@ public final class ModelPrimaryAmbientProcessor {
                     let send = PrimaryAmbientConfidence.residualSend(hz:frequency,long:long,short:short,
                         lower:neighbor(max(0,k-1)),upper:neighbor(min(bins-1,k+1)),onset:attack,
                         foregroundConfidence:confidence)
+                    auditEvidence?.add(frequency,SIMD4(frame.lr[k],frame.li[k],frame.rr[k],frame.ri[k])-protected,send)
                     protected = PrimaryAmbientConfidence.preserve(
                         input:SIMD4(frame.lr[k],frame.li[k],frame.rr[k],frame.ri[k]),primary:protected,send:send)
                 }

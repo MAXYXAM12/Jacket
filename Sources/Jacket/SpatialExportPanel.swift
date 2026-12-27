@@ -14,18 +14,34 @@ import UniformTypeIdentifiers
     @Published private(set) var title: String?
     @Published private(set) var fraction: Double?
     @Published private(set) var cancelling = false
+    weak var playback: AudioPlayer?
     private var job: Task<Void,Never>?
     private var selectingDestination = false
 
     func choose(track:Track,player:AudioPlayer) {
         guard job == nil, !selectingDestination else { return }
+        playback = player
         let settings: SpatialExportSettings
-        do { settings = try player.spatialExportSettings() }
+        var solo = false
+        if player.spatialSettings.layout == .adaptive && player.primaryAmbientAudition != .combined {
+            let choice = NSAlert()
+            choice.messageText = "选择导出内容"
+            choice.informativeText = "当前正在独听。默认导出完整混音。"
+            choice.addButton(withTitle:"完整混音")
+            choice.addButton(withTitle:"仅导出" + player.primaryAmbientAudition.title)
+            choice.addButton(withTitle:"取消")
+            switch choice.runModal() {
+            case .alertFirstButtonReturn: break
+            case .alertSecondButtonReturn: solo = true
+            default: return
+            }
+        }
+        do { settings = try player.spatialExportSettings(for:track,solo:solo) }
         catch { outcome = Outcome(message:error.localizedDescription,url:nil); return }
 
         let panel = NSSavePanel()
         panel.title = "导出空间音频"
-        panel.message = "双耳立体声 · 32 位浮点 WAV · 固定头位 · 不含系统或播放音量"
+        panel.message = settings.summary + "\n重新播放导出的文件时，请关闭空间处理以避免重复渲染。"
         panel.allowedContentTypes = [.wav]
         panel.allowsOtherFileTypes = false
         panel.canCreateDirectories = true
@@ -61,7 +77,7 @@ import UniformTypeIdentifiers
                 }
                 let info = String(format:"%.4g kHz · 双耳立体声 · 32-bit Float WAV",result.sampleRate/1000)
                 let peak = result.samplePeak > 1 ? "\n样本峰值超过 0 dBFS；浮点文件保留超量程数据，转整数或播放前建议衰减。" : ""
-                self.outcome = Outcome(message:destination.lastPathComponent+"\n"+info+peak,url:destination)
+                self.outcome = Outcome(message:destination.lastPathComponent+"\n"+info+peak+"\n试听时请关闭 Jacket 和系统空间化。",url:destination)
             } catch {
                 if !Task.isCancelled {
                     self.outcome = Outcome(message:error.localizedDescription,url:nil)
@@ -96,16 +112,14 @@ struct SpatialExportPresentation: ViewModifier {
                     .accessibilityElement(children:.contain)
                 }
             }
-            .alert(item:$controller.outcome) { outcome in
+            .alert(controller.outcome?.url == nil ? "无法导出空间音频" : "已导出空间音频",
+                   isPresented:Binding(get:{ controller.outcome != nil },set:{ if !$0 { controller.outcome = nil } }),
+                   presenting:controller.outcome) { outcome in
                 if let url = outcome.url {
-                    Alert(title:Text("已导出空间音频"),message:Text(outcome.message),
-                          primaryButton:.default(Text("在 Finder 中显示")) {
-                              NSWorkspace.shared.activateFileViewerSelecting([url])
-                          },secondaryButton:.cancel(Text("关闭")))
-                } else {
-                    Alert(title:Text("无法导出空间音频"),message:Text(outcome.message),
-                          dismissButton:.default(Text("好")))
+                    Button("直通试听并替换队列") { controller.playback?.auditionExport(url) }
+                    Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 }
-            }
+                Button("关闭",role:.cancel) {}
+            } message: { outcome in Text(outcome.message) }
     }
 }

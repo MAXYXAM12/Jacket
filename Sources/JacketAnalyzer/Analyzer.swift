@@ -9,7 +9,9 @@ enum Analyzer {
         let args = CommandLine.arguments
         guard let mode = args.dropFirst().first else { exit(64) }
         let file = URL(fileURLWithPath:args.last!)
-        if mode == "music", args.count == 4 {
+        if mode == "export", args.count == 4 {
+            try await SpatialWAVExport.worker(source:URL(fileURLWithPath:args[2]),partial:file)
+        } else if mode == "music", args.count == 4 {
             let music = await MusicGuidance.analyze(URL(fileURLWithPath:args[2]))
             try JSONEncoder().encode(music).write(to:file,options:.atomic)
         } else if mode == "room", args.count == 5,

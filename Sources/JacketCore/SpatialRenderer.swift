@@ -125,7 +125,6 @@ public final class SpatialRenderer {
         }
 
         environment.outputType = .headphones
-        environment.renderingAlgorithm = .HRTFHQ
         if #available(macOS 15.0, *) {
             environment.isListenerHeadTrackingEnabled = false
         }
@@ -326,6 +325,7 @@ public final class SpatialRenderer {
         bedPlayer.reverbBlend = connectedLayout == .ambienceBed ? send : 0
     }
 
+    private(set) var mirrorAttenuationDb = 0.0
     private var headroomGain: Float = 1
 
     /// Conservative static pre-render headroom; not a final-output limiter.
@@ -341,6 +341,7 @@ public final class SpatialRenderer {
         let stereoRays = rays.reduce(0.0) { $0 + ($1.side < 2 ? $1.path.gain * rayGain : 0) }
         let centerRays = rays.reduce(0.0) { $0 + ($1.side == 2 ? $1.path.gain * rayGain : 0) }
         let extra = max(stereoRays, sqrt(2.0) * centerRays)
+        mirrorAttenuationDb = -20 * log10(1 + extra)
         let gain = volume * headroomGain / Float(1 + extra)
         environment?.outputVolume = gain
         phase?.setGain(gain)

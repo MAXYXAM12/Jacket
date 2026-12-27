@@ -50,23 +50,36 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings �
 
 [Listening guide and measurements (Chinese)](Docs/Spatial14.md) · [M0–M7 presets](Experiments/014/Presets)
 
-### Local playback signal path
+### Signal path
 
 ```mermaid
 flowchart TD
-    A["Decode and optionally upsample"] --> B{"Playback mode"}
-    B --> C["Stereo or crossfeed"]
-    B --> D["Virtual speakers, M/S or stereo bed"]
-    B --> E["Adaptive P/A decomposition"]
-    E --> F["Front pair or L/C/R, separate ambience"]
-    F -->|Front| G["Optional room effects"]
-    D --> G
-    G --> H["Binaural rendering"]
-    F -->|Ambience| H
-    I["Head pose"] -.-> H
-    H --> J["Headphone output"]
+    A["Decode and optional SRC"] --> B{"Mode"}
+    B -->|Off| C["Stereo"]
+    B -->|Crossfeed| D["Crossfeed"]
+    B -->|Speakers or M/S| E["Front sources"]
+    B -->|Bed| H["Binaural renderer"]
+    B -->|Adaptive| F["P/A and optional refinement"]
+    F -->|Primary| E
+    F -->|Recorded ambience| G["Ambience sends"]
+    E --> H
+    E --> I["Optional reflections and late field"]
+    I --> H
+    G --> H
+    H --> J["Headphones or DAC"]
     C --> J
+    D --> J
 ```
+
+Compare confidence protection, send-domain covariance and late-field masking independently. Diagnostics use synthetic signals and can export a JSON report. [Listening matrix](Experiments/015/README.md) · [Measurement scope](Docs/Validation.md)
+
+Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates with tracking and the output limiter off. A measured BRIR supplies its own room.
+
+## Export and audition
+
+Export a local track as stereo Float32 WAV. The full mix is the default. When soloing, you can explicitly choose that stem. Export uses whole-track analysis and fixed orientation, including manual yaw. Dynamic tracking and listening volume are excluded. PHASE is playback only.
+
+Direct audition replaces the current queue and bypasses spatial processing for the exported file. Disable extra spatial processing in other players too. Windowed playback and whole-track analysis can differ.
 
 ## External input
 
@@ -82,11 +95,11 @@ Under Settings → Upsampling & Filters, choose Jacket FIR or a system sample ra
 
 With Jacket FIR, adjust the passband, stopband attenuation and phase, then inspect the impulse response and ringing. The lower-left corner of the sidebar shows the source format and device sample rate separately.
 
-[Filter measurements](Docs/SRC.md) · [Startup benchmarks](Docs/Performance.md) · [P/A model](Docs/PrimaryAmbientModel.md)
+[Filter measurements](Docs/SRC.md) · [Performance and validation](Docs/Validation.md) · [P/A model](Docs/PrimaryAmbientModel.md)
 
 ## Permissions and privacy
 
-Jacket processes camera frames locally in memory without saving or uploading them. Web playback uses the macOS system output; web DSP is suspended until its process scope can be isolated reliably. The optional online music download environment mounts your home directory and uses some external components without pinned versions. Read the [privacy policy](PRIVACY.md) and [security notes](SECURITY.md) before enabling it.
+Jacket processes camera frames locally in memory without saving or uploading them. Web playback uses the macOS system output; web DSP is suspended until its process scope can be isolated reliably. The optional download environment mounts a dedicated session folder. You may need to sign in again. Older containers and data are left intact. Read the [privacy policy](PRIVACY.md) and [security notes](SECURITY.md) before enabling it.
 
 ## Build from source
 

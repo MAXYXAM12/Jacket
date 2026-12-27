@@ -600,12 +600,13 @@ private struct PlaylistPopoverView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(player.playlist.enumerated()), id: \.element.id) { index, track in
+                        ForEach(player.playlist.indices, id: \.self) { index in
+                            let track = player.playlist[index]
                             PlaylistRow(
                                 track: track,
                                 number: index + 1,
-                                isCurrent: player.currentTrack?.id == track.id,
-                                isPlaying: player.currentTrack?.id == track.id && player.isPlaying
+                                isCurrent: player.playlistIndex == index,
+                                isPlaying: player.playlistIndex == index && player.isPlaying
                             )
                         }
                     }

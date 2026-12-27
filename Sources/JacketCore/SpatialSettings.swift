@@ -71,7 +71,7 @@ public enum PrimaryAmbientAlgorithm: String, CaseIterable, Codable, Identifiable
 }
 
 /// Audition only: never serialized, and changing it does not re-render DSP.
-public enum PrimaryAmbientAudition: String, CaseIterable, Identifiable, Sendable {
+public enum PrimaryAmbientAudition: String, CaseIterable, Identifiable, Codable, Sendable {
     case combined, primary, ambient
     public var id: String { rawValue }
     public var title: String {
@@ -374,9 +374,9 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         manualYawDeg = try c.decodeIfPresent(Double.self, forKey: .manualYawDeg) ?? manualYawDeg
         // 旧版高频柔化与高频侧增益合并一次，保持响度且避免重复衰减。
         if !c.contains(.sideHighGainDb) {
-            sideHighGainDb = hfSoftenDb
+            sideHighGainDb = hfSoftenEnabled ? hfSoftenDb : 0
         } else if !c.contains(.sideUpperMidGainDb) {
-            sideHighGainDb += hfSoftenDb
+            sideHighGainDb += hfSoftenEnabled ? hfSoftenDb : 0
         }
         if !c.contains(.lateDampingHz), c.contains(.erToneFrequencyHz) {
             lateDampingHz = erToneFrequencyHz

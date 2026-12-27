@@ -27,6 +27,7 @@ print "Jacket SDK: $linked_sdk (active: $sdk_version)"
 "$bin/JacketChecks" --spatial-dsp
 "$bin/JacketChecks" --pa-ablation
 "$bin/JacketChecks" --sample-rate-matrix
+"$bin/JacketChecks" --integration-15
 "$bin/JacketChecks" --spatial-wav-export
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist

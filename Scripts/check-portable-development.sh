@@ -10,7 +10,7 @@ if [[ -n ${SWIFT_CLANG_INCLUDE:-} ]]; then
   extra=(-Xcc -isystem -Xcc "$SWIFT_CLANG_INCLUDE")
 fi
 check() {
-  "$swiftc" -module-cache-path "$tmp/cache" "${extra[@]}" -O "Sources/JacketCore/$1.swift" "Tests/Portable/$2.swift" -o "$tmp/check"
+  "$swiftc" -module-cache-path "$tmp/cache" ${extra[@]+"${extra[@]}"} -O "Sources/JacketCore/$1.swift" "Tests/Portable/$2.swift" -o "$tmp/check"
   "$tmp/check"
 }
 check OutputRouteTransition OutputRouteChecks

@@ -248,7 +248,7 @@ Track subtractLate(const Track&X,const Track&P,const Track&W,const Track&seed,do
 }
 
 int process(const float *l,const float *r,const float *pl,const float *pr,
-            float *al,float *ar,int n,int stabilizeCenter,double rate,double focus,double transientProtection,bool useNMF,bool useWPE,bool protectSustains,float *candidate) {
+            float *al,float *ar,int n,int stabilizeCenter,double rate,double focus,double transientProtection,bool useNMF,bool useWPE,bool protectSustains,float *candidate,float *stages) {
  Analysis fft(n);
  Track input(n),seed(n);
  for(int i=0;i<n;i++){ input[i]={l[i],r[i]}; seed[i]={pl[i],pr[i]}; }
@@ -266,7 +266,16 @@ int process(const float *l,const float *r,const float *pl,const float *pr,
  } else {
    direct=std::move(p);
  }
+ auto capture=[&](int offset) {
+   const auto samples=fft.istft(direct);
+   for(int j=0;j<n;++j) {
+     stages[offset+j]=float(samples[j].l.real());
+     stages[offset+n+j]=float(samples[j].r.real());
+   }
+ };
+ if(stages && useNMF) capture(0);
  if(useWPE) direct=subtractLate(x,direct,w,useNMF?p:direct,0.4,protectSustains);
+ if(stages && useWPE) capture(2*n);
  if(stabilizeCenter || focus>0) {
    // Use local covariance, not a single sample or a track-wide balance.
    auto ramp=[](double t) { t=min(1.,max(0.,t)); return t*t*(3-2*t); };

@@ -695,7 +695,7 @@ struct DownloadCenterSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("wrapper 镜像")
+                    Text("wrapper 镜像 · 需固定 @sha256 摘要 · 独立会话目录")
                         .font(.system(size: 9))
                         .foregroundStyle(JacketTheme.tertiaryText)
                     TextField("镜像地址", text: $runtime.imageReference)

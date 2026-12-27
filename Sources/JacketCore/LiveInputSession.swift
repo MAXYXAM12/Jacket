@@ -157,6 +157,7 @@ public final class LiveInputSession: ObservableObject {
         var notes=[String]()
         if !config.enabled { config.layout = .crossfeed; notes.append("空间音频关闭：直通") }
         if config.usesPhase { config.next.backend = .hrtfHQ; notes.append("PHASE 暂不支持连续输入，使用 HRTF HQ") }
+        if config.layout == .msThree && config.enabled { notes.append("实时 M/S 使用因果分频，本地使用零相位分频") }
         if config.layout == .adaptive && config.enabled {
             config.primaryAmbientAlgorithm = .covarianceModel
             notes.append("在线协方差 P/A（并非整曲模型）")
@@ -307,8 +308,8 @@ public final class LiveInputSession: ObservableObject {
             var blocks:[(SpatialChannels,AVAudioPCMBuffer)]=[]
             var processingFailed=false
             for _ in 0..<count {
-                guard let pair=ring.read(count:dsp.frames,ratio:ratio) else { break }
-                guard let block=dsp.process(pair.0,pair.1) else { processingFailed=true; break }
+                guard dsp.read(ring,ratio:ratio) else { break }
+                guard let block=dsp.processInput() else { processingFailed=true; break }
                 blocks.append(block)
             }
             DispatchQueue.main.async { [weak self] in

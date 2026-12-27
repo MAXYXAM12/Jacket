@@ -6,7 +6,7 @@ import Foundation
 /// HRTF filter gain, but this is NOT a final-output clipping guarantee.
 public enum SpatialHeadroom {
     public static func gain(channels: SpatialChannels, original: AVAudioPCMBuffer,
-                            ceilingDb: Double, isCancelled: () -> Bool = { false }) -> Float {
+                            ceilingDb: Double, programFrames: Int? = nil, isCancelled: () -> Bool = { false }) -> Float {
         let reserveDb = channels.layout == .crossfeed ? 0.0 : 6.0
         let ceiling = pow(10.0, (ceilingDb - reserveDb) / 20)
         var peakSum = 0.0
@@ -16,7 +16,7 @@ public enum SpatialHeadroom {
             guard let samples = buffer.floatChannelData else { return 0 }
             for ch in 0..<Int(buffer.format.channelCount) {
                 var meter = TruePeakMeter()
-                let frames = Int(buffer.frameLength)
+                let frames = min(Int(buffer.frameLength),programFrames ?? Int.max)
                 for offset in stride(from: 0, to: frames, by: scratch.count) {
                     if isCancelled() { return 0 }
                     let count = min(scratch.count, frames - offset)

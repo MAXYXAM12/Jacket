@@ -40,7 +40,7 @@ enum ResidualRouting {
                        _ l: UnsafePointer<Float>, _ r: UnsafePointer<Float>,
                        _ y: UnsafePointer<UnsafeMutablePointer<Float>>,
                        center: UnsafeMutablePointer<Float>?, frames: Int, rate: Double, stabilizeCenter: Bool, mode: RefinementMode, protectSustains: Bool,
-                       focus: Double, transientProtection: Double, commit: (Range<Int>) -> Bool = { _ in true }, cancelled: () -> Bool) -> Bool {
+                       focus: Double, transientProtection: Double, probe: ((String,Double,Range<Int>,[UnsafePointer<Float>])->Void)? = nil, commit: (Range<Int>) -> Bool = { _ in true }, cancelled: () -> Bool) -> Bool {
         let hop = rate > 65000 ? 1024 : 512
         let length = 384 * hop, overlap = 40 * hop
         // A window needs several complex arrays and temporary LAPACK state.
@@ -52,9 +52,11 @@ enum ResidualRouting {
             var left: [Float]
             var right: [Float]
             var center = [Float]()
+            var stages = [Float]()
             var ok = false
             init(_ n: Int) { left = .init(repeating:0,count:n); right = left }
         }
+        let captureStages = probe != nil
         let slots = (0..<min(lanes, windows)).map { _ in Slot(length) }
         var first = 0
         while first < windows {
@@ -66,11 +68,14 @@ enum ResidualRouting {
                     let offset = base+index*step, n = min(length,frames-offset)
                     let slot = slots[index]
                     if center != nil && slot.center.count < n { slot.center = .init(repeating:0,count:n) }
-                    slot.ok = slot.center.withUnsafeMutableBufferPointer { buf in
-                      jacketRefineWindowLCR(x[0]+offset,x[1]+offset,l+offset,r+offset,
+                    if captureStages && slot.stages.count < n*4 { slot.stages = .init(repeating:0,count:n*4) }
+                    slot.ok = slot.stages.withUnsafeMutableBufferPointer { stages in
+                      slot.center.withUnsafeMutableBufferPointer { buf in
+                      jacketRefineWindowProbe(x[0]+offset,x[1]+offset,l+offset,r+offset,
                         &slot.left,&slot.right,Int32(n),rate,stabilizeCenter ? 1 : 0,focus,transientProtection,
                         mode.usesNMF ? 1 : 0,mode.usesWPE ? 1 : 0,protectSustains ? 1 : 0,
-                        center == nil ? nil : buf.baseAddress) != 0
+                        center == nil ? nil : buf.baseAddress,captureStages ? stages.baseAddress : nil) != 0
+                      }
                     }
                 }
             }
@@ -80,6 +85,14 @@ enum ResidualRouting {
                 let slot = slots[index]
                 if !slot.ok || cancelled() { return false }
                 let offset = base+index*step, n = min(length,frames-offset)
+                if let probe {
+                    slot.stages.withUnsafeBufferPointer { ptr in
+                        guard let d = ptr.baseAddress else { return }
+                        // Report analysis windows separately, before overlap-add.
+                        if mode.usesNMF { probe("primaryAfterEM@"+String(offset),rate,0..<n,[d,d+n]) }
+                        if mode.usesWPE { probe("primaryAfterWPE@"+String(offset),rate,0..<n,[d+2*n,d+3*n]) }
+                    }
+                }
                 for i in 0..<n {
                     let j = i+offset
                     let w: Float = offset == 0 || i >= overlap ? 1 : Float(0.5 - 0.5*cos(.pi*Double(i)/Double(overlap)))

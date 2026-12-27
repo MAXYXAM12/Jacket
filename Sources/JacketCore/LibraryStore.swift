@@ -449,11 +449,8 @@ public final class LibraryStore: ObservableObject {
             }
             return
         }
-        // The legacy format embedded base64 covers and was hundreds of
-        // megabytes; pretty-printed JSON also puts a space before the colon,
-        // so match on size as well as on the key.
-        let hadEmbeddedArtwork = data.count > 8_000_000
-            || data.range(of: Data("artworkData".utf8)) != nil
+        // A large library can exceed 8 MB even after artwork migration.
+        let hadEmbeddedArtwork = data.range(of: Data(#""artworkData""#.utf8)) != nil
         do {
             let snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
             tracks = snapshot.tracks.sorted(by: LibraryStore.albumTrackOrder)

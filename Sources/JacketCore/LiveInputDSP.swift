@@ -21,6 +21,11 @@ final class LivePCMRing: @unchecked Sendable {
     @discardableResult func pushPlanar(_ l: UnsafePointer<Float>,_ r: UnsafePointer<Float>,frames: Int)->Bool {
         frames>0 && jacketLiveRingPushPlanar(handle,l,r,UInt32(frames)) != 0
     }
+    func read(into left: inout [Float], _ right: inout [Float], ratio: Double) -> Bool {
+        let count = left.count
+        guard count > 0, count == right.count else { return false }
+        return jacketLiveRingRead(handle,&left,&right,UInt32(count),ratio) != 0
+    }
     func read(count: Int, ratio: Double) -> ([Float],[Float])? {
         var l=[Float](repeating:0,count:count),r=l
         guard jacketLiveRingRead(handle,&l,&r,UInt32(count),ratio) != 0 else { return nil }
@@ -68,9 +73,45 @@ final class LiveInputDSP: @unchecked Sendable {
             simple=StreamingSpatialProcessor(sampleRate:rate,config:config)
         }
     }
+    private var inputL = [Float](), inputR = [Float]()
+    func read(_ ring: LivePCMRing, ratio: Double) -> Bool {
+        if inputL.isEmpty {
+            inputL = .init(repeating:0,count:frames)
+            inputR = .init(repeating:0,count:frames)
+        }
+        return ring.read(into:&inputL,&inputR,ratio:ratio)
+    }
+    func processInput() -> (SpatialChannels, AVAudioPCMBuffer)? { process(inputL,inputR) }
+
+    // Worker owns the pool. The lease lives until every player (including
+    // delayed mirror nodes) releases the last no-copy view.
+    private final class Lease {}
+    private final class Slot {
+        let pcm: AVAudioPCMBuffer
+        weak var active: Lease?
+        init(_ pcm: AVAudioPCMBuffer) { self.pcm = pcm }
+    }
+    private var slots = [Slot]()
+    private func acquire(_ fmt: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let slot: Slot
+        if let available = slots.first(where:{ $0.active == nil && $0.pcm.format.isEqual(fmt) }) {
+            slot = available
+        } else {
+            guard let pcm = AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:AVAudioFrameCount(frames)) else { return nil }
+            pcm.frameLength = AVAudioFrameCount(frames)
+            if slots.count >= 192 { return pcm }
+            slot = Slot(pcm)
+            slots.append(slot)
+        }
+        let lease = Lease()
+        slot.active = lease
+        let pcm = slot.pcm
+        return AVAudioPCMBuffer(pcmFormat:fmt,bufferListNoCopy:pcm.audioBufferList,
+            deallocator:{ [pcm,lease] _ in withExtendedLifetime((pcm,lease)) {} })
+    }
     private func buffer(_ data:[[Float]], format:AVAudioFormat) -> AVAudioPCMBuffer? {
         guard data.count==Int(format.channelCount), data.allSatisfy({ $0.count==frames }),
-              let b=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(frames)),
+              let b=acquire(format),
               let dst=b.floatChannelData else { return nil }
         b.frameLength=AVAudioFrameCount(frames)
         for i in data.indices { data[i].withUnsafeBufferPointer { dst[i].update(from:$0.baseAddress!,count:frames) } }
@@ -84,7 +125,8 @@ final class LiveInputDSP: @unchecked Sendable {
         else { guard let q=simple?.process(left:l,right:r) else { return nil }; channels=q }
         var tail: AVAudioPCMBuffer?
         if let late {
-            tail = SpatialChannels.makeTail(stereoFormat,AVAudioFrameCount(frames),fdn:config.fdnEnabled)
+            guard let fmt = SpatialChannels.tailFormat(stereoFormat,fdn:config.fdnEnabled) else { return nil }
+            tail = acquire(fmt)
             guard channels.count >= 2, late.fill(channels[0],channels[1],tail,0..<frames) else { return nil }
         }
         if layout == .adaptive {
@@ -105,7 +147,7 @@ final class LiveInputDSP: @unchecked Sendable {
                 guard let q=buffer(data,format:SpatialScene.quadFormat(rate)) else { return nil }; routed=[q]
             case .multiband:
                 guard let diffusion else { return nil }
-                let out=(0..<4).compactMap { _ in AVAudioPCMBuffer(pcmFormat:monoFormat,frameCapacity:AVAudioFrameCount(frames)) }
+                let out=(0..<4).compactMap { _ in acquire(monoFormat) }
                 guard out.count==4 else { return nil }
                 for b in out { b.frameLength=AVAudioFrameCount(frames) }
                 let ptr=out.compactMap { $0.floatChannelData?[0] }

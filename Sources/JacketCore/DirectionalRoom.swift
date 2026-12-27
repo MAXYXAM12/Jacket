@@ -78,7 +78,7 @@ public enum DirectionalRoom {
 }
 
 extension SpatialChannels {
-    static func makeTail(_ format:AVAudioFormat,_ frames:AVAudioFrameCount,fdn:Bool = false, diskBacked:Bool = false) -> AVAudioPCMBuffer? {
+    static func tailFormat(_ format:AVAudioFormat,fdn:Bool) -> AVAudioFormat? {
         var fmt=format
         if fdn {
             guard let layout=AVAudioChannelLayout(layoutTag:kAudioChannelLayoutTag_DiscreteInOrder | 8)
@@ -86,6 +86,10 @@ extension SpatialChannels {
             fmt=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:format.sampleRate,
                               interleaved:false,channelLayout:layout)
         }
+        return fmt
+    }
+    static func makeTail(_ format:AVAudioFormat,_ frames:AVAudioFrameCount,fdn:Bool = false, diskBacked:Bool = false) -> AVAudioPCMBuffer? {
+        guard let fmt = tailFormat(format,fdn:fdn) else { return nil }
         guard let buffer = PreparedPCMAllocator.make(fmt,frames:frames,diskBacked:diskBacked) else { return nil }
         buffer.frameLength = frames
         return buffer

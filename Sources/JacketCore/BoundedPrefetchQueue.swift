@@ -1,4 +1,4 @@
-/// 0.15d reference scheduler for the preparation/control side (never inside
+/// Playback scheduler for the preparation/control side (never inside
 /// an audio callback). Consumers must release scheduled payloads on completion.
 /// Slots do not grow with track length; each payload must respect the frame cap.
 public struct BoundedPrefetchQueue<Payload> {

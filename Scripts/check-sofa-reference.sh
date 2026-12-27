@@ -14,7 +14,7 @@ extra=()
 if [[ -n ${SWIFT_CLANG_INCLUDE:-} ]]; then
   extra=(-Xcc -isystem -Xcc "$SWIFT_CLANG_INCLUDE")
 fi
-"${SWIFTC:-swiftc}" -module-cache-path "$tmp/cache" "${extra[@]}" \
+"${SWIFTC:-swiftc}" -module-cache-path "$tmp/cache" ${extra[@]+"${extra[@]}"} \
     Sources/JacketCore/{BinauralConvolver,SOFAHRIRReference,DecodedSOFAHRIR}.swift \
     Tests/Portable/DecodedSOFAChecks.swift -o "$tmp/check"
 "$tmp/check" "$tmp/reference.json"

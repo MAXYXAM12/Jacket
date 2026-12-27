@@ -55,6 +55,7 @@ final class WindowedPreparation {
     private let config: SpatialPrepConfig
     private let work: PreparationWork
     private let rate: Double
+    private let diskBacked: Bool
     private let length, step, overlap, lanes: Int
     private var sender: ResidualRouting.Sender
     private var start = 0, sent = 0
@@ -76,6 +77,7 @@ final class WindowedPreparation {
         guard let scene = SpatialScene.Mapper(bed,config:config,diskBacked:diskBacked) else {
             throw AudioPipelineError.trackTooLong
         }
+        self.diskBacked = diskBacked
         self.stereo = stereo
         self.config = config
         self.work = work
@@ -120,19 +122,25 @@ final class WindowedPreparation {
             // at a time during startup instead of waiting for three windows.
             // Begin wider parallel batches only after a two-window lead.
             let steadyLanes = work.streamingGate == nil ? lanes : min(lanes,3)
+            // Start with shorter hop-aligned priors, growing gradually so the
+            // second batch fits inside the first published playback interval.
+            let hops = start == 0 ? 192 : start < step ? 224 : start < 2*step ? 288 : 384
+            let windowLength = length / 384 * hops
             let target = sent < 2 * step ? 1 : steadyLanes
-            if !final && start+(target-1)*step+length > limit { return }
-            if let gate = work.streamingGate,
+            if !final && start+(target-1)*step+windowLength > limit { return }
+            // Do not gate unpublished work while waiting for guidance. The
+            // transport cannot advance until it receives its first interval.
+            if sent > 0, let gate = work.streamingGate,
                !gate.awaitPermission(at:Double(start)/rate,cancelled:cancelled) {
                 throw AudioPipelineError.cancelled
             }
             var group = [Window]()
             var done = false
             for _ in 0..<target {
-                let n = min(length,limit-start)
+                let n = min(windowLength,limit-start)
                 group.append(Window(start:start,count:n))
                 if final && start+n == limit { start = limit; done = true; break }
-                start += step
+                start += windowLength-overlap
             }
             work.startedSpatial = true
             let jobs = group
@@ -174,6 +182,17 @@ final class WindowedPreparation {
                   late?.fill(l,r,output.lateBed,span,cancelled:cancelled) != false,
                   ResidualRouting.allocate(l,r,center,span,config.centerAllocation,cancelled),
                   scene.fill(span,cancelled:cancelled), !cancelled() else { throw AudioPipelineError.cancelled }
+            if diskBacked {
+                // Hint only for immutable file-backed pages behind the lead.
+                // Backward seeks fault in identical PCM, including DSP history.
+                let retain = Int(32 * rate)
+                let from = max(0, sent-retain), to = max(0,start-retain)
+                if from < to {
+                    for b in output.buffers + [ambient,stereo] + output.routed + [output.lateBed].compactMap({ $0 }) {
+                        PreparedPCMAllocator.cool(b,from:from,to:to)
+                    }
+                }
+            }
             sent = start
             if !done {
                 work.stage("流式分析 · " + String(sent*100/Int(stereo.frameLength)) + "%")

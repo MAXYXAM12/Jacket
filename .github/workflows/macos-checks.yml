@@ -3,9 +3,9 @@ name: macOS checks
 on:
   push:
     branches: [main, 'fix/**']
-    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', '.github/workflows/publish-0.12.0.yml']
+    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', '.github/workflows/publish.yml', 'Experiments/**']
   pull_request:
-    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', '.github/workflows/publish-0.12.0.yml']
+    paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', '.github/workflows/publish.yml', 'Experiments/**']
 
 permissions:
   contents: read
@@ -19,5 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - run: swift build -c release
+      - run: swift run -c release --skip-build JacketChecks --integration-15
+      - run: swift run -c release --skip-build JacketChecks --spatial-wav-export
       - name: Run hardware-independent spatial DSP checks
         run: swift run -c release --skip-build JacketChecks --spatial-dsp

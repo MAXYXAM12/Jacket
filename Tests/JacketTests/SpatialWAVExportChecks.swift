@@ -3,7 +3,7 @@ import Foundation
 import JacketCore
 
 @MainActor func checkSpatialWAVExport() async throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("jacket-wav-(UUID())")
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("jacket-wav-\(UUID())")
     try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false)
     defer { try? FileManager.default.removeItem(at:directory) }
     let source = directory.appendingPathComponent("source.caf")
@@ -41,12 +41,56 @@ import JacketCore
     let originalAfterExport = try Data(contentsOf:source)
     try expect(originalAfterExport == original,"source unchanged")
 
+    let reference = try ReferenceBinauralDataset.read(Data(#"{"format":"jacket-stereo-brir-1","sampleRate":48000,"license":"synthetic","leftSpeakerToLeft":[1,0],"leftSpeakerToRight":[0,0.5],"rightSpeakerToLeft":[0,0.5],"rightSpeakerToRight":[1,0]}"#.utf8))
+    s.layout = .directStereo; s.next.backend = .hrtfHQ
+    s.manualYawEnabled = false; s.trackingEnabled = false; s.outputLimiter = false
+    let custom = directory.appendingPathComponent("reference.wav")
+    let rendered = try await SpatialWAVExport.write(source:source,to:custom,settings:.init(spatial:s,reference:reference))
+    try expect(rendered.usedCustomRenderer && rendered.samplePeak > 0,"custom renderer used once")
+    s.trackingEnabled = true
+    let tracked = SpatialExportSettings(spatial:s,reference:reference)
+    try expect(tracked.summary.contains("HRTF HQ") && !tracked.summary.contains("BRIR"),"lock backend before freezing pose")
+
     // Exercise the graph used by P/A, including its same-rate HRTF output.
     s = SpatialSettings.adaptiveReference
     s.enabled = true; s.layout = .adaptive; s.next.backend = .hrtfHQ; s.erEnabled = false
     let pa = directory.appendingPathComponent("pa.wav")
-    let adaptive = try await SpatialWAVExport.write(source:source,to:pa,settings:.init(spatial:s))
-    try expect(adaptive.frames == Int64(count) && adaptive.samplePeak > 0,"P/A → binaural WAV is not silent")
+    s.next.adaptiveRoom = false
+    if AppleCapabilities.spatialMixer {
+        let adaptive = try await SpatialWAVExport.write(source:source,to:pa,settings:.init(spatial:s))
+        try expect(adaptive.frames == Int64(count) && adaptive.samplePeak > 0,"P/A → binaural WAV is not silent")
+        s.layout = .directStereo
+        s.trackingEnabled = false
+        s.outputLimiter = false
+        s.sideAzimuthDeg = 35
+        s.sideReverbBlend = 0.7
+        s.next.room = .calibrated
+        func render(_ wet: Bool) async throws -> (Double, Double, Double) {
+            var q = s
+            q.erEnabled = wet
+            let url = directory.appendingPathComponent(wet ? "room.wav" : "dry.wav")
+            let result = try await SpatialWAVExport.write(source:source,to:url,settings:.init(spatial:q))
+            let file = try AVAudioFile(forReading:url)
+            let pcm = try require(AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:AVAudioFrameCount(result.frames)),"WAV read")
+            try file.read(into:pcm)
+            let d = try require(pcm.floatChannelData,"WAV output")
+            var l = 0.0, r = 0.0, tail = 0.0
+            for i in 0..<Int(result.frames) {
+                let a = Double(d[0][i]), b = Double(d[1][i])
+                if i < Int(count) { l += a*a; r += b*b } else { tail += a*a+b*b }
+            }
+            return (l,r,tail)
+        }
+        let dry = try await render(false), wet = try await render(true)
+        try expect(dry.0 > 0 && dry.1 > 0 && dry.2 == 0 && wet.2 > 1e-15,"HRTF opposite ear and artificial tail")
+        print("PASS Apple WAV graph · ear energies",dry.0,dry.1,"tail",wet.2)
+    } else {
+        var safe = false
+        do { _ = try await SpatialWAVExport.write(source:source,to:pa,settings:.init(spatial:s)) }
+        catch { safe = !FileManager.default.fileExists(atPath:pa.path) }
+        try expect(safe,"missing mixer fails safely")
+        print("SKIP Apple graph · PASS unavailable mixer isolation")
+    }
 
     let destination = directory.appendingPathComponent("keep.wav")
     let preserved = Data("leave existing data intact".utf8)
@@ -70,5 +114,5 @@ import JacketCore
     do { _ = try await SpatialWAVExport.write(source:source,to:forbidden,settings:.init(spatial:s)) }
     catch { rejected = true }
     try expect(rejected && !FileManager.default.fileExists(atPath:forbidden.path),"PHASE export rejects rather than substitutes")
-    print("PASS spatial WAV: fixed-pose Crossfeed and Adaptive output, frame counts, cancellation and PHASE guard")
+    print("PASS spatial WAV: fixed-pose Crossfeed, frame counts, cancellation and PHASE guard")
 }

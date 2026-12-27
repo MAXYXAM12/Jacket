@@ -84,7 +84,7 @@ public enum LiveInputDiagnostics {
         stereo.mBitsPerChannel=16
         try require(!ProcessTapCapture.validInputFormats([stereo]),"reject unexpected PCM format")
 
-        // Six minutes with independent clocks, 256-frame capture bursts,
+        // One hour with independent clocks, 256-frame capture bursts,
         // a 100 ms scheduling stall, and a forced 300 ms interruption.
         // The first must be absorbed; the second must re-prime just once.
         for drift in [450.0,-450.0,1200.0,-1200.0] {
@@ -92,7 +92,7 @@ public enum LiveInputDiagnostics {
             var control=LiveBufferControl(block:block)
             var input=Double(control.targetTotal), produced=0.0, clock=0.0
             var running=false, resets=0, minimum=Int.max
-            for i in 0..<72000 {
+            for i in 0..<720000 {
                 let time=Double(i)*step
                 produced+=rate*step*(1+drift/1e6)
                 let burst=floor(produced/256)*256
@@ -248,6 +248,6 @@ public enum LiveInputDiagnostics {
             }
             notes.append(String(format:"%.0f Hz · algorithm delay %.1f ms · %.2f× realtime budget · residual %.2e · mirror %.2e",rate,1000*Double(delay)/rate,realtime,reconstruction,symmetry))
         }
-        return "PASS  BlackHole / Process Tap synthetic PCM / ASRC / 6-minute clock & recovery simulation · "+notes.joined(separator:" | ")
+        return "PASS  BlackHole / Process Tap synthetic PCM / ASRC / 60-minute clock & recovery simulation · "+notes.joined(separator:" | ")
     }
 }
