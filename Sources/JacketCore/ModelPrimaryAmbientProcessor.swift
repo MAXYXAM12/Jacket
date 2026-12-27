@@ -22,6 +22,7 @@ public final class ModelPrimaryAmbientProcessor {
     private let focus: Double
     private let multiResolution: Bool
     private let covarianceStrength: Double
+    private let confidenceProtection: Bool
     private let stabilizeCenter: Bool
     private let statisticalShrinkage: Double
     private let longEffectiveCount: Double
@@ -36,9 +37,10 @@ public final class ModelPrimaryAmbientProcessor {
 
     public init?(sampleRate: Double, transientProtection: Double = 0.65,
                  bassProtection: Double = 0.6, ambientLearning: Double = 0.9, imagePreservation: Double = 0.35, focus: Double = 0, statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = false,
-                 multiResolution: Bool = false, covarianceStrength: Double = 0) {
+                 multiResolution: Bool = false, covarianceStrength: Double = 0, confidenceProtection: Bool = false) {
         self.multiResolution=multiResolution
         self.covarianceStrength=covarianceStrength
+        self.confidenceProtection=confidenceProtection
         self.focus = focus
         self.stabilizeCenter = stabilizeCenter
         guard sampleRate.isFinite, sampleRate > 0 else { return nil }
@@ -215,7 +217,7 @@ public final class ModelPrimaryAmbientProcessor {
             let worker = ModelPrimaryAmbientProcessor(sampleRate:self.rate,
                 transientProtection:self.transientProtection,bassProtection:self.bassProtection,
                 ambientLearning:self.ambientLearning,imagePreservation:self.imagePreservation,
-                focus:self.focus, statisticalShrinkage:self.statisticalShrinkage,stabilizeCenter:self.stabilizeCenter, multiResolution:self.multiResolution,covarianceStrength:self.covarianceStrength)
+                focus:self.focus, statisticalShrinkage:self.statisticalShrinkage,stabilizeCenter:self.stabilizeCenter, multiResolution:self.multiResolution,covarianceStrength:self.covarianceStrength, confidenceProtection:self.confidenceProtection)
             guard let worker, worker.render(left:left,right:right,primaryLeft:primaryLeft,
                 primaryRight:primaryRight,ambientLeft:ambientLeft,ambientRight:ambientRight,
                 frameCount:frameCount, shapes:shapes, span:start..<end,
@@ -322,7 +324,18 @@ public final class ModelPrimaryAmbientProcessor {
                 let confidence = filter.foregroundConfidence(effectiveSamples:effective,strength:statisticalShrinkage)
                 let values = mix.allocateSpatially(filter:filter,input:SIMD4(frame.lr[k],frame.li[k],frame.rr[k],frame.ri[k]),
                     keep:keep,confidence:confidence,hz:frequency,attack:attack,focus:focus,amount:covarianceStrength)
-                lr[k] = values.0; li[k] = values.1; rr[k] = values.2; ri[k] = values.3
+                var protected = SIMD4(values.0,values.1,values.2,values.3)
+                if confidenceProtection && frequency > 90 && frequency < 1050 {
+                    func neighbor(_ j: Int) -> StereoCovariance {
+                        StereoCovariance(ll:sa[j],rr:sb[j],crossReal:sc[j],crossImag:sd[j])
+                    }
+                    let send = PrimaryAmbientConfidence.residualSend(hz:frequency,long:long,short:short,
+                        lower:neighbor(max(0,k-1)),upper:neighbor(min(bins-1,k+1)),onset:attack,
+                        foregroundConfidence:confidence)
+                    protected = PrimaryAmbientConfidence.preserve(
+                        input:SIMD4(frame.lr[k],frame.li[k],frame.rr[k],frame.ri[k]),primary:protected,send:send)
+                }
+                lr[k] = protected[0]; li[k] = protected[1]; rr[k] = protected[2]; ri[k] = protected[3]
                 if k == 0 || k == n/2 { li[k] = 0; ri[k] = 0 }
                 else {
                     lr[n-k] = lr[k]; li[n-k] = -li[k]

@@ -190,7 +190,7 @@ public final class AppleMusicRuntime: ObservableObject {
             ?? home.appendingPathComponent("Library/Application Support", isDirectory: true)
     }
     private var runtimeDirectory: URL {
-        applicationSupport.appendingPathComponent("Jacket", isDirectory: true)
+        applicationSupport.appendingPathComponent(JacketAppVariant.applicationSupportName, isDirectory: true)
     }
     private var twoFactorFile: URL { home.appendingPathComponent("2fa.txt") }
     private var androidDataDirectory: URL {
@@ -1357,7 +1357,7 @@ private final class ProcessOutputBuffer: @unchecked Sendable {
 // MARK: - Keychain
 
 enum Keychain {
-    private static let service = "app.jacket.audio.appleMusic"
+    private static let service = JacketAppVariant.credentialService
 
     static func save(password: String, account: String) {
         let query: [String: Any] = [

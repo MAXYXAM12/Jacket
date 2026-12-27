@@ -593,11 +593,25 @@ public final class SpatialRenderer {
     // MARK: - 姿态 / listener
 
     /// 写入追踪到的姿态（度）。按设置做符号、限幅与指数平滑。
+    private var poseFreshness = PoseFreshness()
+
+    var poseIsStale: Bool { poseFreshness.expired }
+
+    func expireTrackedPoseIfNeeded() {
+        let s = currentSettings
+        guard s.enabled, s.layout.usesHeadTracking, s.trackingEnabled, !s.manualYawEnabled,
+              s.trackerSource != .system,
+              poseFreshness.expireIfNeeded(at: CACurrentMediaTime()) else { return }
+        centerListener()
+    }
+
     public func ingestPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero,
                            timing:PoseTiming? = nil) {
-        guard !currentSettings.nativeTracking else { return }
+        guard !currentSettings.nativeTracking, yaw.isFinite, pitch.isFinite, roll.isFinite,
+              position.x.isFinite, position.y.isFinite, position.z.isFinite else { return }
         let s = currentSettings
         let now=CACurrentMediaTime()
+        poseFreshness.receive(at: now)
         var estimate=yaw
         if let timing, s.next.predictionMS>0, s.trackingEnabled, !s.manualYawEnabled {
             if now>=nextLatencyRead {
@@ -729,6 +743,11 @@ public final class SpatialRenderer {
     }
 
     public func resetListener() {
+        poseFreshness = PoseFreshness()
+        centerListener()
+    }
+
+    private func centerListener() {
         endCameraInterpolation()
         smoothedYaw = 0
         smoothedPitch = 0

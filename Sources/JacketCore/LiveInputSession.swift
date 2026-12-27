@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import AudioToolbox
 import Combine
@@ -49,6 +50,7 @@ public final class LiveInputSession: ObservableObject {
     private var engine:AVAudioEngine?
     private var renderer:SpatialRenderer?
     private var timer:Timer?
+    private var sleepObserver:NSObjectProtocol?
     private var frameTracker:FacePoseTracker?
     private var motionTracker:HeadphoneMotionTracker?
     private var generation=0
@@ -79,6 +81,7 @@ public final class LiveInputSession: ObservableObject {
         stop()
         let token=generation
         starting=true; status="正在请求音频输入权限…"
+        observeSleep(generation:token)
         let granted:Bool
         switch AVCaptureDevice.authorizationStatus(for:.audio) {
         case .authorized: granted=true
@@ -113,6 +116,7 @@ public final class LiveInputSession: ObservableObject {
         stop()
         let token=generation
         tapLaunchInFlight=true; starting=true; status="正在建立应用音频 Tap…"
+        observeSleep(generation:token)
         defer { tapLaunchInFlight=false; awaitingTapCleanup=false }
         guard let source=LiveAudioProcess.available().first(where:{$0.id==process.id && $0.pid==process.pid && $0.bundle==process.bundle}),
               let output=OutputDeviceManager.availableOutputDevices().first(where:{$0.uid==outputUID && Self.eligibleOutput($0)}),
@@ -194,6 +198,19 @@ public final class LiveInputSession: ObservableObject {
         return notes
     }
 
+    private func observeSleep(generation token:Int) {
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName:NSWorkspace.willSleepNotification, object:nil, queue:.main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == token, self.busy else { return }
+                // Restore a muted source immediately. Do not silently re-tap
+                // a process that may have restarted or changed after wake.
+                self.fail("系统休眠：实时输入已停止。唤醒后请重新选择来源与输出。")
+            }
+        }
+    }
+
     private func finishStart(_ notes:[String]) {
         detail=notes.joined(separator:" · ")
         active=true; starting=false; status="等待实时 PCM / 预缓冲…"
@@ -213,6 +230,7 @@ public final class LiveInputSession: ObservableObject {
 
     private func tick() {
         guard active,let ring,let dsp,let renderer,let engine,var state=control else { return }
+        renderer.expireTrackedPoseIfNeeded()
         let now=Date()
         // Route checks remain frequent but are not necessary on every timer
         // callback. A changed device must still stop instead of feeding back.
@@ -251,6 +269,9 @@ public final class LiveInputSession: ObservableObject {
             if let processCapture {
                 if let message=processCapture.validate() { fail(message); return }
             } else {
+                guard AVCaptureDevice.authorizationStatus(for:.audio) == .authorized else {
+                    fail("音频输入权限已撤回；实时输入已停止。"); return
+                }
                 guard let input=selectedInput,abs(OutputDeviceManager.deviceInfo(input.id).sampleRate-inputRate)<1 else {
                     fail("输入设备连接或采样率已变化；已停止。"); return
                 }
@@ -265,6 +286,7 @@ public final class LiveInputSession: ObservableObject {
             captureFrames=ring.received; signalDetected=ring.signalFrames>0
             if let face=frameTracker { trackerStatus=face.isRunningNow ? "Vision 头追运行中" : "Vision 待启动" }
             if let motion=motionTracker { trackerStatus=motion.statusText }
+            if renderer.poseIsStale { trackerStatus="头动数据中断 · 暂时回到正前方" }
         }
         if !hasStartedOutput && now.timeIntervalSince(startedAt)>5 {
             status=recoveryWaiting ? "自动恢复 · 等待实时 PCM…" : "等待实时 PCM（请播放所选应用并检查授权）…"
@@ -340,6 +362,7 @@ public final class LiveInputSession: ObservableObject {
 
     private func configureTracker(_ s:SpatialSettings) {
         guard s.enabled,s.layout.usesHeadTracking else { trackerStatus="关闭"; return }
+        let token=generation
         if s.manualYawEnabled { trackerStatus="手动头位"; return }
         guard s.trackingEnabled else { trackerStatus="固定头位"; return }
         switch s.trackerSource {
@@ -349,7 +372,8 @@ public final class LiveInputSession: ObservableObject {
             let face=FacePoseTracker()
             face.configure(sensitivity:s.sensitivity,maxYawDeg:s.maxYawDeg,minCutoff:s.oneEuroMinCutoff,beta:s.oneEuroBeta,derivativeCutoff:s.oneEuroDerivativeCutoff)
             face.onFrame={ [weak self] yaw,pitch,roll,position,timing in
-                self?.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll,position:s.next.translation ? position:.zero,timing:timing)
+                guard let self,self.generation==token,self.active else { return }
+                self.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll,position:s.next.translation ? position:.zero,timing:timing)
             }
             frameTracker=face
             do { try face.start(); trackerStatus="Vision 头追运行中" }
@@ -358,7 +382,10 @@ public final class LiveInputSession: ObservableObject {
             let motion=HeadphoneMotionTracker()
             motion.configure(sensitivity:s.sensitivity,maxYawDeg:s.maxYawDeg,minCutoff:s.oneEuroMinCutoff,beta:s.oneEuroBeta,derivativeCutoff:s.oneEuroDerivativeCutoff)
             motion.onPose={ [weak self] yaw,pitch,roll,timing in
-                Task { @MainActor [weak self] in self?.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll,timing:timing) }
+                Task { @MainActor [weak self] in
+                    guard let self,self.generation==token,self.active else { return }
+                    self.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll,timing:timing)
+                }
             }
             motionTracker=motion; motion.start(); trackerStatus=motion.statusText
         }
@@ -376,6 +403,10 @@ public final class LiveInputSession: ObservableObject {
     }
     public func stop() {
         generation+=1
+        if let sleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver)
+            self.sleepObserver=nil
+        }
         timer?.invalidate(); timer=nil
         frameTracker?.stop(); frameTracker=nil; motionTracker?.stop(); motionTracker=nil
         // Stop capture first, then all playback nodes. Any in-flight DSP

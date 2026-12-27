@@ -17,6 +17,7 @@ public final class PreparedAudio {
     public let spatial: SpatialChannels?
     /// Static post-preparation attenuation, independent of transport volume.
     public let spatialHeadroomGain: Float
+    public let usesPreparedBinauralBuffer: Bool
 
     public init(
         buffer: AVAudioPCMBuffer,
@@ -27,7 +28,8 @@ public final class PreparedAudio {
         preparationMs: Double = 0,
         truncatedFrames: Int = 0,
         spatial: SpatialChannels? = nil,
-        spatialHeadroomGain: Float = 1
+        spatialHeadroomGain: Float = 1,
+        usesPreparedBinauralBuffer: Bool = false
     ) {
         self.buffer = buffer
         self.analysis = analysis
@@ -38,6 +40,7 @@ public final class PreparedAudio {
         self.truncatedFrames = truncatedFrames
         self.spatial = spatial
         self.spatialHeadroomGain = spatialHeadroomGain
+        self.usesPreparedBinauralBuffer = usesPreparedBinauralBuffer
     }
 
     public var duration: Double {
@@ -67,7 +70,7 @@ public enum AudioPipelineError: LocalizedError {
 
 public enum AudioPipeline {
     /// Fallback / idle engine rate before any track is loaded.
-    public static let targetSampleRate: Double = 96_000
+    public static let targetSampleRate = SampleRateFamilyPolicy.idleRate
     public static let sampleRate: Double = targetSampleRate
     public static let channelCount: AVAudioChannelCount = 2
 
@@ -75,18 +78,12 @@ public enum AudioPipeline {
     /// 44.1 kHz → 88.2 kHz, 48 kHz → 96 kHz. Sources already at or above
     /// those rates (or exotic rates) pass through at their native rate.
     public static func targetSampleRate(forSourceRate sourceRate: Double, factor: Int = 2) -> Double {
-        guard sourceRate > 0 else { return targetSampleRate }
-        // Only integer multiples of the source clock family are allowed.
-        // 44.1 → 88.2 / 176.4 and 48 → 96 / 192; other rates pass through
-        // untouched instead of being dragged onto a different clock family.
-        if abs(sourceRate - 44_100) < 1 { return 44_100 * Double(factor) }
-        if abs(sourceRate - 48_000) < 1 { return 48_000 * Double(factor) }
-        return sourceRate
+        SampleRateFamilyPolicy.target(sourceRate: sourceRate, factor: factor)
     }
 
     /// Limit cross-family conversion to common, bounded rational ratios.
     public static func canUseFixed96(_ sourceRate: Double) -> Bool {
-        [44_100.0, 48_000, 88_200, 96_000, 176_400, 192_000].contains { abs(sourceRate - $0) < 0.5 }
+        SampleRateFamilyPolicy.canUseFixed96(sourceRate)
     }
 
     public static func makeOutputFormat(targetSampleRate: Double = targetSampleRate) -> AVAudioFormat {
@@ -170,10 +167,17 @@ public enum AudioPipeline {
         }
 
         let format = makeOutputFormat(targetSampleRate: targetSampleRate)
-        guard let buffer = AVAudioPCMBuffer(
-            pcmFormat: format,
-            frameCapacity: AVAudioFrameCount(totalFrames)
-        ), buffer.floatChannelData != nil else {
+        let usesWindowedPath = spatial?.streaming == true && work?.prefix != nil &&
+            !peakProtection && !normalizationEnabled
+        // Keep very long rolling PCM on disk rather than in heap buffers.
+        // Short tracks retain the ordinary memory path.
+        let diskBacked = usesWindowedPath && Double(totalFrames) / targetSampleRate >= 120
+        guard let buffer = PreparedPCMAllocator.make(format, frames: AVAudioFrameCount(totalFrames),
+                                                     diskBacked: diskBacked),
+              buffer.floatChannelData != nil else {
+            if diskBacked {
+                throw AudioPipelineError.conversionFailed("无法为长曲分块播放分配本地临时空间。请检查可用磁盘空间。")
+            }
             throw AudioPipelineError.trackTooLong
         }
         buffer.frameLength = AVAudioFrameCount(totalFrames)
@@ -209,10 +213,17 @@ public enum AudioPipeline {
             if abs(gainDb) < 0.0001 { gainDb = 0 }
         }
         let rolling: WindowedPreparation?
-        if let spatial, spatial.streaming, let work, work.prefix != nil,
-           !peakProtection, !normalizationEnabled {
-            rolling = try WindowedPreparation(stereo:buffer,config:spatial,work:work,cancelled:isCancelled)
-            work.stage("流式解码与空间分析")
+        if let spatial, let work, usesWindowedPath {
+            do {
+                rolling = try WindowedPreparation(stereo:buffer,config:spatial,work:work,
+                                                  diskBacked:diskBacked,cancelled:isCancelled)
+            } catch {
+                if diskBacked {
+                    throw AudioPipelineError.conversionFailed("空间声道的本地临时空间不足或不可用。")
+                }
+                throw error
+            }
+            work.stage(diskBacked ? "流式解码与空间分析 · 磁盘暂存" : "流式解码与空间分析")
         } else {
             rolling = nil
         }

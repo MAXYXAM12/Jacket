@@ -75,14 +75,29 @@ struct RoomDecayCharts: View {
         VStack(alignment: .leading, spacing: 8) {
             plot(measurement)
             bandPlot(measurement)
+            if let tail = measurement.directionalTail {
+                DisclosureGroup("八方向晚混响 · HRTF 前") {
+                    let values = tail.directions.map {
+                        String(format: "%+.0f° %.1f%%", $0.azimuthDegrees, 100 * $0.energyFraction)
+                    }
+                    let balance = tail.leftRightBalanceDB.map { String(format: "%+.2f dB", $0) } ?? "—"
+                    let correlation = tail.meanAbsolutePairCorrelation.map { String(format: "%.3f", $0) } ?? "—"
+                    let occupancy = tail.earlyOccupancy.map { String(format: "%.1f%%", $0 * 100) } ?? "—"
+                    Text(values.joined(separator: " · "))
+                    Text("左右送声能量差 " + balance + " · 成对平均 |r| " + correlation)
+                    Text("起声后 80 ms 非稀疏样本占比 " + occupancy + "（幅度 > 相对峰值 −60 dB）")
+                    Text("固定单位左输入。方向送声不等同于左右耳，数值用于诊断，不代表听感优劣。")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
     private func plot(_ m: RoomDecayMeasurement) -> some View {
         let end = max(0.01, m.seconds.last ?? 0)
-        let fit = m.rt60FromT20.map { String(format: "T20 %.2f s", $0) } ?? "T20 —"
-        let fit30 = m.rt60FromT30.map { String(format: "T30 %.2f s", $0) } ?? "T30 —"
+        let fit = m.rt60FromT20.map { String(format: "T20 %.2f s", $0) } ?? "T20 未测得"
+        let fit30 = m.rt60FromT30.map { String(format: "T30 %.2f s", $0) } ?? "T30 未测得"
         return ResponsePlot(
-            title: "晚混响能量衰减 · 相对 dB",
+            title: "晚混响网络 · 双耳渲染前 · 相对能量 dB",
             caption: String(format: "设计 %.2f s · %@ · %@", m.designRT60, fit, fit30),
             spec: PlotSpec(
                 xs: m.seconds, ys: m.energyDb, xRange: 0...end, yRange: -70...0,
@@ -181,8 +196,14 @@ private struct PathDetails: View {
                 LabeledContent("模型 DRR",value:db(stats.drrDB))
                 LabeledContent("直达 / 早反射",value:db(stats.earlyRatioDB))
                 LabeledContent("模型 C80",value:db(stats.c80DB))
+                LabeledContent("模型能量 · 直达 / ER / LR",
+                               value:String(format:"%.1f / %.1f / %.1f%%", 100 * stats.directEnergyFraction,
+                                            100 * stats.earlyEnergyFraction, 100 * stats.lateEnergyFraction))
+                LabeledContent("首条早反射相对直达",value:stats.earliestReflectionMilliseconds.map {
+                    String(format:"%.2f ms",$0)
+                } ?? "—")
             }
-            Text("48 kHz 参考脉冲，按各路径中频能量与晚混响响应估算。未计入双耳滤波、路径干涉及头部移动。")
+            Text("48 kHz 参考脉冲，按各路径中频能量与晚混响响应估算。未计入双耳滤波、路径干涉、动态湿声预算及头部移动。")
                 .font(.caption).foregroundStyle(.secondary)
             Button(probing ? "正在测量…" : "测量当前声源的双耳响应") {
                 let s=settings, i=side

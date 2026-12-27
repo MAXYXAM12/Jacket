@@ -14,21 +14,20 @@ public struct BinauralMetrics: Sendable {
         let n = left.count
         let leftPower = left.reduce(0) { $0 + $1*$1 }
         let rightPower = right.reduce(0) { $0 + $1*$1 }
-        guard leftPower > 1e-20, rightPower > 1e-20 else { return nil }
+        guard leftPower.isFinite, rightPower.isFinite, leftPower > 1e-20, rightPower > 1e-20 else { return nil }
         let maxLag = min(n-1, Int(min(Double(n-1), sampleRate * maximumLagSeconds)))
-        let energy = sqrt(leftPower * rightPower)
-        var best = -1.0, bestLag = 0
+        let energy = sqrt(leftPower) * sqrt(rightPower)
+        var best = -1.0
         var bestPositive = -1.0, positiveLag = 0
         for lag in -maxLag...maxLag {
             let begin = max(0, -lag), end = min(n, n-lag)
             var cross = 0.0
             for i in begin..<end { cross += left[i] * right[i+lag] }
             let correlation = cross / energy
-            if abs(correlation) > best { best = abs(correlation); bestLag = lag }
+            best = max(best, abs(correlation))
             if correlation > bestPositive { bestPositive = correlation; positiveLag = lag }
         }
-        _ = bestLag
-        return BinauralMetrics(ildDb: 10 * log10(leftPower/rightPower),
+        return BinauralMetrics(ildDb: 10 * (log10(leftPower) - log10(rightPower)),
             itdSeconds: bestPositive > 0.5 ? Double(positiveLag)/sampleRate : nil,
             iacc: min(1, max(0, best)))
     }
@@ -39,6 +38,6 @@ public struct BinauralMetrics: Sendable {
         let d = direct.reduce(0) { $0 + $1*$1 }
         let r = reverberant.reduce(0) { $0 + $1*$1 }
         guard d > 0, r > 0, d.isFinite, r.isFinite else { return nil }
-        return 10 * log10(d/r)
+        return 10 * (log10(d) - log10(r))
     }
 }

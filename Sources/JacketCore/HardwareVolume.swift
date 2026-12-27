@@ -345,7 +345,7 @@ public final class HardwareVolumeMonitor: @unchecked Sendable {
         for (selector, element) in selectors {
             let address = HardwareVolume.address(selector, element: element)
             let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                self?.publish()
+                self?.publish(for:newDeviceID)
             }
             var mutableAddress = address
             if AudioObjectAddPropertyListenerBlock(newDeviceID, &mutableAddress, queue, block) == noErr {
@@ -368,9 +368,9 @@ public final class HardwareVolumeMonitor: @unchecked Sendable {
         deviceID = 0
     }
 
-    private func publish() {
+    private func publish(for source:AudioDeviceID) {
         guard let onChange else { return }
-        let snapshot = HardwareVolume.state(deviceID: deviceID)
+        let snapshot = HardwareVolume.state(deviceID:source)
         onChange(snapshot)
     }
 

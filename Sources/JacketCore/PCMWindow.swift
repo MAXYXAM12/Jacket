@@ -1,6 +1,17 @@
 import AVFAudio
 import Foundation
 
+/// Owns the variable-length descriptor separately from the audio samples.
+final class RetainedPCMBufferList {
+    let list: UnsafeMutableAudioBufferListPointer
+
+    init(channels: AVAudioChannelCount) {
+        list = AudioBufferList.allocate(maximumBuffers: Int(channels))
+    }
+
+    deinit { free(list.unsafeMutablePointer) }
+}
+
 /// Immutable view into prepared planar Float32 audio. The deallocator holds
 /// the original buffer (and its backing allocation) for as long as a player
 /// or PHASE stream references this window, including after a track change.
@@ -18,14 +29,14 @@ public enum PCMWindow {
         if start == 0 && limit == Int(source.frameLength) && channel == nil { return source }
         let format = channel == nil ? source.format : AVAudioFormat(standardFormatWithSampleRate:source.format.sampleRate,channels:1)
         guard let format else { return nil }
-        let list = AudioBufferList.allocate(maximumBuffers:Int(format.channelCount))
-        defer { free(list.unsafeMutablePointer) }
+        let descriptor = RetainedPCMBufferList(channels: format.channelCount)
+        let list = descriptor.list
         for i in 0..<list.count {
             list[i] = AudioBuffer(mNumberChannels:1,mDataByteSize:UInt32(count*4),
                                   mData:UnsafeMutableRawPointer(data[channel ?? i].advanced(by:start)))
         }
         guard let result = AVAudioPCMBuffer(pcmFormat:format,bufferListNoCopy:list.unsafePointer,
-            deallocator:{ [source] _ in withExtendedLifetime(source) {} }) else { return nil }
+            deallocator:{ [source, descriptor] _ in withExtendedLifetime((source, descriptor)) {} }) else { return nil }
         result.frameLength = AVAudioFrameCount(count)
         return result
     }

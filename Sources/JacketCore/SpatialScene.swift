@@ -38,13 +38,13 @@ public enum SpatialScene {
         let buffers: [AVAudioPCMBuffer]
         private var filters = [Diffuser]()
         private var diffusion: AdaptiveDiffusion?
-        init?(_ input: AVAudioPCMBuffer, config: SpatialPrepConfig) {
+        init?(_ input: AVAudioPCMBuffer, config: SpatialPrepConfig, diskBacked: Bool = false) {
             let route=config.ambient
             self.input = input
             let rate = input.format.sampleRate
             guard input.format.channelCount == 2, let mono = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1) else { return nil }
             func make(_ fmt: AVAudioFormat) -> AVAudioPCMBuffer? {
-                guard let b = AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:input.frameLength) else { return nil }
+                guard let b = PreparedPCMAllocator.make(fmt,frames:input.frameLength,diskBacked:diskBacked) else { return nil }
                 b.frameLength = input.frameLength
                 return b
             }

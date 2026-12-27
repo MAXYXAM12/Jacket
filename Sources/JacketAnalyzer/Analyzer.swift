@@ -17,9 +17,47 @@ enum Analyzer {
             let settings = try JSONDecoder().decode(SpatialSettings.self,from:bytes)
             let result = try RoomProbe.report(settings,side:side)
             try Data(result.utf8).write(to:file,options:.atomic)
+        } else if mode == "signal-probe", args.count == 4 {
+            let bytes = try Data(contentsOf: URL(fileURLWithPath: args[2]))
+            var settings: SpatialSettings
+            if let preset = try? ListeningPreset.imported(bytes, existing: []) { settings = preset.spatial }
+            else { settings = try JSONDecoder().decode(SpatialSettings.self, from: bytes) }
+            settings.normalize()
+            let result = try signalProbe(settings)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(result).write(to: file, options: .atomic)
+        } else if mode == "sofa-reference", args.count == 4 {
+            let input = try Data(contentsOf: URL(fileURLWithPath: args[2]), options: .mappedIfSafe)
+            let reference = try DecodedSOFAHRIR.read(input)
+            let report = "HRIR reference: \(reference.measurementCount) directions, \(reference.sampleRate) Hz, \(reference.distanceMetres) m. Not connected to playback.\n"
+            try Data(report.utf8).write(to: file, options: .atomic)
         } else if mode == "measure", args.count == 3 {
             try Data(measure().utf8).write(to:file,options:.atomic)
         } else { exit(64) }
+    }
+
+    /// Deterministic synthetic stereo at the spatial preprocessor boundary.
+    /// The existing "room" and "measure" commands own the IR/HRTF planes.
+    private static func signalProbe(_ settings: SpatialSettings) throws -> [SignalProbe.Summary] {
+        let rate = 48_000.0
+        let n: AVAudioFrameCount = 96_000
+        let format = AudioPipeline.makeOutputFormat(targetSampleRate: rate)
+        guard let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: n),
+              let data = audio.floatChannelData else { throw Fault.render }
+        audio.frameLength = n
+        for i in 0..<Int(n) {
+            let t = Double(i) / rate
+            let center = 0.12 * sin(2 * Double.pi * 220 * t)
+            data[0][i] = Float(center + 0.04 * sin(2 * Double.pi * 461 * t))
+            data[1][i] = Float(center + 0.04 * sin(2 * Double.pi * 733 * t))
+        }
+        var probe = SignalProbe()
+        guard SpatialPreprocessor.process(stereo: audio, config: SpatialPrepConfig(settings: settings),
+              probe: { plane, rate, span, channels in
+                  probe.append(plane, rate: rate, frames: span, channels: channels)
+              }) != nil else { throw Fault.render }
+        return probe.summaries
     }
 
     @MainActor private static func measure() -> String {

@@ -9,6 +9,7 @@ public enum SpatialPreprocessor {
         music: MusicGuidance = .init(),
         work: PreparationWork? = nil,
         onPrefix: ((SpatialChannels, Int) -> Void)? = nil,
+        probe: ((String, Double, Range<Int>, [UnsafePointer<Float>]) -> Void)? = nil,
         isCancelled: () -> Bool = { false }
     ) -> SpatialChannels? {
         let frames = Int(stereo.frameLength)
@@ -16,6 +17,7 @@ public enum SpatialPreprocessor {
               let source = stereo.floatChannelData else { return nil }
         let fs = stereo.format.sampleRate
         guard fs > 0 else { return nil }
+        probe?("spatialInput", fs, 0..<frames, [UnsafePointer(source[0]), UnsafePointer(source[1])])
         let monoFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: fs,
@@ -77,7 +79,7 @@ public enum SpatialPreprocessor {
                         bassProtection: config.primaryBassProtection,
                         ambientLearning: config.primaryAmbientLearning,
                         imagePreservation: config.primaryImagePreservation,
-                        focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength) else { return nil }
+                        focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength, confidenceProtection:config.confidenceProtection) else { return nil }
                     completed = processor.process(left: source[0], right: source[1],
                         primaryLeft: primaryL, primaryRight: primaryR,
                         ambientLeft: destination[0], ambientRight: destination[1],
@@ -99,6 +101,8 @@ public enum SpatialPreprocessor {
                         frameCount: frames, isCancelled: isCancelled)
                 }
                 guard completed else { return nil }
+                probe?("paPrimaryBeforeRefinement", fs, 0..<frames, [UnsafePointer(primaryL), UnsafePointer(primaryR)])
+                probe?("paResidualBeforeRefinement", fs, 0..<frames, [UnsafePointer(destination[0]), UnsafePointer(destination[1])])
                 var sender = ResidualRouting.Sender(config,amount)
                 var guidance: MusicGuidance?
                 var routedThrough = 0
@@ -114,13 +118,28 @@ public enum SpatialPreprocessor {
                     if guidance == nil {
                         guidance = config.understand ? work?.waitForMusic(isCancelled) ?? music : music
                     }
+                    if config.refine {
+                        probe?("residualAfterCombinedRefinement", fs, span, [UnsafePointer(destination[0]), UnsafePointer(destination[1])])
+                    }
                     guard !isCancelled(), let guidance,
                           ResidualRouting.route(source,primaryL,primaryR,destination,amount:amount,
-                            config:config,music:guidance,rate:fs,span:span,state:&sender,cancelled:isCancelled),
-                          frontRoom?.apply(primaryL,primaryR,span,cancelled:isCancelled) != false,
+                            config:config,music:guidance,rate:fs,span:span,state:&sender,cancelled:isCancelled)
+                    else { return false }
+                    probe?("frontBeforeRoom", fs, span, [UnsafePointer(primaryL), UnsafePointer(primaryR)])
+                    probe?("ambientSendBeforeMapping", fs, span, [UnsafePointer(destination[0]), UnsafePointer(destination[1])])
+                    guard frontRoom?.apply(primaryL,primaryR,span,cancelled:isCancelled) != false,
                           late?.fill(primaryL,primaryR,tail,span,cancelled:isCancelled) != false,
                           ResidualRouting.allocate(primaryL,primaryR,monoCenter?.1,span,config.centerAllocation,isCancelled),
                           mapper.fill(span,cancelled:isCancelled) else { return false }
+                    if let probe {
+                        let frontSamples = [UnsafePointer(primaryL), UnsafePointer(primaryR)] +
+                            (monoCenter.map { [UnsafePointer($0.1)] } ?? [])
+                        probe("frontAfterRoomAndCenterAllocation", fs, span, frontSamples)
+                        if let tail, let data = tail.floatChannelData {
+                            let channels = (0..<Int(tail.format.channelCount)).map { UnsafePointer(data[$0]) }
+                            probe("separateLateField", fs, span, channels)
+                        }
+                    }
                     if span.upperBound < frames {
                         work?.stage(config.refinement.label + " 精修 · " + String(span.upperBound*100/frames) + "%")
                         onPrefix?(result,span.upperBound)

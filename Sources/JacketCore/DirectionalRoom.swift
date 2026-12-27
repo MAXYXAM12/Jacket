@@ -78,7 +78,7 @@ public enum DirectionalRoom {
 }
 
 extension SpatialChannels {
-    static func makeTail(_ format:AVAudioFormat,_ frames:AVAudioFrameCount,fdn:Bool = false) -> AVAudioPCMBuffer? {
+    static func makeTail(_ format:AVAudioFormat,_ frames:AVAudioFrameCount,fdn:Bool = false, diskBacked:Bool = false) -> AVAudioPCMBuffer? {
         var fmt=format
         if fdn {
             guard let layout=AVAudioChannelLayout(layoutTag:kAudioChannelLayoutTag_DiscreteInOrder | 8)
@@ -86,7 +86,7 @@ extension SpatialChannels {
             fmt=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:format.sampleRate,
                               interleaved:false,channelLayout:layout)
         }
-        guard let buffer = AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:frames) else { return nil }
+        guard let buffer = PreparedPCMAllocator.make(fmt,frames:frames,diskBacked:diskBacked) else { return nil }
         buffer.frameLength = frames
         return buffer
     }
@@ -98,10 +98,16 @@ public extension DirectionalRoom {
         public let drrDB: Double?
         public let c80DB: Double?
         public let edt: Double?
+        public let earliestReflectionMilliseconds: Double?
+        public let directEnergyFraction: Double
+        public let earlyEnergyFraction: Double
+        public let lateEnergyFraction: Double
     }
     // Reference plane: impulse energy by independent path, flat mid-band
     // coefficients and inverse direct distance. No inter-path phase or HRTF.
-    static func reference(_ s: SpatialSettings, side: Int) -> Reference? {
+    static func reference(_ settings: SpatialSettings, side: Int) -> Reference? {
+        var s = settings
+        s.normalize()
         guard s.usesCalibratedRoom, (0...2).contains(side) else { return nil }
         let rate = 48000.0
         let distance = max(s.distanceReferenceMeters,directRadius(s))
@@ -112,10 +118,12 @@ public extension DirectionalRoom {
         var energy = [Double](repeating:0,count:Int(rate*seconds))
         let direct = dry*dry
         var early = 0.0
+        var earliest: Double?
         for p in paths(s,side:side) {
             let index = Int((p.relativeDelaySeconds*rate).rounded())
             guard energy.indices.contains(index) else { return nil }
             let gain = dry * earlySend(s) * p.gain
+            if gain > 0 { earliest = min(earliest ?? .infinity, p.relativeDelaySeconds * 1000) }
             energy[index] += gain*gain
             early += gain*gain
         }
@@ -142,23 +150,14 @@ public extension DirectionalRoom {
         energy[0] += direct
         let limit = Int(0.08*rate)
         let c80 = ratio(energy.prefix(limit).reduce(0,+),energy.dropFirst(limit).reduce(0,+))
+        let total = direct + wet
+        guard total.isFinite, total > 0 else { return nil }
         return Reference(earlyRatioDB:ratio(direct,early),drrDB:ratio(direct,wet),c80DB:c80,
-                         edt:earlyDecay(energy,rate:rate))
+                         edt:earlyDecay(energy,rate:rate), earliestReflectionMilliseconds: earliest,
+                         directEnergyFraction: direct / total, earlyEnergyFraction: early / total,
+                         lateEnergyFraction: max(0, wet - early) / total)
     }
-    // Fit the 0 to -10 dB section of the Schroeder curve. A single
-    // dry impulse has no measurable slope, so return nil in that case.
-    static func earlyDecay(_ energy:[Double],rate:Double) -> Double? {
-        var remaining = energy.reduce(0,+)
-        let total = remaining
-        guard total > 0,rate > 0 else { return nil }
-        var n=0.0,x=0.0,y=0.0,xx=0.0,xy=0.0
-        for i in energy.indices {
-            if remaining < 0.1*total { break }
-            let t=Double(i)/rate, db=10*log10(remaining/total)
-            n+=1; x+=t; y+=db; xx+=t*t; xy+=t*db
-            remaining-=energy[i]
-        }
-        let slope=(n*xy-x*y)/max(1e-20,n*xx-x*x)
-        return n >= 16 && slope < -0.01 ? -60/slope : nil
+    static func earlyDecay(_ energy: [Double], rate: Double) -> Double? {
+        RoomDecayMeasurement.earlyDecay(energy, sampleRate: rate)
     }
 }

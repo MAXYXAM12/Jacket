@@ -103,9 +103,17 @@ public final class OnlinePrimaryAmbient {
                 let confidence=filter.foregroundConfidence(effectiveSamples:effective,strength:config.primaryStatisticalShrinkage)
                 let q=mixture.allocateSpatially(filter:filter,input:SIMD4(x,y,u,v),keep:keep,
                     confidence:confidence,hz:hz,attack:attack,focus:config.effectiveFocus,amount:config.covarianceStrength)
-                lr[k]=q.0; li[k]=q.1; rr[k]=q.2; ri[k]=q.3
+                var protected = SIMD4(q.0,q.1,q.2,q.3)
+                if config.confidenceProtection && hz > 90 && hz < 1050 {
+                    // The lower bin is current; the upper bin is one hop old.
+                    let send = PrimaryAmbientConfidence.residualSend(hz:hz,long:slow[k],short:fast[k],
+                        lower:fast[max(0,k-1)],upper:fast[min(n/2,k+1)],onset:attack,
+                        foregroundConfidence:confidence)
+                    protected = PrimaryAmbientConfidence.preserve(input:SIMD4(x,y,u,v),primary:protected,send:send)
+                }
+                lr[k]=protected[0]; li[k]=protected[1]; rr[k]=protected[2]; ri[k]=protected[3]
                 if k==0 || k==n/2 { li[k]=0; ri[k]=0 }
-                else { lr[n-k]=q.0; li[n-k] = -q.1; rr[n-k]=q.2; ri[n-k] = -q.3 }
+                else { lr[n-k]=lr[k]; li[n-k] = -li[k]; rr[n-k]=rr[k]; ri[n-k] = -ri[k] }
             }
             fft(&lr,&li,inverse:true); fft(&rr,&ri,inverse:true)
             for i in 0..<n {

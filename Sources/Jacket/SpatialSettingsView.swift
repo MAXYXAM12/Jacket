@@ -1,3 +1,5 @@
+import AppKit
+import UniformTypeIdentifiers
 import JacketCore
 import SwiftUI
 
@@ -36,6 +38,7 @@ struct SpatialSettingsView: View {
         var id: Self { self }
     }
     @ViewState private var panel: Panel = .overview
+    @ViewState private var quickOriginals: [SpatialQuickControl: SpatialSettings] = [:]
     @ViewState private var showAlgorithm = false
     @ViewState private var showDiagnostics = false
     private var panels: [Panel] {
@@ -88,6 +91,7 @@ struct SpatialSettingsView: View {
     private func apply() {
         player.updateSpatialSettings { $0 = draft }
         draft = player.spatialSettings
+        quickOriginals.removeAll()
         actionMessage = nil
     }
 
@@ -116,7 +120,7 @@ struct SpatialSettingsView: View {
             Form {
                 switch panel {
                 case .overview:
-                    if draft.enabled { overviewSection }
+                    if draft.enabled { overviewSection; quickSection }
                     if draft.enabled && draft.layout.usesCrossfeed { crossfeedSection }
                     statusSection
                     resetSection
@@ -152,6 +156,7 @@ struct SpatialSettingsView: View {
         .confirmationDialog("恢复空间音频默认参数？", isPresented: $confirmReset) {
             Button("恢复默认参数", role: .destructive) {
                 draft = draft.restoringModeDefaults()
+                quickOriginals.removeAll()
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -170,7 +175,7 @@ struct SpatialSettingsView: View {
                     .foregroundStyle(JacketTheme.secondaryText)
             }
             Spacer()
-            Button("撤销更改") { draft = player.spatialSettings; actionMessage = nil }
+            Button("撤销更改") { draft = player.spatialSettings; quickOriginals.removeAll(); actionMessage = nil }
                 .disabled(!dirty)
             Button("应用更改") { apply() }
                 .buttonStyle(.borderedProminent)
@@ -215,10 +220,58 @@ struct SpatialSettingsView: View {
         } header: { Label("当前方案",systemImage:"waveform.path") }
     }
 
+    private var quickSection: some View {
+        let config = SpatialPrepConfig(settings: draft)
+        let active = SpatialQuickControl.allCases.filter { $0.isActive(in: draft, effective: config) }
+        return Section {
+            if active.isEmpty {
+                Text("当前方案没有可用的快捷空间控制。").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(active) { control in
+                quickRow(control)
+            }
+            if !quickOriginals.isEmpty {
+                Button("撤销快捷调节") {
+                    let originals = quickOriginals
+                    edit { settings in
+                        for (control, original) in originals { control.restore(from: original, in: &settings) }
+                    }
+                    quickOriginals.removeAll()
+                }
+            }
+        } header: {
+            Label("快捷调节", systemImage: "slider.horizontal.3")
+        } footer: {
+            Text(player.liveInput.busy
+                 ? "这里预览本地播放参数。实时输入只使用启动时受支持的参数，更改后请重新启动输入。"
+                 : "左值是已应用参数，右值是草稿。快捷调节与高级页使用同一参数，按「应用更改」后试听；不会改变其他调音或旧预设。")
+        }
+    }
+
+    private func quickRow(_ control: SpatialQuickControl) -> some View {
+        let current = control.value(in: player.spatialSettings)
+        let proposed = control.value(in: draft)
+        return VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(control.title, value: quickValue(current, control) + " → " + quickValue(proposed, control))
+            Slider(value: Binding(get: { control.value(in: draft) }, set: { value in
+                guard value != control.value(in: draft) else { return }
+                if quickOriginals[control] == nil { quickOriginals[control] = draft }
+                edit { control.set(value, in: &$0) }
+            }), in: control.range, step: control.step)
+            .accessibilityLabel(Text(control.title))
+            Text(control.parameter).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func quickValue(_ value: Double, _ control: SpatialQuickControl) -> String {
+        value.formatted(.number.precision(.fractionLength(2))) + control.unit
+    }
+
     private var statusSection: some View {
         Section {
             Button("载入 P/A 参考配置 · 前方 ±30° / 环境 ±110°") {
                 draft = SpatialSettings.adaptiveReference.preservingYawCalibration(from:draft)
+                quickOriginals.removeAll()
             }
             LabeledContent("已应用配置") {
                 Text(player.spatialRenderSummary)
@@ -268,6 +321,41 @@ struct SpatialSettingsView: View {
             .pickerStyle(.segmented)
             if draft.usesPhase {
                 Text("PHASE 使用系统默认输出与独立播放时钟。建议先降低音量。当前后端强制使用点声源，无法保证设备采样率和独占输出。").font(.caption).foregroundStyle(JacketTheme.accentWarm)
+            }
+            DisclosureGroup("自定义 HRIR / BRIR / HpTF · 实验") {
+                if let name = player.referenceHRIRName {
+                    LabeledContent("本次会话的双耳数据", value: name)
+                    Button("清除并返回 Apple 后端") { player.clearReferenceHRIR() }
+                }
+                Button("导入 SOFA 桥接或双音箱 BRIR JSON…") {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.json]
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    guard panel.runModal() == .OK, let url = panel.url else { return }
+                    Task { @MainActor in
+                        do { try await player.loadReferenceHRIR(from: url) }
+                        catch { actionMessage = "HRIR 导入失败：\(error.localizedDescription)" }
+                    }
+                }
+                if let name = player.referenceHeadphoneName {
+                    LabeledContent("本次会话的 HpTF", value: name)
+                    Button("旁路耳机补偿") { player.clearReferenceHeadphone() }
+                }
+                Button("导入耳机 HpTF 曲线 JSON…") {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.json]
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    guard panel.runModal() == .OK, let url = panel.url else { return }
+                    Task { @MainActor in
+                        do { try await player.loadReferenceHeadphone(from: url); actionMessage = nil }
+                        catch { actionMessage = "HpTF 导入失败：\(error.localizedDescription)" }
+                    }
+                }
+                if let actionMessage { Text(actionMessage).font(.caption) }
+                Text("只用于本地、干声虚拟双音箱和固定头位，输出采样率必须匹配。BRIR 已包含房间，不叠加人工房间；HpTF 只作用于自定义双耳输出。不支持头动或实时输入，不符合条件自动返回 Apple 后端。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             LabeledContent("个性化空间音频", value: AppleCapabilities.profile
                 ? "已签名授权，由系统根据个人配置应用" : "当前签名无权限，使用通用渲染")
@@ -386,6 +474,14 @@ struct SpatialSettingsView: View {
                     if draft.next.multiResolution {
                         Text("长窗估计低频方向，短窗跟踪高频瞬态。整曲和分块分析会增加计算量，实时输入仍使用因果单窗。")
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Toggle("主声置信保护（实验）",isOn:binding(\.next.confidenceProtectionEnabled))
+                    Text("在约 120–800 Hz 优先保留稳定方向、中央、硬声像和起音；低置信时减少环境发送。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if draft.effectiveAmbient == .multiband {
+                        Toggle("在分频环境发送级应用目标协方差（实验）",
+                               isOn:binding(\.next.directionalSendCovarianceEnabled))
+                            .help("将协方差约束移至实际四向发送，保留前方主声；不会叠加原始残余协方差处理。")
                     }
                     numberRow("目标协方差","降低环境残余的声道相关性。0 关闭，声像保真为 1 时停用。",\.next.covarianceStrength)
                     Slider(value:binding(\.next.covarianceStrength),in:0...1,step:0.05)
@@ -525,6 +621,8 @@ struct SpatialSettingsView: View {
         Toggle("独立晚混响",isOn:binding(\.next.lateEnabled))
         if draft.next.lateEnabled {
             Toggle("八向 FDN 晚混响",isOn:binding(\.next.fdnEnabled))
+            Toggle("中低频晚混响避让（实验）",isOn:binding(\.next.lateSendBudgetEnabled))
+                .help("仅调节人工晚混响的输入，不改干声、早反射或录音自身的环境声。")
             if draft.next.fdnEnabled {
                 Text("八条反馈延迟线独立定位，高频衰减更快。相对双声道晚混响，每分钟音频在 48 kHz 约多用 66 MiB 缓存。")
                     .font(.caption).foregroundStyle(.secondary)

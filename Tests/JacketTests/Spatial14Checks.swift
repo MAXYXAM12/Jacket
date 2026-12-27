@@ -136,6 +136,9 @@ private func testFDN14(_ rate:Double,_ settings:SpatialSettings) throws {
 }
 
 func checkSpatial14() throws {
+    try checkDirectionalPAExperiments()
+    try checkPrimaryAmbientConfidence()
+    try checkRoomMetrics15()
     try testTransport()
     try testYawPrediction()
     var presets=[SpatialSettings]()
@@ -156,9 +159,24 @@ func checkSpatial14() throws {
         try testFDN14(rate,presets[5])
     }
     let decay=try require(SpatialRoomProcessor.measureLateDecay(settings:presets[5]),"FDN decay")
+    let directions=try require(decay.directionalTail,"eight-direction diagnostics")
+    try expect(directions.directions.map(\.azimuthDegrees) == [-38,38,-82,82,-124,124,-160,160],
+               "FDN diagnostics follow the actual send order")
+    try expect(abs(directions.directions.map(\.energyFraction).reduce(0,+)-1)<1e-12,
+               "FDN energy fractions are normalized")
+    try expect(abs(directions.leftRightBalanceDB ?? 99)<0.5 &&
+               (0...1).contains(directions.meanAbsolutePairCorrelation ?? -1) &&
+               (0...1).contains(directions.earlyOccupancy ?? -1), "finite and bounded directional metrics")
     let bass=try require(decay.bands[1].rt60FromT20,"low RT")
     let high=try require(decay.bands[6].rt60FromT20,"high RT")
     try expect(high<bass && abs(bass-decay.designRT60)<0.16,"band RT60 \(bass) \(high)")
+    try expect(DirectionalRoom.earlyDecay([1,0,0],rate:48000)==nil,"no fictitious direct EDT")
+    var shortest = presets[5]
+    shortest.lateRt60Seconds = 0.10
+    shortest.erPreset = .smallRoom
+    let shortDecay = try require(SpatialRoomProcessor.measureLateDecay(settings: shortest), "short FDN curve")
+    try expect(shortDecay.seconds.count > 2 && shortDecay.rt60FromT20 == nil && shortDecay.rt60FromT30 == nil,
+               "short stepped FDN keeps the curve without claiming a broadband fit")
     try expect(DirectionalRoom.earlyDecay([1,0,0],rate:48000)==nil,"no fictitious direct EDT")
     let ref=try require(DirectionalRoom.reference(presets[5],side:0),"FDN reference")
     print("PASS  FDN RT60 targets",decay.designRT60,"250/8k",bass,high,"DRR",ref.drrDB as Any,"C80",ref.c80DB as Any,"EDT",ref.edt as Any)

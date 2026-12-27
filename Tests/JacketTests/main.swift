@@ -1022,6 +1022,9 @@ if CommandLine.arguments.contains("--render-14") {
 if CommandLine.arguments.contains("--benchmark-14") {
     do { try benchmarkSpatial14(); exit(0) } catch { print("FAIL",error); exit(1) }
 }
+if CommandLine.arguments.contains("--pa-ablation") {
+    do { try checkSpatialQuickControls(); try checkPrimaryAmbientAblation(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
 if CommandLine.arguments.contains("--spatial-14") {
     do { try checkSpatial14(); exit(0) } catch { print("FAIL",error); exit(1) }
 }
@@ -1083,6 +1086,9 @@ if CommandLine.arguments.contains("--output-audit") {
     }
     exit(0)
 }
+if CommandLine.arguments.contains("--sample-rate-matrix") {
+    do { try checkSampleRateMatrix(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
 if CommandLine.arguments.contains("--sweep-src") {
     do { try sweepSRC(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
@@ -1129,6 +1135,11 @@ if let idx = CommandLine.arguments.firstIndex(of:"--separation") {
 }
 if CommandLine.arguments.contains("--spatial-dsp") {
     do {
+        try checkRoomMetrics15()
+        try checkPrimaryAmbientConfidence()
+        try checkSOFAHRIRReference()
+        try checkOfflineHRIRRenderer()
+        try checkMappedPCMReference()
         try checkSineAnalysis()
         try checkPeakProtection()
         try checkSpatialAudio(includeHRTF: false)

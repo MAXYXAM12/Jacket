@@ -24,10 +24,17 @@ print "Jacket SDK: $linked_sdk (active: $sdk_version)"
 "$bin/JacketChecks" --live-input
 "$bin/JacketChecks" --yaw-calibration
 "$bin/JacketChecks" --spatial-14
+"$bin/JacketChecks" --spatial-dsp
+"$bin/JacketChecks" --pa-ablation
+"$bin/JacketChecks" --sample-rate-matrix
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")
-app="$stage/Jacket.app"
+name="Jacket"
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :JacketLocalExperiment' Resources/Info.plist 2>/dev/null || true)" == true ]]; then
+    name="Jacket ${version} Lab"
+fi
+app="$stage/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/Jacket" "$bin/JacketAnalyzer" "$contents/MacOS/"
@@ -56,7 +63,7 @@ print "ZIP   $zip"
 if [[ "$1" == "--dmg" ]]; then
     image="$stage/image"
     mkdir "$image"
-    ditto "$app" "$image/Jacket.app"
+    ditto "$app" "$image/$name.app"
     ln -s /Applications "$image/Applications"
     # Build a read-only HFS+ image without attaching a virtual disk.
     hdiutil makehybrid -quiet -hfs -hfs-volume-name Jacket -o "$stage/source.dmg" "$image"

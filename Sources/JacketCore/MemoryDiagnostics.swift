@@ -29,7 +29,7 @@ public enum MemoryDiagnostics {
     public static var logURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base
-            .appendingPathComponent("Jacket", isDirectory: true)
+            .appendingPathComponent(JacketAppVariant.applicationSupportName, isDirectory: true)
             .appendingPathComponent("memory.log")
     }
 

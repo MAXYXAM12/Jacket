@@ -25,7 +25,7 @@ public enum ArtworkStore {
     public static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base
-            .appendingPathComponent("Jacket", isDirectory: true)
+            .appendingPathComponent(JacketAppVariant.applicationSupportName, isDirectory: true)
             .appendingPathComponent("Artwork", isDirectory: true)
     }
 

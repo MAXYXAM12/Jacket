@@ -67,7 +67,7 @@ public final class LibraryStore: ObservableObject {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         usesSynchronousStorage = customURL != nil
         storageURL = customURL ?? base
-            .appendingPathComponent("Jacket", isDirectory: true)
+            .appendingPathComponent(JacketAppVariant.applicationSupportName, isDirectory: true)
             .appendingPathComponent("Library.json")
         load()
         // Older snapshots may be missing album/cover/track-number tags. Re-read
@@ -162,13 +162,14 @@ public final class LibraryStore: ObservableObject {
         var roots = Set<String>()
         var incomplete = Set<String>()
         var singles = Set<String>()
+        var confirmedMissingSingles = Set<String>()
         var signatures: [String: FileSignature] = [:]
         var decoded: [Track] = []
         var skipped = 0
         var unreadable = Set<String>()
     }
 
-    private nonisolated static func scan(_ urls: [URL], known: [String: FileSignature], refreshingRoots: Set<String>) -> Batch {
+    private nonisolated static func scan(_ urls: [URL], known: [String: FileSignature], refreshingRoots: Set<String>, refreshingSingles: Set<String>) -> Batch {
         let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
         var batch = Batch()
@@ -190,6 +191,9 @@ public final class LibraryStore: ObservableObject {
                       let signature = LibraryScanner.signature(for: url) {
                 batch.singles.insert(url.path)
                 batch.signatures[url.path] = signature
+            } else if refreshingSingles.contains(url.path),
+                      LibraryPresence.confirmedMissingStandalone(url) {
+                batch.confirmedMissingSingles.insert(url.path)
             } else { batch.skipped += 1 }
         }
         let changed = batch.signatures.compactMap { path, signature in
@@ -213,8 +217,9 @@ public final class LibraryStore: ObservableObject {
     private func update(_ urls: [URL], refreshing: Bool, silent: Bool) async {
         let known = fileSignatures
         let refreshingRoots = refreshing ? Set(folders) : []
+        let refreshingSingles = refreshing ? individualFiles : []
         let batch = await Task.detached(priority: silent ? .utility : .userInitiated) {
-            Self.scan(urls, known: known, refreshingRoots: refreshingRoots)
+            Self.scan(urls, known: known, refreshingRoots: refreshingRoots, refreshingSingles: refreshingSingles)
         }.value
         let previous = Set(folders)
         let previousSingles = individualFiles
@@ -226,8 +231,11 @@ public final class LibraryStore: ObservableObject {
         if missing != incompleteFolders { incompleteFolders = missing }
 
         let vanished = refreshing ? tracks.filter { item in
-            batch.signatures[item.path] == nil && (!individualFiles.contains(item.path) || !FileManager.default.fileExists(atPath: item.path)) && !batch.unreadable.contains(item.path)
-                && batch.roots.contains { Self.contains(item.path, in: $0) }
+            guard batch.signatures[item.path] == nil, !batch.unreadable.contains(item.path) else { return false }
+            if individualFiles.contains(item.path) {
+                return batch.confirmedMissingSingles.contains(item.path)
+            }
+            return batch.roots.contains { Self.contains(item.path, in: $0) }
                 && !batch.incomplete.contains { Self.contains(item.path, in: $0) }
         } : []
         let added = batch.decoded.filter { known[$0.path] == nil }.count

@@ -63,6 +63,11 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
         get { refinement.usesWPE }
         set { refinement = nmfEnabled ? (newValue ? .combined : .nmf) : (newValue ? .wpe : .off) }
     }
+    private var protectConfidence: Bool?
+    public var confidenceProtectionEnabled: Bool {
+        get { protectConfidence ?? false }
+        set { protectConfidence = newValue ? true : nil }
+    }
     private var protectSustains: Bool?
     public var sustainProtectionEnabled: Bool {
         get { protectSustains ?? false }
@@ -83,6 +88,11 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
     private var secondOrder: Bool?
     private var timingOffset: Bool?
     private var noTail: Bool?
+    private var lateSendBudget: Bool?
+    public var lateSendBudgetEnabled: Bool {
+        get { lateSendBudget ?? false }
+        set { lateSendBudget = newValue ? true : nil }
+    }
     public var extraReflections: Bool {
         get { secondOrder ?? false }
         set { secondOrder = newValue ? true : nil }
@@ -108,6 +118,8 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
         get { unit(spreadAmount,0.8) }
         set { spreadAmount=unit(newValue,0.8) }
     }
+    // Preserve an absent (legacy/default) field when undoing a shortcut.
+    mutating func restoreDiffusionAmount(from old: Self) { spreadAmount = old.spreadAmount }
     public var diffusionLowMid: Double {
         get { unit(spreadLowMid,0.85) }
         set { spreadLowMid=unit(newValue,0.85) }
@@ -122,6 +134,11 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
     }
     private var multiscale: Bool?
     private var spatialTarget: Double?
+    private var directionalSendTarget: Bool?
+    public var directionalSendCovarianceEnabled: Bool {
+        get { directionalSendTarget == true }
+        set { directionalSendTarget = newValue ? true : nil }
+    }
     private var predictionLimit: Double?
     private var directionalTail: Bool?
     public var multiResolution: Bool {

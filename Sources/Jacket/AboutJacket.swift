@@ -18,8 +18,12 @@ struct AboutJacket: View {
                     Text("版本 \(version) · 构建 \(build)").foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
-                Button(checking ? "正在检查…" : "检查软件更新") { checking = true }
-                    .disabled(checking)
+                if JacketAppVariant.isLocalExperiment {
+                    Text("本地试验版").font(.caption)
+                } else {
+                    Button(checking ? "正在检查…" : "检查软件更新") { checking = true }
+                        .disabled(checking)
+                }
             }.padding(.vertical, 6)
             if !result.isEmpty {
                 HStack {
@@ -35,7 +39,7 @@ struct AboutJacket: View {
         } header: {
             Label("关于 Jacket", systemImage: "info.circle")
         } footer: {
-            Text("点击检查时仅查询 GitHub 上的最新正式版。下载与安装由你确认。")
+            Text(JacketAppVariant.isLocalExperiment ? "本地试验版使用独立曲库与设置，不查询更新。" : "点击检查时仅查询 GitHub 上的最新正式版。下载与安装由你确认。")
         }
         .task(id: checking) {
             guard checking else { return }

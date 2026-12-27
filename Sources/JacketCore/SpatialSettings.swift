@@ -480,8 +480,11 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public var sideSend = 1.0
     public var streaming = false
     public var separateTail = false
+    public var lateSendBudgetEnabled = false
     public var multiResolution = false
+    public var confidenceProtection = false
     public var covarianceStrength = 0.0
+    public var directionalSendCovariance = 0.0
     public var fdnEnabled = false
     public var centerAllocation = 0.0
     public var protectSustains = false
@@ -498,7 +501,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public var diffusionTransient = 0.9
     func makeDiffusion(rate:Double) -> AdaptiveDiffusion {
         AdaptiveDiffusion(rate:rate,amount:diffusionAmount,lowMid:diffusionLowMid,
-                         adaptive:diffusionAdaptive,transientProtection:diffusionTransient)
+                         adaptive:diffusionAdaptive,transientProtection:diffusionTransient,sendCovariance:directionalSendCovariance)
     }
     public var layout: SpatialLayout
     public var stabilizeCenter: Bool = true
@@ -664,8 +667,10 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             sideReverbBlend: room ? settings.sideReverbBlend : defaults.sideReverbBlend
         )
         separateTail = tail
+        lateSendBudgetEnabled = tail && settings.next.lateSendBudgetEnabled
         fdnEnabled = tail && settings.next.fdnEnabled
         multiResolution = model && settings.next.multiResolution
+        confidenceProtection = model && settings.next.confidenceProtectionEnabled
         covarianceStrength = model ? settings.next.covarianceStrength*(1-settings.primaryImagePreservation) : 0
         directionalFocus = model ? settings.directionalFocus : 0
         stabilizeCenter = !decomposing || settings.stabilizeCenter
@@ -678,6 +683,10 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         understand = decomposing && settings.next.understand
         ambient = adaptive ? settings.effectiveAmbient : .bed
         if ambient == .multiband {
+            if model && settings.next.directionalSendCovarianceEnabled && settings.next.diffusionAmount > 0 {
+                directionalSendCovariance = covarianceStrength
+                covarianceStrength = 0 // Do not decorrelate twice in this experiment.
+            }
             diffusionAmount=settings.next.diffusionAmount
             diffusionLowMid=diffusionAmount > 0 ? settings.next.diffusionLowMid : 0.85
             diffusionAdaptive=diffusionAmount > 0 && settings.next.diffusionAdaptive

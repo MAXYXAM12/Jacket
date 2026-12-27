@@ -26,6 +26,12 @@ func checkDirectionalRoom() throws {
         }
         let stats=try require(DirectionalRoom.reference(s,side:0),"impulse")
         let ratio=try require(stats.drrDB,"DRR")
+        let arrival = try require(stats.earliestReflectionMilliseconds, "first reflection")
+        try expect(abs(arrival - 1000 * left.map(\.relativeDelaySeconds).min()!) < 1e-10,
+                   "early arrival follows the active ray table")
+        try expect(abs(stats.directEnergyFraction + stats.earlyEnergyFraction + stats.lateEnergyFraction - 1) < 1e-12,
+                   "energy fractions share the same reference plane")
+        if k == 1 { try expect(stats.lateEnergyFraction < 1e-12, "no model late power when disabled") }
         let early=try require(stats.earlyRatioDB,"early ratio")
         if k==1 { try expect(abs(early-ratio)<1e-6,"early only") }
         else { try expect(early>ratio && stats.c80DB != nil,"independent tail") }
@@ -37,6 +43,9 @@ func checkDirectionalRoom() throws {
     let reduced=try require(DirectionalRoom.reference(s,side:0)?.earlyRatioDB,"half send")
     try expect(abs(reduced-normal-6.0206)<0.001,"amplitude dB")
     s.sideReverbBlend=0
+    let lateOnly = try require(DirectionalRoom.reference(s,side:0), "late-only budget")
+    try expect(lateOnly.earliestReflectionMilliseconds == nil && lateOnly.earlyEnergyFraction == 0 &&
+               lateOnly.lateEnergyFraction > 0, "zero ER removes arrivals without disabling late sends")
     try expect(SpatialRoomProcessor.earlyTaps(settings:s).isEmpty && DirectionalRoom.reference(s,side:0)?.drrDB != nil,"zero ER independent")
     s.layout = .directStereo; s.erEnabled=true
     for rate in [44100.0,48000.0,88200.0,96000.0] {

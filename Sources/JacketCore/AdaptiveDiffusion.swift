@@ -114,11 +114,13 @@ public final class AdaptiveDiffusion {
     private var bass, middle, treble: Band
     private let a,b,c: Float
     private let bypass: Bool
+    private var directionalTarget: DirectionalSendCovariance?
 
-    public init(rate: Double, amount: Double, lowMid: Double, adaptive: Bool, transientProtection: Double) {
+    public init(rate: Double, amount: Double, lowMid: Double, adaptive: Bool, transientProtection: Double, sendCovariance: Double = 0) {
         func unit(_ v: Double)->Float { v.isFinite ? Float(min(1,max(0,v))) : 0 }
         let strength=unit(amount), lower=unit(lowMid)
         bypass=strength==0
+        directionalTarget = sendCovariance > 0 ? .init(rate:rate,strength:sendCovariance) : nil
         func pole(_ f:Double)->Float { Float(1-exp(-2*Double.pi*f/rate)) }
         // Gentle overlapping splits. The nominal listening bands are
         // <120, 120–500, 500–2500 and above; actual poles are tuned to
@@ -136,6 +138,7 @@ public final class AdaptiveDiffusion {
         if bypass { return SIMD4(l,r,0,0) }
         let x=left.bands(l,a,b,c), y=right.bands(r,a,b,c)
         let q=bass.tick(x[0],y[0])+middle.tick(x[1],y[1])+treble.tick(x[2],y[2])
-        return SIMD4(l-q[0],r-q[1],q[0],q[1])
+        let sends = SIMD4(l-q[0],r-q[1],q[0],q[1])
+        return directionalTarget?.process(sends) ?? sends
     }
 }

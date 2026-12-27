@@ -31,7 +31,7 @@ final class WindowedPreparation {
             guard !cancelled(), let model = ModelPrimaryAmbientProcessor(sampleRate:rate,
                 transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
                 ambientLearning:config.primaryAmbientLearning, imagePreservation:config.primaryImagePreservation,
-                focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength) else { return }
+                focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength, confidenceProtection:config.confidenceProtection) else { return }
             let n = left.count
             var l = [Float](repeating:0,count:n), r = l
             let a = data[0]+start, b = data[1]+start
@@ -61,19 +61,19 @@ final class WindowedPreparation {
     private var frozenMusic: MusicGuidance?
     private let cancelled: @Sendable () -> Bool
     init(stereo:AVAudioPCMBuffer, config:SpatialPrepConfig, work:PreparationWork,
-         cancelled:@escaping @Sendable () -> Bool) throws {
+         diskBacked:Bool = false, cancelled:@escaping @Sendable () -> Bool) throws {
         let rate = stereo.format.sampleRate
         let frames = stereo.frameLength
         guard let mono = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1),
-              let l = AVAudioPCMBuffer(pcmFormat:mono,frameCapacity:frames),
-              let r = AVAudioPCMBuffer(pcmFormat:mono,frameCapacity:frames),
-              let bed = AVAudioPCMBuffer(pcmFormat:stereo.format,frameCapacity:frames) else {
+              let l = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked),
+              let r = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked),
+              let bed = PreparedPCMAllocator.make(stereo.format,frames:frames,diskBacked:diskBacked) else {
             throw AudioPipelineError.trackTooLong
         }
         l.frameLength = frames
         r.frameLength = frames
         bed.frameLength = frames
-        guard let scene = SpatialScene.Mapper(bed,config:config) else {
+        guard let scene = SpatialScene.Mapper(bed,config:config,diskBacked:diskBacked) else {
             throw AudioPipelineError.trackTooLong
         }
         self.stereo = stereo
@@ -87,13 +87,13 @@ final class WindowedPreparation {
         ambient = bed
         var fronts = [l,r]
         if config.centerAllocation > 0 {
-            guard let c = AVAudioPCMBuffer(pcmFormat:mono,frameCapacity:frames) else {
+            guard let c = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked) else {
                 throw AudioPipelineError.trackTooLong
             }
             c.frameLength = frames
             fronts.append(c)
         }
-        let tail = config.separateTail ? SpatialChannels.makeTail(stereo.format,frames,fdn:config.fdnEnabled) : nil
+        let tail = config.separateTail ? SpatialChannels.makeTail(stereo.format,frames,fdn:config.fdnEnabled,diskBacked:diskBacked) : nil
         guard tail != nil || !config.separateTail else { throw AudioPipelineError.trackTooLong }
         output = SpatialChannels(layout:.adaptive,buffers:fronts,monoFormat:mono,
                                  stereoBuffer:bed,routed:scene.buffers,lateBed:tail)
@@ -116,8 +116,16 @@ final class WindowedPreparation {
         let limit = final ? decoded : decoded - max(2,Int(ceil(0.010*rate)))
         while start < limit {
             if cancelled() { throw AudioPipelineError.cancelled }
-            let target = start == 0 ? min(lanes,3) : lanes
+            // The trailing overlap is still withheld. Publish one safe prefix
+            // at a time during startup instead of waiting for three windows.
+            // Begin wider parallel batches only after a two-window lead.
+            let steadyLanes = work.streamingGate == nil ? lanes : min(lanes,3)
+            let target = sent < 2 * step ? 1 : steadyLanes
             if !final && start+(target-1)*step+length > limit { return }
+            if let gate = work.streamingGate,
+               !gate.awaitPermission(at:Double(start)/rate,cancelled:cancelled) {
+                throw AudioPipelineError.cancelled
+            }
             var group = [Window]()
             var done = false
             for _ in 0..<target {

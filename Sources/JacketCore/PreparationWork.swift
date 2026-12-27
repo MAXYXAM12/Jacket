@@ -9,12 +9,15 @@ public final class PreparationWork: @unchecked Sendable {
     private var timeline: MusicGuidance?
     private let onStage: @Sendable (String) -> Void
     public let prefix: ((PreparedAudio, Int) -> Void)?
+    let streamingGate: StreamingDecodeGate?
     public init(expectsMusic: Bool,
                 stage: @escaping @Sendable (String) -> Void = { _ in },
-                prefix: ((PreparedAudio, Int) -> Void)? = nil) {
+                prefix: ((PreparedAudio, Int) -> Void)? = nil,
+                streamingGate: StreamingDecodeGate? = nil) {
         if !expectsMusic { timeline = MusicGuidance() }
         self.onStage = stage
         self.prefix = prefix
+        self.streamingGate = streamingGate
     }
     public func stage(_ name: String) { onStage(name) }
     public func supply(_ music: MusicGuidance) {
@@ -98,6 +101,7 @@ public extension SpatialSettings {
                 let c=SpatialPrepConfig(settings:self)
                 if c.multiResolution { steps.append("多分辨率") }
                 if c.covarianceStrength>0 { steps.append("目标协方差") }
+                if c.directionalSendCovariance>0 { steps.append("环境发送级目标协方差") }
                 if next.understand { steps.append("乐器辅助") }
                 steps.append("M/S 发送")
                 if usesIndependentCenter { steps.append("L/C/R 独立中置") }

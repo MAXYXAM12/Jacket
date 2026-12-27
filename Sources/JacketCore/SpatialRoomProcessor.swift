@@ -130,8 +130,10 @@ public enum SpatialRoomProcessor {
     final class LateField {
         private var left, right: State
         private let network:DiffuseFDN.Multiband?
+        private var sendBudget: LateSendBudget?
         init?(rate:Double, config:SpatialPrepConfig) {
             guard config.separateTail else { return nil }
+            sendBudget = config.lateSendBudgetEnabled ? LateSendBudget(rate: rate) : nil
             network=config.fdnEnabled ? .init(rate:rate,config:config) : nil
             left = State(sampleRate:rate,config:config,send:1)
             right = State(sampleRate:rate,config:config,send:1,channelVariant:1)
@@ -144,17 +146,23 @@ public enum SpatialRoomProcessor {
             if let network {
                 for i in span {
                     if i%4096==0 && cancelled() { return false }
-                    let y=network.sample(Double(l[i]),Double(r[i]))
+                    let send = source(l[i], r[i])
+                    let y = network.sample(send.0, send.1)
                     for c in 0..<8 { data[c][i]=Float(y[c]) }
                 }
                 return true
             }
             for i in span {
                 if i % 8192 == 0 && cancelled() { return false }
-                data[0][i] = Float(left.lateSample(Double(l[i])))
-                data[1][i] = Float(right.lateSample(Double(r[i])))
+                let send = source(l[i], r[i])
+                data[0][i] = Float(left.lateSample(send.0))
+                data[1][i] = Float(right.lateSample(send.1))
             }
             return true
+        }
+
+        private func source(_ l: Float, _ r: Float) -> (Double, Double) {
+            sendBudget?.apply(Double(l), Double(r)) ?? (Double(l), Double(r))
         }
     }
 
@@ -214,6 +222,7 @@ public enum SpatialRoomProcessor {
         var energy = [Double](repeating: 0, count: frameCount)
         let centers: [Double] = includeBands ? [125, 250, 500, 1000, 2000, 4000, 8000] : []
         let network=config.fdnEnabled ? DiffuseFDN.Multiband(rate:sampleRate,config:config) : nil
+        var directional = network.map { _ in DirectionalTailStatistics.Accumulator(sampleRate: sampleRate) }
         let count=network==nil ? 1:8
         var filters = (0..<count).flatMap { _ in centers.map { RoomOctaveFilter(rate:sampleRate,center:$0) } }
         // Sum energy in 1 ms bins to bound the band analysis memory, even
@@ -224,6 +233,7 @@ public enum SpatialRoomProcessor {
             if frame % 4096 == 0 && Task.isCancelled { return nil }
             let input = frame == 0 ? 1.0:0.0
             let taps = network?.sample(input,0)
+            if let taps { directional?.append(taps) }
             for channel in 0..<count {
                 let sample=taps?[channel] ?? state.lateSample(input)
                 energy[frame]+=sample*sample
@@ -242,7 +252,8 @@ public enum SpatialRoomProcessor {
         }
         return .init(seconds: overall.seconds, energyDb: overall.energyDb,
                      designRT60: design, rt60FromT20: overall.rt60FromT20,
-                     rt60FromT30: overall.rt60FromT30, bands: bands)
+                     rt60FromT30: overall.rt60FromT30, bands: bands,
+                     directionalTail: directional?.finish(angles: DiffuseFDN.Multiband.angles))
     }
 
     @discardableResult

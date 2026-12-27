@@ -1,5 +1,4 @@
 import Foundation
-import simd
 
 /// A backend-independent HRIR representation. No dataset is bundled.
 /// Importers must preserve measurement sample rate, explicit delays and the
@@ -9,7 +8,7 @@ public struct DirectionalHRIR: Sendable {
     public let left: [Double]
     public let right: [Double]
     public init?(direction: SIMD3<Double>, left: [Double], right: [Double]) {
-        let length = simd_length(direction)
+        let length = hrirLength(direction)
         guard length.isFinite, length > 0, !left.isEmpty, left.count == right.count,
               left.allSatisfy(\.isFinite), right.allSatisfy(\.isFinite) else { return nil }
         self.direction = direction / length
@@ -32,18 +31,19 @@ public struct BinauralConvolver {
 
     public init?(sampleRate: Double, dataset: [DirectionalHRIR],
                  initialDirection: SIMD3<Double>) {
-        guard sampleRate.isFinite, sampleRate > 0, let first = dataset.first,
+        guard sampleRate.isFinite, sampleRate > 0, hrirLength(initialDirection).isFinite,
+              hrirLength(initialDirection) > 0, let first = dataset.first,
               dataset.allSatisfy({ $0.left.count == first.left.count }) else { return nil }
         self.sampleRate = sampleRate
         self.dataset = dataset
-        active = dataset.max(by: { simd_dot($0.direction, initialDirection) < simd_dot($1.direction, initialDirection) }) ?? first
+        active = dataset.max(by: { hrirDot($0.direction, initialDirection) < hrirDot($1.direction, initialDirection) }) ?? first
         history = [Double](repeating: 0, count: first.left.count)
     }
 
     public mutating func select(direction: SIMD3<Double>, fadeSamples: Int = 128) {
-        guard simd_length(direction).isFinite, simd_length(direction) > 0,
+        guard hrirLength(direction).isFinite, hrirLength(direction) > 0,
               fadeRemaining == 0,
-              let next = dataset.max(by: { simd_dot($0.direction, direction) < simd_dot($1.direction, direction) }),
+              let next = dataset.max(by: { hrirDot($0.direction, direction) < hrirDot($1.direction, direction) }),
               next.direction != active.direction else { return }
         if fadeSamples > 0 {
             previous = active
@@ -74,4 +74,13 @@ public struct BinauralConvolver {
         }
         return (left, right)
     }
+}
+
+
+private func hrirLength(_ value: SIMD3<Double>) -> Double {
+    hypot(hypot(value.x, value.y), value.z)
+}
+
+private func hrirDot(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
+    a.x * b.x + a.y * b.y + a.z * b.z
 }
