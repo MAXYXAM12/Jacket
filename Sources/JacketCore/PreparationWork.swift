@@ -107,6 +107,7 @@ public extension SpatialSettings {
                 if next.understand { steps.append("乐器辅助") }
                 steps.append("M/S 发送")
                 if usesFiveDirections { steps.append("五方向主声") }
+                else if next.fiveDirections { steps.append(usesPhase ? "前方双音箱（PHASE 下五方向不生效）" : "前方双音箱（五方向未启用）") }
                 else if usesIndependentCenter { steps.append("L/C/R 独立中置") }
                 else if next.independentCenter { steps.append("前方双音箱（中置未启用）") }
                 steps.append(effectiveAmbient.rawValue)

@@ -628,7 +628,7 @@ struct BasicSettingsView: View {
             }
 
             HStack {
-                Text("估算峰值目标")
+                Text("干声峰值目标（空间化前）")
                 Spacer()
                 TextField(
                     "天花板",
@@ -646,7 +646,7 @@ struct BasicSettingsView: View {
                     .foregroundStyle(JacketTheme.secondaryText)
             }
 
-            Toggle("响度归一化", isOn: $player.normalizationEnabled)
+            Toggle("响度对齐（只降不升）", isOn: $player.normalizationEnabled)
             HStack {
                 Text("目标响度（仅衰减）")
                 Spacer()
@@ -665,7 +665,7 @@ struct BasicSettingsView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
             }
-            Text("按整曲积分响度与估算峰值决定静态衰减，不提升较安静的曲目、不插入 Limiter。Float32 格式并不保证后续硬件不会过载；HRTF 最终峰值尚无硬限制。参数随下次载入生效，也可立即重新处理。")
+            Text("「干声峰值目标」同时作为输出余量衰减与响度对齐的参考上限，作用于空间化之前的干声；两者合并为一次静态衰减（取 min(0, 各项衰减)），不提升安静曲目、不插入 Limiter。开启输出余量衰减或响度对齐会禁用空间页的「流式分块分析」，开启输出余量衰减还会禁用「首批就绪后播放」。空间化与混响后峰值仍可能超过该目标；后级 Apple Peak Limiter 使用自身默认阈值。参数随下次载入或点下方按钮生效。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

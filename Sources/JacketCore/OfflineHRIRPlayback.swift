@@ -1,10 +1,28 @@
 import AVFAudio
 import Foundation
 
-enum OfflineHRIRPlayback {
-    static func supports(_ settings: SpatialSettings) -> Bool {
-        settings.enabled && settings.layout == .directStereo && !settings.effectiveRoomEnabled
-            && !settings.trackingEnabled && !settings.manualYawEnabled && !settings.outputLimiter
+public enum OfflineHRIRPlayback {
+    public static func supports(_ settings: SpatialSettings) -> Bool {
+        blockers(settings: settings).isEmpty
+    }
+
+    /// Exact settings reasons preventing custom HRIR/BRIR playback from
+    /// replacing the selected Apple backend. Shared by playback diagnostics
+    /// and the settings UI so a fallback is never silent.
+    public static func blockers(settings s: SpatialSettings,
+                         outputSampleRate: Double? = nil,
+                         datasetSampleRate: Double? = nil) -> [String] {
+        var reasons: [String] = []
+        if !s.enabled { reasons.append("空间音频总开关未开启") }
+        if s.layout != .directStereo { reasons.append("渲染模式需为「\(SpatialLayout.directStereo.title)」（当前为「\(s.layout.title)」）") }
+        if s.effectiveRoomEnabled { reasons.append("房间/反射已开启（请在「房间」页关闭房间开关）") }
+        if s.trackingEnabled { reasons.append("自动头动追踪已开启（请将听者姿态设为「固定正前方」）") }
+        if s.manualYawEnabled { reasons.append("手动偏航测试已开启（请将听者姿态设为「固定正前方」）") }
+        if s.outputLimiter { reasons.append("Apple Peak Limiter 已开启（开启限幅器会回退到 HRTF HQ）") }
+        if let outputSampleRate, let datasetSampleRate, abs(outputSampleRate - datasetSampleRate) >= 0.5 {
+            reasons.append(String(format: "HRIR 采样率与输出不匹配（HRIR %.0f Hz，输出 %.0f Hz）", datasetSampleRate, outputSampleRate))
+        }
+        return reasons
     }
 
     static func render(_ audio: PreparedAudio, dataset: ReferenceBinauralDataset,

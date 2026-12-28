@@ -159,6 +159,9 @@ public final class LiveInputSession: ObservableObject {
         if config.usesPhase { config.next.backend = .hrtfHQ; notes.append("PHASE 暂不支持连续输入，使用 HRTF HQ") }
         if config.layout == .msThree && config.enabled { notes.append("实时 M/S 使用因果分频，本地使用零相位分频") }
         if config.layout == .adaptive && config.enabled {
+            if config.primaryAmbientAlgorithm != .covarianceModel {
+                notes.append("所选「\(config.primaryAmbientAlgorithm.title)」在实时输入下强制改为协方差模型")
+            }
             config.primaryAmbientAlgorithm = .covarianceModel
             notes.append("在线协方差 P/A（并非整曲模型）")
             if config.next.refine || config.next.understand { notes.append("NMF/WPE 和乐器辅助不启用") }

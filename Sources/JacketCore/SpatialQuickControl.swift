@@ -8,12 +8,12 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .primary: "主声保持"
+        case .primary: "声像保真"
         case .diffusion: "环境扩散"
         case .distance: "声源距离"
         case .reflections: "早反射"
         case .late: "晚期空间"
-        case .transient: "瞬态保护"
+        case .transient: "主声瞬态保留"
         }
     }
 
@@ -73,8 +73,17 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
         case .diffusion: return pa && effective.ambient == .multiband
         case .distance: return settings.layout.hasPointSources
         case .reflections:
-            return (settings.usesRays || effective.roomEnabled) && settings.sideReverbBlend > 0
-        case .late: return effective.separateTail || (effective.roomEnabled && settings.sideReverbBlend > 0)
+            guard (settings.usesRays || effective.roomEnabled) else { return false }
+            // In M/S, Mid keeps its own reverb send and still reads earlyLevelDb.
+            return settings.sideReverbBlend > 0 ||
+                (settings.layout == .msThree && settings.centerReverbBlend > 0)
+        case .late:
+            if effective.separateTail { return true }
+            // lateLevelDb also sets Apple Reverb's wet level, and is used by Mid room in M/S.
+            guard settings.effectiveRoomEnabled && !settings.usesPhase,
+                  settings.next.room == .jacket || settings.next.room == .apple else { return false }
+            return settings.sideReverbBlend > 0 ||
+                (settings.layout == .msThree && settings.centerReverbBlend > 0)
         case .transient: return pa && effective.primaryAmbientAlgorithm != .classic
         }
     }

@@ -314,6 +314,13 @@ public final class AudioPlayer: ObservableObject {
     private var isPreviewingControlVolume = false
     @Published public private(set) var referenceHRIRName: String?
     private var referenceHRIR: ReferenceBinauralDataset?
+    /// Session HRIR rate for settings diagnostics; not persisted.
+    public var referenceHRIRSampleRate: Double? { referenceHRIR?.sampleRate }
+    /// Effective output rate custom HRIR would be convolved at for the current track.
+    public var expectedCustomHRIROutputSampleRate: Double? {
+        guard let currentTrack else { return nil }
+        return targetOutputSampleRate(for: currentTrack)
+    }
     @Published public private(set) var referenceHeadphoneName: String?
     private var referenceHeadphone: ReferenceBinauralDataset.HeadphoneProfile?
     private var referenceHeadphoneLoadID = UUID()
@@ -1235,8 +1242,11 @@ public final class AudioPlayer: ObservableObject {
                         else if headphone != nil { note += " · HpTF 采样率不匹配，已旁路" }
                     } catch AudioPipelineError.cancelled { throw AudioPipelineError.cancelled }
                     catch { note += " · 自定义双耳未启用（\(error.localizedDescription)），使用所选 Apple 后端" }
-                } else if requestedHRIR != nil && referenceSettings.enabled {
-                    note += " · 自定义 HRIR 需要干声双音箱、固定头位且关闭后级限幅"
+                } else if requestedHRIR != nil {
+                    let reasons = OfflineHRIRPlayback.blockers(settings: referenceSettings,
+                        outputSampleRate: result.buffer.format.sampleRate,
+                        datasetSampleRate: requestedHRIR?.sampleRate)
+                    note += " · 自定义 HRIR 未启用（\(reasons.joined(separator: "；"))），已回退所选 Apple 后端"
                 }
                 let finished = result, completedNote = note
                 DispatchQueue.main.async {

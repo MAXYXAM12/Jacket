@@ -35,5 +35,20 @@ func checkSpatialQuickControls() throws {
     inactive.enabled = false
     try expect(SpatialQuickControl.allCases.allSatisfy { !$0.isActive(in: inactive, effective: without) },
                "disabled spatial mode surfaced controls")
+    // Names and activation conditions match the advanced panels and DSP.
+    try expect(SpatialQuickControl.primary.title == "声像保真" &&
+               SpatialQuickControl.transient.title == "主声瞬态保留",
+               "shortcut titles must not diverge from advanced parameter names")
+    var ms = SpatialSettings()
+    ms.enabled = true; ms.layout = .msThree; ms.erEnabled = true
+    ms.next.room = .jacket; ms.sideReverbBlend = 0; ms.centerReverbBlend = 0.2
+    let msCfg = SpatialPrepConfig(settings: ms)
+    try expect(SpatialQuickControl.reflections.isActive(in: ms, effective: msCfg) &&
+               SpatialQuickControl.late.isActive(in: ms, effective: msCfg),
+               "M/S Mid room still uses early/late level with zero Side send")
+    ms.layout = .directStereo; ms.sideReverbBlend = 0.2; ms.next.room = .apple
+    let appleCfg = SpatialPrepConfig(settings: ms)
+    try expect(SpatialQuickControl.late.isActive(in: ms, effective: appleCfg),
+               "lateLevelDb drives Apple Reverb level and must be reachable in shortcuts")
     print("PASS  spatial shortcut activation, bounded mapping and exact scoped undo")
 }

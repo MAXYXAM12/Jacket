@@ -195,11 +195,100 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
     }
     public var understand = false
     /// Read only for migrating 0.10.0 preferences to dsp.srcMode.
+    /// Decoded for legacy preferences but never re-encoded.
     public var mastering = false
     public var room: RoomEngine = .jacket
     public var adaptiveRoom = false
     public var translation = false
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case backend, ambient, ambientAngle, midSend, sideSend, refine, singleStage
+        case protectConfidence, protectSustains, fiveFront, lcrEnabled, lcrAmount
+        case secondOrder, timingOffset, noTail, linkedWet, lateSendBudget
+        case spreadAmount, spreadLowMid, spreadFixed, spreadTransient
+        case multiscale, spatialTarget, directionalSendTarget, predictionLimit, directionalTail
+        case cameraYawOverride, motionYawOverride, understand, mastering
+        case room, adaptiveRoom, translation
+    }
+
+    /// Per-field optional decoding keeps partial `next` objects from failing
+    /// with keyNotFound when older presets omit newer flags.
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        backend = try c.decodeIfPresent(SpatialBackend.self, forKey: .backend) ?? backend
+        ambient = try c.decodeIfPresent(AmbientRoute.self, forKey: .ambient) ?? ambient
+        ambientAngle = try c.decodeIfPresent(Double.self, forKey: .ambientAngle) ?? ambientAngle
+        midSend = try c.decodeIfPresent(Double.self, forKey: .midSend) ?? midSend
+        sideSend = try c.decodeIfPresent(Double.self, forKey: .sideSend) ?? sideSend
+        let decodedRefine = try c.decodeIfPresent(Bool.self, forKey: .refine) ?? false
+        refine = decodedRefine
+        singleStage = decodedRefine ? try c.decodeIfPresent(SingleStage.self, forKey: .singleStage) : nil
+        protectConfidence = try c.decodeIfPresent(Bool.self, forKey: .protectConfidence)
+        protectSustains = try c.decodeIfPresent(Bool.self, forKey: .protectSustains)
+        fiveFront = try c.decodeIfPresent(Bool.self, forKey: .fiveFront)
+        lcrEnabled = try c.decodeIfPresent(Bool.self, forKey: .lcrEnabled)
+        lcrAmount = try c.decodeIfPresent(Double.self, forKey: .lcrAmount)
+        secondOrder = try c.decodeIfPresent(Bool.self, forKey: .secondOrder)
+        timingOffset = try c.decodeIfPresent(Bool.self, forKey: .timingOffset)
+        noTail = try c.decodeIfPresent(Bool.self, forKey: .noTail)
+        linkedWet = try c.decodeIfPresent(Bool.self, forKey: .linkedWet)
+        lateSendBudget = try c.decodeIfPresent(Bool.self, forKey: .lateSendBudget)
+        spreadAmount = try c.decodeIfPresent(Double.self, forKey: .spreadAmount)
+        spreadLowMid = try c.decodeIfPresent(Double.self, forKey: .spreadLowMid)
+        spreadFixed = try c.decodeIfPresent(Bool.self, forKey: .spreadFixed)
+        spreadTransient = try c.decodeIfPresent(Double.self, forKey: .spreadTransient)
+        multiscale = try c.decodeIfPresent(Bool.self, forKey: .multiscale)
+        spatialTarget = try c.decodeIfPresent(Double.self, forKey: .spatialTarget)
+        directionalSendTarget = try c.decodeIfPresent(Bool.self, forKey: .directionalSendTarget)
+        predictionLimit = try c.decodeIfPresent(Double.self, forKey: .predictionLimit)
+        directionalTail = try c.decodeIfPresent(Bool.self, forKey: .directionalTail)
+        cameraYawOverride = try c.decodeIfPresent(Double.self, forKey: .cameraYawOverride)
+        motionYawOverride = try c.decodeIfPresent(Double.self, forKey: .motionYawOverride)
+        understand = try c.decodeIfPresent(Bool.self, forKey: .understand) ?? false
+        mastering = try c.decodeIfPresent(Bool.self, forKey: .mastering) ?? false
+        room = try c.decodeIfPresent(RoomEngine.self, forKey: .room) ?? room
+        adaptiveRoom = try c.decodeIfPresent(Bool.self, forKey: .adaptiveRoom) ?? false
+        translation = try c.decodeIfPresent(Bool.self, forKey: .translation) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(backend, forKey: .backend)
+        try c.encode(ambient, forKey: .ambient)
+        try c.encode(ambientAngle, forKey: .ambientAngle)
+        try c.encode(midSend, forKey: .midSend)
+        try c.encode(sideSend, forKey: .sideSend)
+        try c.encode(refine, forKey: .refine)
+        try c.encodeIfPresent(singleStage, forKey: .singleStage)
+        try c.encodeIfPresent(protectConfidence, forKey: .protectConfidence)
+        try c.encodeIfPresent(protectSustains, forKey: .protectSustains)
+        try c.encodeIfPresent(fiveFront, forKey: .fiveFront)
+        try c.encodeIfPresent(lcrEnabled, forKey: .lcrEnabled)
+        try c.encodeIfPresent(lcrAmount, forKey: .lcrAmount)
+        try c.encodeIfPresent(secondOrder, forKey: .secondOrder)
+        try c.encodeIfPresent(timingOffset, forKey: .timingOffset)
+        try c.encodeIfPresent(noTail, forKey: .noTail)
+        try c.encodeIfPresent(linkedWet, forKey: .linkedWet)
+        try c.encodeIfPresent(lateSendBudget, forKey: .lateSendBudget)
+        try c.encodeIfPresent(spreadAmount, forKey: .spreadAmount)
+        try c.encodeIfPresent(spreadLowMid, forKey: .spreadLowMid)
+        try c.encodeIfPresent(spreadFixed, forKey: .spreadFixed)
+        try c.encodeIfPresent(spreadTransient, forKey: .spreadTransient)
+        try c.encodeIfPresent(multiscale, forKey: .multiscale)
+        try c.encodeIfPresent(spatialTarget, forKey: .spatialTarget)
+        try c.encodeIfPresent(directionalSendTarget, forKey: .directionalSendTarget)
+        try c.encodeIfPresent(predictionLimit, forKey: .predictionLimit)
+        try c.encodeIfPresent(directionalTail, forKey: .directionalTail)
+        try c.encodeIfPresent(cameraYawOverride, forKey: .cameraYawOverride)
+        try c.encodeIfPresent(motionYawOverride, forKey: .motionYawOverride)
+        try c.encode(understand, forKey: .understand)
+        // mastering is intentionally omitted: migrated once into dsp.srcMode.
+        try c.encode(room, forKey: .room)
+        try c.encode(adaptiveRoom, forKey: .adaptiveRoom)
+        try c.encode(translation, forKey: .translation)
+    }
 }
 
 public extension SpatialSettings {
@@ -215,7 +304,6 @@ public extension SpatialSettings {
         var result=self
         result.next.setYawOverride(nil,for:.visionCamera)
         result.next.setYawOverride(nil,for:.airPodsMotion)
-        result.yawSign=HeadYawCalibration.defaultSign
         return result
     }
     var usesFiveDirections: Bool {

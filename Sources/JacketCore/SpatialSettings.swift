@@ -168,9 +168,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
     public var centerGain: Double
     public var sideGain: Double
-    public var hfSoftenEnabled: Bool
     public var hfSoftenFcHz: Double
-    public var hfSoftenDb: Double
 
     // 分频段侧声道（离线）
     public var bassMonoEnabled: Bool
@@ -186,13 +184,9 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var naturalDelayMs: Double
     public var naturalCutoffHz: Double
 
-    // 自定义早期反射与晚混响（离线）。旧 erLevel / erTone 字段仅为迁移保留。
+    // 自定义早期反射与晚混响（离线）。
     public var erEnabled: Bool
     public var erPreset: SpatialReverbPreset
-    public var erLevelDb: Double
-    public var erToneEnabled: Bool
-    public var erToneFrequencyHz: Double
-    public var erToneGainDb: Double
     public var centerReverbBlend: Double
     public var sideReverbBlend: Double
     public var earlyDelayMs: Double
@@ -210,7 +204,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var sensitivity: Double
     public var maxYawDeg: Double
     public var smoothing: Double
-    public var yawSign: Double
     public var pitchSign: Double
     public var rollSign: Double
     public var oneEuroMinCutoff: Double
@@ -238,9 +231,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         sideDistanceFactor = 1.0
         centerGain = 0.95
         sideGain = 1.35
-        hfSoftenEnabled = true
         hfSoftenFcHz = 5500
-        hfSoftenDb = -5.0
 
         bassMonoEnabled = true
         bassMonoHz = 140
@@ -255,10 +246,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
         erEnabled = true
         erPreset = .mediumRoom
-        erLevelDb = -12
-        erToneEnabled = true
-        erToneFrequencyHz = 6000
-        erToneGainDb = -4
         centerReverbBlend = 0.08
         sideReverbBlend = 0.30
         earlyDelayMs = 16
@@ -275,7 +262,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         sensitivity = 1.0
         maxYawDeg = 60
         smoothing = 0.20
-        yawSign = -1
         pitchSign = 1
         rollSign = -1
         oneEuroMinCutoff = 1.2
@@ -290,15 +276,15 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         case primaryAmbientAlgorithm, primaryTransientProtection, primaryBassProtection, primaryImbalanceConstraint
         case primaryAmbientLearning, primaryImagePreservation, primaryStatisticalShrinkage
         case speakerRadiusMeters, centerDistanceFactor, sideDistanceFactor
-        case centerGain, sideGain, hfSoftenEnabled, hfSoftenFcHz, hfSoftenDb
+        case centerGain, sideGain, hfSoftenFcHz
         case bassMonoEnabled, bassMonoHz, sideMidCrossoverHz, sideLowGainDb
         case sideMidGainDb, sideUpperMidGainDb, sideHighGainDb
         case naturalCrossfeedDb, naturalDelayMs, naturalCutoffHz
-        case erEnabled, erPreset, erLevelDb, erToneEnabled, erToneFrequencyHz, erToneGainDb
+        case erEnabled, erPreset
         case centerReverbBlend, sideReverbBlend, earlyDelayMs, earlyLevelDb
         case lateRt60Seconds, lateLevelDb, lateDampingHz, transientProtection
         case distanceReferenceMeters, distanceRolloffFactor, trackerSource, trackingEnabled
-        case sensitivity, maxYawDeg, smoothing, yawSign, pitchSign, rollSign
+        case sensitivity, maxYawDeg, smoothing, pitchSign, rollSign
         case oneEuroMinCutoff, oneEuroBeta, oneEuroDerivativeCutoff, manualYawEnabled, manualYawDeg
     }
 
@@ -330,9 +316,10 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         sideDistanceFactor = try c.decodeIfPresent(Double.self, forKey: .sideDistanceFactor) ?? sideDistanceFactor
         centerGain = try c.decodeIfPresent(Double.self, forKey: .centerGain) ?? centerGain
         sideGain = try c.decodeIfPresent(Double.self, forKey: .sideGain) ?? sideGain
-        hfSoftenEnabled = try c.decodeIfPresent(Bool.self, forKey: .hfSoftenEnabled) ?? hfSoftenEnabled
+        let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+        let legacyHFEnabled = try legacy.decodeIfPresent(Bool.self, forKey: .hfSoftenEnabled) ?? true
+        let legacyHFGain = try legacy.decodeIfPresent(Double.self, forKey: .hfSoftenDb) ?? -5.0
         hfSoftenFcHz = try c.decodeIfPresent(Double.self, forKey: .hfSoftenFcHz) ?? hfSoftenFcHz
-        hfSoftenDb = try c.decodeIfPresent(Double.self, forKey: .hfSoftenDb) ?? hfSoftenDb
         bassMonoEnabled = try c.decodeIfPresent(Bool.self, forKey: .bassMonoEnabled) ?? bassMonoEnabled
         bassMonoHz = try c.decodeIfPresent(Double.self, forKey: .bassMonoHz) ?? bassMonoHz
         sideMidCrossoverHz = try c.decodeIfPresent(Double.self, forKey: .sideMidCrossoverHz) ?? sideMidCrossoverHz
@@ -345,10 +332,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         naturalCutoffHz = try c.decodeIfPresent(Double.self, forKey: .naturalCutoffHz) ?? naturalCutoffHz
         erEnabled = try c.decodeIfPresent(Bool.self, forKey: .erEnabled) ?? erEnabled
         erPreset = try c.decodeIfPresent(SpatialReverbPreset.self, forKey: .erPreset) ?? erPreset
-        erLevelDb = try c.decodeIfPresent(Double.self, forKey: .erLevelDb) ?? erLevelDb
-        erToneEnabled = try c.decodeIfPresent(Bool.self, forKey: .erToneEnabled) ?? erToneEnabled
-        erToneFrequencyHz = try c.decodeIfPresent(Double.self, forKey: .erToneFrequencyHz) ?? erToneFrequencyHz
-        erToneGainDb = try c.decodeIfPresent(Double.self, forKey: .erToneGainDb) ?? erToneGainDb
         centerReverbBlend = try c.decodeIfPresent(Double.self, forKey: .centerReverbBlend) ?? centerReverbBlend
         sideReverbBlend = try c.decodeIfPresent(Double.self, forKey: .sideReverbBlend) ?? sideReverbBlend
         earlyDelayMs = try c.decodeIfPresent(Double.self, forKey: .earlyDelayMs) ?? earlyDelayMs
@@ -364,7 +347,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         sensitivity = try c.decodeIfPresent(Double.self, forKey: .sensitivity) ?? sensitivity
         maxYawDeg = try c.decodeIfPresent(Double.self, forKey: .maxYawDeg) ?? maxYawDeg
         smoothing = try c.decodeIfPresent(Double.self, forKey: .smoothing) ?? smoothing
-        yawSign = try c.decodeIfPresent(Double.self, forKey: .yawSign) ?? yawSign
         pitchSign = try c.decodeIfPresent(Double.self, forKey: .pitchSign) ?? pitchSign
         rollSign = try c.decodeIfPresent(Double.self, forKey: .rollSign) ?? rollSign
         oneEuroMinCutoff = try c.decodeIfPresent(Double.self, forKey: .oneEuroMinCutoff) ?? oneEuroMinCutoff
@@ -372,15 +354,17 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         oneEuroDerivativeCutoff = try c.decodeIfPresent(Double.self, forKey: .oneEuroDerivativeCutoff) ?? oneEuroDerivativeCutoff
         manualYawEnabled = try c.decodeIfPresent(Bool.self, forKey: .manualYawEnabled) ?? manualYawEnabled
         manualYawDeg = try c.decodeIfPresent(Double.self, forKey: .manualYawDeg) ?? manualYawDeg
-        // 旧版高频柔化与高频侧增益合并一次，保持响度且避免重复衰减。
+        // 旧版高频柔化仅用于迁移到 sideHighGainDb，合并一次后不再持久化旧字段。
         if !c.contains(.sideHighGainDb) {
-            sideHighGainDb = hfSoftenEnabled ? hfSoftenDb : 0
+            sideHighGainDb = legacyHFEnabled ? legacyHFGain : 0
         } else if !c.contains(.sideUpperMidGainDb) {
-            sideHighGainDb += hfSoftenEnabled ? hfSoftenDb : 0
+            sideHighGainDb += legacyHFEnabled ? legacyHFGain : 0
         }
-        if !c.contains(.lateDampingHz), c.contains(.erToneFrequencyHz) {
-            lateDampingHz = erToneFrequencyHz
-        }
+    }
+
+    /// Decode-only keys for legacy preset migration. Never written back to JSON.
+    private enum LegacyCodingKeys: String, CodingKey {
+        case hfSoftenEnabled, hfSoftenDb
     }
 
     public var effectiveRoomEnabled: Bool { layout == .adaptive ? next.adaptiveRoom : layout.supportsRoom && erEnabled }
@@ -414,11 +398,11 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         sideDistanceFactor = clamp(sideDistanceFactor, 0.3, 3)
         centerGain = clamp(centerGain, 0, 2.5)
         sideGain = clamp(sideGain, 0, 3.0)
-        hfSoftenFcHz = clamp(hfSoftenFcHz, 500, 18000)
-        hfSoftenDb = clamp(hfSoftenDb, -18, 0)
         bassMonoHz = clamp(bassMonoHz, 40, 300)
-        sideMidCrossoverHz = clamp(sideMidCrossoverHz, max(500, bassMonoHz + 100), 8000)
-        hfSoftenFcHz = clamp(hfSoftenFcHz, max(1000, sideMidCrossoverHz + 500), 18000)
+        // Clamp each crossover independently so editing one slider never
+        // rewrites neighbouring sliders' stored values (one-way ratchet).
+        sideMidCrossoverHz = clamp(sideMidCrossoverHz, 500, 8000)
+        hfSoftenFcHz = clamp(hfSoftenFcHz, 1000, 18000)
         sideLowGainDb = clamp(sideLowGainDb, -18, 6)
         sideMidGainDb = clamp(sideMidGainDb, -18, 6)
         sideUpperMidGainDb = clamp(sideUpperMidGainDb, -18, 6)
@@ -426,9 +410,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         naturalCrossfeedDb = clamp(naturalCrossfeedDb, -30, 0)
         naturalDelayMs = clamp(naturalDelayMs, 0, 1.2)
         naturalCutoffHz = clamp(naturalCutoffHz, 500, 8000)
-        erLevelDb = clamp(erLevelDb, -40, 40)
-        erToneFrequencyHz = clamp(erToneFrequencyHz, 200, 16000)
-        erToneGainDb = clamp(erToneGainDb, -18, 12)
         centerReverbBlend = clamp(centerReverbBlend, 0, 1)
         sideReverbBlend = clamp(sideReverbBlend, 0, 1)
         earlyDelayMs = clamp(earlyDelayMs, 5, 60)
@@ -442,7 +423,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         sensitivity = clamp(sensitivity, 0.2, 3)
         maxYawDeg = clamp(maxYawDeg, 5, 120)
         smoothing = clamp(smoothing, 0, 1)
-        yawSign = yawSign < 0 ? -1 : 1
         pitchSign = pitchSign < 0 ? -1 : 1
         rollSign = rollSign < 0 ? -1 : 1
         oneEuroMinCutoff = clamp(oneEuroMinCutoff, 0.05, 10)
@@ -589,11 +569,13 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         self.centerGain = centerGain
         self.sideGain = sideGain
         self.hfSoftenEnabled = hfSoftenEnabled
-        self.hfSoftenFcHz = hfSoftenFcHz
-        self.hfSoftenDb = hfSoftenDb
         self.bassMonoEnabled = bassMonoEnabled
-        self.bassMonoHz = bassMonoHz
-        self.sideMidCrossoverHz = sideMidCrossoverHz
+        let bassCrossover = min(300, max(40, bassMonoHz))
+        let midCrossover = min(8000, max(500, max(bassCrossover + 100, sideMidCrossoverHz)))
+        self.bassMonoHz = bassCrossover
+        self.sideMidCrossoverHz = midCrossover
+        self.hfSoftenFcHz = min(18000, max(1000, max(midCrossover + 500, hfSoftenFcHz)))
+        self.hfSoftenDb = hfSoftenDb
         self.sideLowGainDb = sideLowGainDb
         self.sideMidGainDb = sideMidGainDb
         self.sideUpperMidGainDb = sideUpperMidGainDb
@@ -643,9 +625,9 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             primaryStatisticalShrinkage: model ? settings.primaryStatisticalShrinkage : defaults.primaryStatisticalShrinkage,
             centerGain: ms ? settings.centerGain : defaults.centerGain,
             sideGain: ms ? settings.sideGain : defaults.sideGain,
-            hfSoftenEnabled: defaults.hfSoftenEnabled,
+            hfSoftenEnabled: true,
             hfSoftenFcHz: ms ? settings.hfSoftenFcHz : defaults.hfSoftenFcHz,
-            hfSoftenDb: defaults.hfSoftenDb,
+            hfSoftenDb: -5,
             bassMonoEnabled: ms ? settings.bassMonoEnabled : defaults.bassMonoEnabled,
             bassMonoHz: ms ? settings.bassMonoHz : defaults.bassMonoHz,
             sideMidCrossoverHz: ms ? settings.sideMidCrossoverHz : defaults.sideMidCrossoverHz,
