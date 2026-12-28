@@ -60,6 +60,15 @@ func checkReview154() throws {
         return true
     }
     try expect(backedUp == original && reset == Data("[]".utf8), "reset must preserve exact original bytes first")
+    var writeFailed = false
+    do {
+        _ = try ListeningPreset.recoveredLibrary(original: original, replacement: []) { _ in
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+    } catch {
+        writeFailed = true
+    }
+    try expect(writeFailed, "backup write errors must abort recovery")
     s.trackerSource = .airPodsMotion; s.trackingEnabled = true; s.manualYawEnabled = false
     let start = HeadTrackingConfiguration(settings:s)
     s.sideAzimuthDeg += 10; s.speakerRadiusMeters += 0.1; s.manualYawDeg = 5
