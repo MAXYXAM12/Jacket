@@ -741,3 +741,358 @@ func runPAImprovedHeldout() throws {
         print(String(format: "| %@ | %.3f | %.1fx |", m.0, times[2], 12.0/times[2]))
     }
 }
+
+
+// MARK: - Round 2: E5 + P2 merge experiments (fresh dev & fresh held-out seeds, wide PAR)
+
+private func makeScenePAR(_ kind: Int, seed: UInt64, ambScaleDb: Double) -> PAScene {
+    let base = makeScene(kind, seed: seed)
+    let scale = Float(pow(10, ambScaleDb/20.0))
+    let al = base.al.map { $0*scale }, ar = base.ar.map { $0*scale }
+    var l = [Float](repeating: 0, count: al.count), r = [Float](repeating: 0, count: al.count)
+    for i in al.indices { l[i] = base.pl[i] + al[i]; r[i] = base.pr[i] + ar[i] }
+    return PAScene(name: "\(sceneNames[kind] ?? "")@amb\(String(format: "%+.0f", ambScaleDb))dB",
+                   pl: base.pl, pr: base.pr, al: al, ar: ar, l: l, r: r,
+                   evalLo: base.evalLo, evalHi: base.evalHi)
+}
+
+private func p2LastFrozenOptions() -> ImprovedPAOptions {
+    var o = baseProtoOptions()
+    o.imagePreservation = 0.55
+    o.ipAdapt = 0.45
+    o.ambientScaleBias = 1.6
+    return o
+}
+
+private let e5FrozenPath = "/tmp/jacket-pa-e5merge-frozen.json"
+
+private func e5MergeRunner(family: Int, options: ImprovedPAOptions) -> PAModelRunner {
+    let fs = 48_000.0
+    return { l, r, pl, pr, al, ar, n in
+        switch family {
+        case 90:
+            // Equal-budget tuned E5 baseline.
+            guard let p = PriorGuidedAPESProcessor(sampleRate: fs,
+                transientProtection: options.transientProtection, bassProtection: options.bassProtection,
+                ambientLearning: options.ambientLearning, statisticalShrinkage: options.statisticalShrinkage,
+                stabilizeCenter: options.stabilizeCenter, priorTrust: options.e5PriorTrust) else { return false }
+            return p.process(left: l, right: r, primaryLeft: pl, primaryRight: pr,
+                             ambientLeft: al, ambientRight: ar, frameCount: n)
+        case 10:
+            guard let m = EMergeM0ControlModel(sampleRate: fs, options: options) else { return false }
+            return m.process(left: l, right: r, primaryLeft: pl, primaryRight: pr, ambientLeft: al, ambientRight: ar, frameCount: n)
+        case 11:
+            guard let m = EMergeE5ShareModel(sampleRate: fs, options: options) else { return false }
+            return m.process(left: l, right: r, primaryLeft: pl, primaryRight: pr, ambientLeft: al, ambientRight: ar, frameCount: n)
+        default:
+            guard let m = EMergeE5ShapeModel(sampleRate: fs, options: options) else { return false }
+            return m.process(left: l, right: r, primaryLeft: pl, primaryRight: pr, ambientLeft: al, ambientRight: ar, frameCount: n)
+        }
+    }
+}
+
+private struct E5Frozen {
+    let family: Int
+    let name: String
+    let options: ImprovedPAOptions
+
+    func toDict() -> [String: Any] {
+        [
+            "family": family, "name": name,
+            "ambientLearning": options.ambientLearning, "transientProtection": options.transientProtection,
+            "bassProtection": options.bassProtection, "imagePreservation": options.imagePreservation,
+            "statisticalShrinkage": options.statisticalShrinkage, "stabilizeCenter": options.stabilizeCenter,
+            "ambientScaleBias": options.ambientScaleBias, "ipAdapt": options.ipAdapt,
+            "shareShift": options.shareShift, "dirShapeWeight": options.dirShapeWeight,
+            "e5PriorTrust": options.e5PriorTrust
+        ]
+    }
+
+    static func fromDict(_ d: [String: Any]) throws -> E5Frozen {
+        guard let family = d["family"] as? Int, let name = d["name"] as? String else {
+            throw CheckError(message: "bad E5 frozen dict")
+        }
+        func num(_ k: String) -> Double {
+            if let v = d[k] as? Double { return v }
+            if let v = d[k] as? Int { return Double(v) }
+            return 0
+        }
+        var o = ImprovedPAOptions()
+        o.ambientLearning = num("ambientLearning")
+        o.transientProtection = num("transientProtection")
+        o.bassProtection = num("bassProtection")
+        o.imagePreservation = num("imagePreservation")
+        o.statisticalShrinkage = num("statisticalShrinkage")
+        o.stabilizeCenter = d["stabilizeCenter"] as? Bool ?? true
+        o.ambientScaleBias = num("ambientScaleBias")
+        o.ipAdapt = num("ipAdapt")
+        o.shareShift = num("shareShift")
+        o.dirShapeWeight = num("dirShapeWeight")
+        o.e5PriorTrust = num("e5PriorTrust")
+        return E5Frozen(family: family, name: name, options: o)
+    }
+}
+
+private func e5Describe(_ o: ImprovedPAOptions) -> String {
+    String(format: "bias=%.2f shift=%.2f dirW=%.2f ip=%.2f ipA=%.2f trust=%.2f shrink=%.2f",
+           o.ambientScaleBias, o.shareShift, o.dirShapeWeight, o.imagePreservation,
+           o.ipAdapt, o.e5PriorTrust, o.statisticalShrinkage)
+}
+
+func runPAE5MergeDev() throws {
+    try sdrMetricPreflight()
+    let devSeeds: [UInt64] = [0xE500_1001, 0xE500_2002]
+    var devScenes = [PAScene]()
+    var devParOffsets = [Double]()
+    var idxCounter = 0
+    for kind in 1...6 {
+        for off in [-6.0, 0.0, 6.0] {
+            let sd = devSeeds[idxCounter % 2]
+            devScenes.append(makeScenePAR(kind, seed: sd, ambScaleDb: off))
+            devParOffsets.append(off)
+            idxCounter += 1
+        }
+    }
+    func meanOf(_ xs: [Double]) -> Double { xs.reduce(0.0) { $0 + $1 }/max(1.0, Double(xs.count)) }
+    let v1Runner = baselineRunners().first { $0.0 == "协方差v1(默认)" }!.1
+    var v1Scores = [SceneScores]()
+    for sc in devScenes {
+        let out = try require(executeRunner(v1Runner, scene: sc), "v1 dev nil")
+        v1Scores.append(scoreScene(out, scene: sc))
+    }
+    let v1MeanM = meanOf(v1Scores.map { $0.meanSdr })
+    let v1MeanLPA = meanOf(v1Scores.map { $0.lsrPA })
+    print(String(format: "=== E5合并 开发集（全新种子 × PAR偏移 -6/0/+6 dB = 18 实例）：v1 SDR_mean=%.3f, LSR P->A=%.2f ===",
+                 v1MeanM, v1MeanLPA))
+    let p2StaticRunner = protoRunner(2, options: p2LastFrozenOptions())
+    var p2StaticM = [Double]()
+    for sc in devScenes {
+        let out = try require(executeRunner(p2StaticRunner, scene: sc), "p2 dev nil")
+        p2StaticM.append(scoreScene(out, scene: sc).meanSdr)
+    }
+    print(String(format: "静态P2冻结参考(dev): SDR_mean=%.3f (PAR -6/0/+6: %.3f / %.3f / %.3f)",
+        meanOf(p2StaticM),
+        meanOf(devParOffsets.indices.filter { devParOffsets[$0] == -6.0 }.map { p2StaticM[$0] }),
+        meanOf(devParOffsets.indices.filter { devParOffsets[$0] == 0.0 }.map { p2StaticM[$0] }),
+        meanOf(devParOffsets.indices.filter { devParOffsets[$0] == 6.0 }.map { p2StaticM[$0] })))
+
+    // Fixed equal-budget tuned E5 config selected in prior dev pass (dev-only info).
+    var e5Tuned = baseProtoOptions()
+    e5Tuned.e5PriorTrust = 0.35
+    e5Tuned.statisticalShrinkage = 0.9
+    let e5TRunner = e5MergeRunner(family: 90, options: e5Tuned)
+    var e5TunedSdr = [Double]()
+    for sc in devScenes {
+        e5TunedSdr.append(scoreScene(try require(executeRunner(e5TRunner, scene: sc), "e5t nil"), scene: sc).meanSdr)
+    }
+    print(String(format: "E5同预算调参参考(dev): SDR_mean=%.3f (vs v1 %+.3f)", meanOf(e5TunedSdr), meanOf(e5TunedSdr) - v1MeanM))
+
+    // Pre-registered NON-NEUTRAL merge grids (shareShift != 0; M2 also dirShapeWeight != 0).
+    var shareGrid = [ImprovedPAOptions]()
+    for bias in [1.4, 1.8, 2.2] {
+        for shift in [0.05, 0.12] {
+            var o = baseProtoOptions()
+            o.imagePreservation = 0.55; o.ipAdapt = 0.45
+            o.ambientScaleBias = bias; o.shareShift = shift; o.e5PriorTrust = 0.65
+            shareGrid.append(o)
+        }
+    }
+    var shapeGrid = [ImprovedPAOptions]()
+    for dw in [0.2, 0.5] {
+        for bias in [1.6, 2.0] {
+            for shift in [0.05, 0.15] {
+                var o = baseProtoOptions()
+                o.imagePreservation = 0.55; o.ipAdapt = 0.45
+                o.dirShapeWeight = dw; o.ambientScaleBias = bias; o.shareShift = shift
+                shapeGrid.append(o)
+            }
+        }
+    }
+
+    var frozen = [E5Frozen(family: 90, name: "E5同预算调参(开发已测过保真)", options: e5Tuned)]
+    let specs: [(Int, String, [ImprovedPAOptions])] = [
+        (10, "M0无E5份额自适应", shareGrid),
+        (11, "M1_E5自适应环境份额", shareGrid),
+        (12, "M2_E5份额加方向形状", shapeGrid)
+    ]
+    for (fam, label, grid) in specs {
+        var rows: [(idx: Int, meanGain: Double, meanSdr: Double, lsrAP: Double, lsrPA: Double, worstDrop: Double, meanAlpha: Double, opts: ImprovedPAOptions)] = []
+        for (idx, opts) in grid.enumerated() {
+            let runner = e5MergeRunner(family: fam, options: opts)
+            var gains = [Double](), lsrA = [Double](), lsrP = [Double](), sdrM = [Double](), alphaSum = 0.0
+            var worstDrop = Double.infinity
+            for (i, sc) in devScenes.enumerated() {
+                let s = scoreScene(try require(executeRunner(runner, scene: sc), "dev nil"), scene: sc)
+                let g = s.meanSdr - v1Scores[i].meanSdr
+                gains.append(g); sdrM.append(s.meanSdr); lsrA.append(s.lsrAP); lsrP.append(s.lsrPA)
+                alphaSum += s.alpha; worstDrop = min(worstDrop, g)
+            }
+            rows.append((idx, meanOf(gains), meanOf(sdrM), meanOf(lsrA), meanOf(lsrP), worstDrop, alphaSum/Double(devScenes.count), opts))
+        }
+        rows.sort { $0.meanGain > $1.meanGain }
+        print("\nDEV \(label)（非中性网格前 3 名）：")
+        for r in rows.prefix(3) {
+            print(String(format: "  idx=%d ΔSDR(vs v1)=%+.3f SDR=%.3f LSR A->P=%.2f LSR P->A=%.2f 最差Δ=%+.3f α=%.3f %@",
+                r.idx, r.meanGain, r.meanSdr, r.lsrAP, r.lsrPA, r.worstDrop, r.meanAlpha, e5Describe(r.opts)))
+        }
+        let top = rows[0]
+        let passConstr = top.meanAlpha >= 0.80 && top.meanAlpha <= 1.15 && top.lsrPA <= v1MeanLPA + 1.5 && top.worstDrop >= -1.5
+        let beatP2 = top.meanSdr > meanOf(p2StaticM)
+        let note = (passConstr ? "过约束" : "未过约束") + (beatP2 ? "+赢静态P2" : "+未赢静态P2")
+        print(String(format: "  冻结开发最优非零配置: %@ [%@]", e5Describe(top.opts), note))
+        frozen.append(E5Frozen(family: fam, name: label + "[" + note + "]", options: top.opts))
+    }
+
+    // Quick dev paired M1-M0 across the 6 shared grid indices (sanity of E5 features on new grid too).
+    print("\nM1-M0 同参数配对(开发集 SDR_mean 差)：")
+    for idx in 0..<shareGrid.count {
+        let r0 = e5MergeRunner(family: 10, options: shareGrid[idx])
+        let r1 = e5MergeRunner(family: 11, options: shareGrid[idx])
+        var s0 = 0.0, s1 = 0.0
+        for sc in devScenes {
+            s0 += scoreScene(try require(executeRunner(r0, scene: sc), "m0 nil"), scene: sc).meanSdr
+            s1 += scoreScene(try require(executeRunner(r1, scene: sc), "m1 nil"), scene: sc).meanSdr
+        }
+        print(String(format: "  idx=%d: M0=%.3f M1=%.3f 差=%+.3f dB", idx, s0/18.0, s1/18.0, (s1 - s0)/18.0))
+    }
+
+    let data = try JSONSerialization.data(withJSONObject: frozen.map { $0.toDict() }, options: [.prettyPrinted])
+    try data.write(to: URL(fileURLWithPath: e5FrozenPath))
+    print("\nFrozen \(frozen.count) configs saved. Held-out NOT run in this phase.")
+}
+
+func runPAE5MergeHeldout() throws {
+    try sdrMetricPreflight()
+    guard let data = FileManager.default.contents(atPath: e5FrozenPath),
+          let raw = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+        throw CheckError(message: "Missing E5 frozen JSON; run --pa-e5merge-dev first")
+    }
+    let frozen = try raw.map { try E5Frozen.fromDict($0) }
+    try expect(frozen.count == 4, "Expected 4 frozen E5-merge configs, got \(frozen.count)")
+    for f in frozen { print("Frozen: \(f.name) [family=\(f.family)] \(e5Describe(f.options))") }
+
+    let heldSeeds: [UInt64] = [0x5E1D_0001_1111, 0x5E1D_0002_2222, 0x5E1D_0003_3333, 0x5E1D_0004_4444]
+    var scenesA = [PAScene]() // nominal PAR, 6 kinds x 4 seeds = 24
+    for kind in 1...6 { for sd in heldSeeds { scenesA.append(makeScenePAR(kind, seed: sd, ambScaleDb: 0)) } }
+    var scenesMinus6 = [PAScene]() // -6 dB ambient (PAR stress: primary stronger)
+    var scenesPlus6 = [PAScene]()  // +6 dB ambient (PAR stress: ambient stronger)
+    for kind in 1...6 {
+        for sd in heldSeeds { scenesMinus6.append(makeScenePAR(kind, seed: sd, ambScaleDb: -6)) }
+        for sd in heldSeeds { scenesPlus6.append(makeScenePAR(kind, seed: sd, ambScaleDb: 6)) }
+    }
+
+    var models: [(String, PAModelRunner)] = [
+        ("协方差v1(默认)", baselineRunners().first { $0.0 == "协方差v1(默认)" }!.1),
+        ("稳健Wiener", baselineRunners().first { $0.0 == "稳健Wiener" }!.1),
+        ("先验APES E5(默认)", baselineRunners().first { $0.0 == "先验APES E5" }!.1),
+        ("上一轮P2静态冻结(bias1.6)", protoRunner(2, options: p2LastFrozenOptions()))
+    ]
+    for f in frozen { models.append((f.name, e5MergeRunner(family: f.family, options: f.options))) }
+
+    func evalAll(_ sceneList: [PAScene]) throws -> [[SceneScores]] {
+        var res = [[SceneScores]]()
+        for m in models {
+            var list = [SceneScores]()
+            for sc in sceneList {
+                let out = try require(executeRunner(m.1, scene: sc), "eval nil \(m.0)")
+                let s = scoreScene(out, scene: sc)
+                try expect(s.closureMax < 1e-2, "closure fail \(m.0): \(s.closureMax)")
+                list.append(s)
+            }
+            res.append(list)
+        }
+        return res
+    }
+
+    let scoresA = try evalAll(scenesA)
+    let scoresM6 = try evalAll(scenesMinus6)
+    let scoresP6 = try evalAll(scenesPlus6)
+
+    func printSummary(_ title: String, _ sc: [[SceneScores]]) {
+        let v1Arr = sc[0].map(\.meanSdr)
+        let p2Idx = 3 // static P2 in models list
+        let p2Arr = sc[p2Idx].map(\.meanSdr)
+        let n = Double(sc[0].count)
+        print("\n=== \(title)（N=\(Int(n)) 实例）===")
+        print("| 模型 | SDR_mean ↑ | P-SDR | A-SDR | vs v1 Δ | 对v1胜场 | vs P2静态 Δ | 对P2胜场 | LSR A→P ↓ | LSR P→A ↓ | 平均α |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for mi in models.indices {
+            let arr = sc[mi]
+            var dV = 0.0, wV = 0, dP = 0.0, wP = 0
+            for i in 0..<arr.count {
+                let dv = arr[i].meanSdr - v1Arr[i], dp = arr[i].meanSdr - p2Arr[i]
+                dV += dv; dP += dp
+                if dv > 0.01 { wV += 1 }
+                if dp > 0.01 { wP += 1 }
+            }
+            let mMean: Double = arr.reduce(0.0) { $0 + $1.meanSdr }/n
+            let pMean: Double = arr.reduce(0.0) { $0 + $1.pSdr }/n
+            let aMean: Double = arr.reduce(0.0) { $0 + $1.aSdr }/n
+            let laMean: Double = arr.reduce(0.0) { $0 + $1.lsrAP }/n
+            let lpMean: Double = arr.reduce(0.0) { $0 + $1.lsrPA }/n
+            let alMean: Double = arr.reduce(0.0) { $0 + $1.alpha }/n
+            let fmt: String = "| %@ | %.3f | %.3f | %.3f | %+.3f | %d | %+.3f | %d | %.2f | %.2f | %.3f |"
+            print(String(format: fmt, models[mi].0, mMean, pMean, aMean, dV/n, wV, dP/n, wP, laMean, lpMean, alMean))
+        }
+    }
+
+    print("\n================ E5 合并实验：全新留出种子（4 个新种子，一次正式运行） ================")
+    printSummary("Part A：标称 PAR（ambScale=0 dB，6 场景）", scoresA)
+    printSummary("Part B-：PAR 压力 -6 dB 环境（主声相对更强）", scoresM6)
+    printSummary("Part B+：PAR 压力 +6 dB 环境（环境相对更强）", scoresP6)
+
+    // Combined 72-instance summary (simple average of per-condition means weighted by instance count).
+    let allSc = [scoresA, scoresM6, scoresP6]
+    func sumSdr(_ arr: [SceneScores]) -> Double { arr.reduce(0.0) { $0 + $1.meanSdr } }
+    let v1Comb: Double = (sumSdr(scoresA[0]) + sumSdr(scoresM6[0]) + sumSdr(scoresP6[0]))/72.0
+    let p2Comb: Double = (sumSdr(scoresA[3]) + sumSdr(scoresM6[3]) + sumSdr(scoresP6[3]))/72.0
+    print("\n=== Part A+B 全组合并（72 实例）===")
+    print("| 模型 | 合并 SDR_mean ↑ | vs v1 配对Δ | vs P2静态 Δ | LSR A→P ↓ | LSR P→A ↓ | 平均α |")
+    print("|---|---:|---:|---:|---:|---:|---:|")
+    for mi in models.indices {
+        var sumM = 0.0, sumLAP = 0.0, sumLPA = 0.0, sumAl = 0.0
+        for part in allSc {
+            for item in part[mi] {
+                sumM += item.meanSdr; sumLAP += item.lsrAP
+                sumLPA += item.lsrPA; sumAl += item.alpha
+            }
+        }
+        print(String(format: "| %@ | %.3f | %+.3f | %+.3f | %.2f | %.2f | %.3f |",
+                     models[mi].0, sumM/72, sumM/72 - v1Comb, sumM/72 - p2Comb, sumLAP/72, sumLPA/72, sumAl/72))
+    }
+
+    // Purity on fresh held-out seeds (ambient-only and dry-only at ambScale 0 and +12 dB ambient).
+    let purA = heldSeeds.map { makeScene(7, seed: $0) } // pure ambient
+    let purD = heldSeeds.map { makeScene(8, seed: $0) } // pure dry
+    print("\n### 纯环境/纯干声专项（4 个新留出种子均值）")
+    print("| 模型 | 纯环境误进主声能量比 ↓ | 纯环境保留率 ↑ | 纯干声漏进环境比 ↓ | 纯干声保留率 ↑ |")
+    print("|---|---:|---:|---:|---:|")
+    for m in models {
+        var fp = 0.0, ak = 0.0, lk = 0.0, dk = 0.0
+        for sc in purA {
+            let s = purityScores(try require(executeRunner(m.1, scene: sc), "pa nil"), scene: sc)
+            fp += s.falsePrimaryOrLeak; ak += s.targetKeep
+        }
+        for sc in purD {
+            let s = purityScores(try require(executeRunner(m.1, scene: sc), "pd nil"), scene: sc)
+            lk += s.falsePrimaryOrLeak; dk += s.targetKeep
+        }
+        print(String(format: "| %@ | %.4f | %.3f | %.4f | %.3f |", m.0, fp/4, ak/4, lk/4, dk/4))
+    }
+
+    print("\n### 计算耗时（12 s 音频，48 kHz，release，预热 1 次取 5 次中位数）")
+    print("| 模型 | 中位耗时 (s) | 实时倍速 |")
+    print("|---|---:|---:|")
+    let benchScene = makeScene(1, seed: 0xBEE5, seconds: 12)
+    for m in models {
+        _ = executeRunner(m.1, scene: benchScene)
+        var ts = [Double]()
+        for _ in 0..<5 {
+            let t0 = Date().timeIntervalSinceReferenceDate
+            _ = executeRunner(m.1, scene: benchScene)
+            ts.append(Date().timeIntervalSinceReferenceDate - t0)
+        }
+        ts.sort()
+        print(String(format: "| %@ | %.3f | %.1fx |", m.0, ts[2], 12.0/ts[2]))
+    }
+}

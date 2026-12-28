@@ -1067,6 +1067,12 @@ if CommandLine.arguments.contains("--pa-improved-dev") {
 if CommandLine.arguments.contains("--pa-improved-bench") {
     do { try runPAImprovedHeldout(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
+if CommandLine.arguments.contains("--pa-e5merge-dev") {
+    do { try runPAE5MergeDev(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--pa-e5merge-bench") {
+    do { try runPAE5MergeHeldout(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
 if CommandLine.arguments.contains("--pa-model-bench") {
     do {
         try benchmarkPrimaryAmbientModel()

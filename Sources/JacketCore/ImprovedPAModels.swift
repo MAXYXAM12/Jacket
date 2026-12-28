@@ -39,6 +39,12 @@ public struct ImprovedPAOptions: Sendable, Equatable {
     public var centerKeepWeight: Double = 1.0
     /// Adaptive imagePreservation boost on low-coherence bins (P2); 0 = neutral.
     public var ipAdapt: Double = 0.0
+    /// Adaptive ambient-share shift scale around (0.5 - primaryEvidence) for merge models.
+    public var shareShift: Double = 0.0
+    /// Blend weight of E5 directional rank-1 covariance into primary shape (merge M2).
+    public var dirShapeWeight: Double = 0.0
+    /// Prior trust for E5 relaxed interval and concentration score.
+    public var e5PriorTrust: Double = 0.65
 
     public init() {}
 
@@ -114,6 +120,40 @@ private enum PAProtoMath {
         return (g00.re, g00.im, g01.re, g01.im, g10.re, g10.im, g11.re, g11.im, a)
     }
 
+    static func psdClamp(_ input: StereoCovariance) -> StereoCovariance {
+        var p = input
+        let mean = p.trace*0.5
+        let rad = hypot((p.ll - p.rr)*0.5, hypot(p.crossReal, p.crossImag))
+        let minEig = mean - rad
+        if minEig < 0 { p.ll -= minEig; p.rr -= minEig }
+        return p
+    }
+
+    static func outerUnitCov(_ u: (Cplx, Cplx), trace target: Double) -> StereoCovariance {
+        let n = max(1e-30, u.0.norm + u.1.norm)
+        let k = target/n
+        let cross = u.0*u.1.conj
+        return StereoCovariance(ll: u.0.norm*k, rr: u.1.norm*k,
+                                crossReal: cross.re*k, crossImag: cross.im*k)
+    }
+
+    /// Matrix Wiener gain G = p (p + b)^-1 for PSD covariances p, b (d = p + b).
+    static func wienerFromPB(p: StereoCovariance, b: StereoCovariance)
+        -> (llr: Double, lli: Double, lrr: Double, lri: Double, rlr: Double, rli: Double, rrr: Double, rri: Double) {
+        let d = StereoCovariance(ll: p.ll + b.ll, rr: p.rr + b.rr,
+                                 crossReal: p.crossReal + b.crossReal, crossImag: p.crossImag + b.crossImag)
+        let load = max(1e-7, d.trace*1e-4)
+        let dl = d.ll + load, dr = d.rr + load, zr = d.crossReal, zi = d.crossImag
+        let det = max(1e-20, dl*dr - zr*zr - zi*zi)
+        let inv00 = Cplx(dr/det), inv01 = Cplx(-zr/det, -zi/det)
+        let inv10 = Cplx(-zr/det, zi/det), inv11 = Cplx(dl/det)
+        let p00 = Cplx(p.ll), p01 = Cplx(p.crossReal, p.crossImag)
+        let p10 = Cplx(p.crossReal, -p.crossImag), p11 = Cplx(p.rr)
+        let g00 = p00*inv00 + p01*inv10, g01 = p00*inv01 + p01*inv11
+        let g10 = p10*inv00 + p11*inv10, g11 = p10*inv01 + p11*inv11
+        return (g00.re, g00.im, g01.re, g01.im, g10.re, g10.im, g11.re, g11.im)
+    }
+
     static func effectiveCount(_ weights: [Double], n: Int, h: Int, window: [Double]) -> Double {
         let total = weights.reduce(0, +)
         let winPower = window.reduce(0) { $0 + $1*$1 }
@@ -135,7 +175,7 @@ private enum PAProtoMath {
 }
 
 private final class PAProtoEngine {
-    enum Kind { case prewhitenedPower, mvdrHybrid, adaptiveAmbient, exactV1Replica }
+    enum Kind { case prewhitenedPower, mvdrHybrid, adaptiveAmbient, exactV1Replica, mergeM0, mergeM1, mergeM2 }
 
     let sampleRate: Double
     let options: ImprovedPAOptions
@@ -250,9 +290,60 @@ private final class PAProtoEngine {
                             let pw = PAProtoMath.parametricWiener(mix.normalized(trace: 1), bShape: shapeUsed, aShare: aShare)
                             let sc = ipUse*(1 - aShare), ms = 1 - ipUse
                             var rawL = ms*(pw.llr*xr - pw.lli*xi + pw.lrr*yr - pw.lri*yi) + sc*xr
-                            var rawI = ms*(pw.llr*xi + pw.lli*xr + pw.lrr*yi + pw.lri*yr) + sc*xi
-                            var rawR = ms*(pw.rlr*xr - pw.rli*xi + pw.rrr*yr - pw.rri*yi) + sc*yr
-                            var rawV = ms*(pw.rlr*xi + pw.rli*xr + pw.rrr*yi + pw.rri*yr) + sc*yi
+                            var rawI0 = ms*(pw.llr*xi + pw.lli*xr + pw.lrr*yi + pw.lri*yr) + sc*xi
+                            var rawR0 = ms*(pw.rlr*xr - pw.rli*xi + pw.rrr*yr - pw.rri*yi) + sc*yr
+                            var rawV0 = ms*(pw.rlr*xi + pw.rli*xr + pw.rrr*yi + pw.rri*yr) + sc*yi
+                            if mode == .mergeM0 || mode == .mergeM1 || mode == .mergeM2 {
+                                let isE5 = (mode != .mergeM0)
+                                var primaryEvidence = 0.0
+                                var uE5: (Cplx, Cplx) = (Cplx(1), Cplx.zero)
+                                if isE5 {
+                                    let interval = PriorGuidedAPESProcessor.relaxedInterval(ambient: shapeUsed, priorTrust: opts.e5PriorTrust)
+                                    if let best = PriorGuidedAPESProcessor.analyticMinimum(rx: mix, kLo: interval.lo, kHi: interval.hi) {
+                                        // Rayleigh at prior kPrior on same inverse metric as E5.
+                                        let xn2 = mix.normalized(trace: 2)
+                                        var refRay = best.value
+                                        if let mInv = ComplexMatrix2.hermitianInverse(xn2, load: max(1e-6, xn2.trace*1e-4)) {
+                                            let qRef = interval.kPrior
+                                            let muRef = mInv.apply(1, 0, qRef, 0)
+                                            let refQuad = (Cplx(muRef.0, muRef.1) + Cplx(qRef)*Cplx(muRef.2, muRef.3)).re
+                                            refRay = refQuad/(1 + qRef*qRef)
+                                        }
+                                        let concentration = min(2.0, max(0.5, refRay/max(1e-12, best.value)))
+                                        let concScore = StereoCovariance.smoothstep((concentration - 0.98)/0.35)
+                                        uE5 = PAProtoMath.unitVector((Cplx(1), best.q))
+                                        let bShT = shapeUsed.regularizedTemplate(trace: 2, eigenFloor: 0.04)
+                                        let ub = SpatialMatrixMath.dominantEigenvector(bShT)
+                                        let ov = (uE5.0.conj*ub.0 + uE5.1.conj*ub.1).abs
+                                        let sinAng = sqrt(max(0, 1 - min(1, ov*ov)))
+                                        let sepScore = StereoCovariance.smoothstep((sinAng - 0.14)/0.28)
+                                        primaryEvidence = concScore*(0.3 + 0.7*sepScore)
+                                    }
+                                } else {
+                                    // M0 control: only v1's own ambientAmount, NO E5 vector/phase/Rayleigh features.
+                                    primaryEvidence = StereoCovariance.smoothstep(((1.0 - aV1) - 0.45)/0.25)
+                                }
+                                let aM = min(0.95, max(0.03, opts.ambientScaleBias*aBase + opts.shareShift*(0.5 - primaryEvidence)))
+                                let bAmp = shapeUsed.normalized(trace: 1)*aM
+                                let xn1 = mix.normalized(trace: 1)
+                                let pResid = PAProtoMath.psdClamp(StereoCovariance(
+                                    ll: xn1.ll - bAmp.ll, rr: xn1.rr - bAmp.rr,
+                                    crossReal: xn1.crossReal - bAmp.crossReal, crossImag: xn1.crossImag - bAmp.crossImag))
+                                var pAmp = pResid
+                                if mode == .mergeM2 && opts.dirShapeWeight > 0 {
+                                    let dirCov = PAProtoMath.outerUnitCov(uE5, trace: max(1e-6, pResid.trace))
+                                    pAmp = pResid.mixed(with: dirCov, amount: opts.dirShapeWeight).normalized(trace: pResid.trace)
+                                }
+                                let wM = PAProtoMath.wienerFromPB(p: pAmp, b: bAmp)
+                                let ipM = opts.imagePreservation + (opts.ipAdapt > 0 ? opts.ipAdapt*(1 - mix.coherence) : 0)
+                                let ipMc = min(1, max(0, ipM)), scM = ipMc*(1 - aM), msM = 1 - ipMc
+                                rawL = msM*(wM.llr*xr - wM.lli*xi + wM.lrr*yr - wM.lri*yi) + scM*xr
+                                rawI0 = msM*(wM.llr*xi + wM.lli*xr + wM.lrr*yi + wM.lri*yr) + scM*xi
+                                rawR0 = msM*(wM.rlr*xr - wM.rli*xi + wM.rrr*yr - wM.rri*yi) + scM*yr
+                                rawV0 = msM*(wM.rlr*xi + wM.rli*xr + wM.rrr*yi + wM.rri*yr) + scM*yi
+                            }
+
+                            var rawI = rawI0, rawR = rawR0, rawV = rawV0
 
                             if mode == .prewhitenedPower && opts.powerCompensation > 0 {
                                 let pc = min(1, max(0, opts.powerCompensation))
@@ -383,6 +474,55 @@ public final class ExactV1ReplicaPAModel {
 }
 
 
+
+public final class EMergeM0ControlModel {
+    private let engine: PAProtoEngine
+    public init?(sampleRate: Double, options: ImprovedPAOptions = ImprovedPAOptions()) {
+        guard sampleRate.isFinite, sampleRate > 0 else { return nil }
+        self.engine = PAProtoEngine(sampleRate: sampleRate, options: options, kind: .mergeM0)
+    }
+    public func process(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+                        primaryLeft: UnsafeMutablePointer<Float>, primaryRight: UnsafeMutablePointer<Float>,
+                        ambientLeft: UnsafeMutablePointer<Float>, ambientRight: UnsafeMutablePointer<Float>,
+                        frameCount: Int, isCancelled: @escaping () -> Bool = { false }) -> Bool {
+        engine.process(left: left, right: right, primaryLeft: primaryLeft, primaryRight: primaryRight,
+                       ambientLeft: ambientLeft, ambientRight: ambientRight,
+                       frameCount: frameCount, isCancelled: isCancelled)
+    }
+}
+
+public final class EMergeE5ShareModel {
+    private let engine: PAProtoEngine
+    public init?(sampleRate: Double, options: ImprovedPAOptions = ImprovedPAOptions()) {
+        guard sampleRate.isFinite, sampleRate > 0 else { return nil }
+        self.engine = PAProtoEngine(sampleRate: sampleRate, options: options, kind: .mergeM1)
+    }
+    public func process(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+                        primaryLeft: UnsafeMutablePointer<Float>, primaryRight: UnsafeMutablePointer<Float>,
+                        ambientLeft: UnsafeMutablePointer<Float>, ambientRight: UnsafeMutablePointer<Float>,
+                        frameCount: Int, isCancelled: @escaping () -> Bool = { false }) -> Bool {
+        engine.process(left: left, right: right, primaryLeft: primaryLeft, primaryRight: primaryRight,
+                       ambientLeft: ambientLeft, ambientRight: ambientRight,
+                       frameCount: frameCount, isCancelled: isCancelled)
+    }
+}
+
+public final class EMergeE5ShapeModel {
+    private let engine: PAProtoEngine
+    public init?(sampleRate: Double, options: ImprovedPAOptions = ImprovedPAOptions()) {
+        guard sampleRate.isFinite, sampleRate > 0 else { return nil }
+        self.engine = PAProtoEngine(sampleRate: sampleRate, options: options, kind: .mergeM2)
+    }
+    public func process(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+                        primaryLeft: UnsafeMutablePointer<Float>, primaryRight: UnsafeMutablePointer<Float>,
+                        ambientLeft: UnsafeMutablePointer<Float>, ambientRight: UnsafeMutablePointer<Float>,
+                        frameCount: Int, isCancelled: @escaping () -> Bool = { false }) -> Bool {
+        engine.process(left: left, right: right, primaryLeft: primaryLeft, primaryRight: primaryRight,
+                       ambientLeft: ambientLeft, ambientRight: ambientRight,
+                       frameCount: frameCount, isCancelled: isCancelled)
+    }
+}
+
 /// Algebraic verification of parametric Wiener math (must pass before any benchmark).
 public enum ImprovedPAAlgebraChecks {
     public static func run() -> Bool {
@@ -412,6 +552,24 @@ public enum ImprovedPAAlgebraChecks {
                     if outN > inN*1.0001 + 1e-12 { return false }
                 }
             }
+            // Explicit p, b Wiener (used by merge models, incl. rank-1 dominant pAmp).
+            let tP = 0.05 + abs(rnd()), thP = rnd()*3.0
+            let pAmp = StereoCovariance(ll: tP*0.6, rr: tP*0.4, crossReal: 0.2*tP*cos(thP), crossImag: 0.2*tP*sin(thP)).regularizedTemplate(trace: tP, eigenFloor: 0.02)
+            let bAmp = shape.normalized(trace: 1)*(0.02 + 0.9*abs(rnd()))
+            let wm = PAProtoMath.wienerFromPB(p: pAmp, b: bAmp)
+            let gm = ComplexMatrix2(Cplx(wm.llr, wm.lli), Cplx(wm.lrr, wm.lri), Cplx(wm.rlr, wm.rli), Cplx(wm.rrr, wm.rri))
+            // Non-normal MWF is not guaranteed Euclidean-contractive on every vector;
+            // exact algebraic invariants are G*(P+B) == P and spectral radius/eigenvalues in [0,1].
+            let dLoad = max(1e-7, (pAmp.trace + bAmp.trace)*1e-4)
+            let dMat = ComplexMatrix2(Cplx(pAmp.ll + bAmp.ll + dLoad), Cplx(pAmp.crossReal + bAmp.crossReal, pAmp.crossImag + bAmp.crossImag),
+                                      Cplx(pAmp.crossReal + bAmp.crossReal, -(pAmp.crossImag + bAmp.crossImag)), Cplx(pAmp.rr + bAmp.rr + dLoad))
+            let prod = gm.times(dMat)
+            let tol = 1e-9*max(1.0, pAmp.trace)
+            if abs(prod.m00.re - pAmp.ll) > tol || abs(prod.m00.im) > tol ||
+               abs(prod.m01.re - pAmp.crossReal) > tol || abs(prod.m01.im - pAmp.crossImag) > tol ||
+               abs(prod.m10.re - pAmp.crossReal) > tol || abs(prod.m10.im - (-pAmp.crossImag)) > tol ||
+               abs(prod.m11.re - pAmp.rr) > tol || abs(prod.m11.im) > tol { return false }
+            if gm.m00.re + gm.m11.re < -1e-6 || gm.m00.re + gm.m11.re > 2.0 + 1e-6 { return false }
         }
         return true
     }
