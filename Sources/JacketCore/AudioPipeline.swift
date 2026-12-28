@@ -288,7 +288,7 @@ public enum AudioPipeline {
             if isCancelled() { throw AudioPipelineError.cancelled }
             guard let spatialChannels else { throw AudioPipelineError.conversionFailed("空间预处理失败") }
         }
-        if spatial != nil && peakProtection {
+        if peakProtection, let spatialChannels {
             spatialHeadroomGain = SpatialHeadroom.gain(channels: spatialChannels, original: buffer,
                 ceilingDb: ceilingDb, programFrames:written, isCancelled: isCancelled)
         }
