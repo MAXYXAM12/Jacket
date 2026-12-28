@@ -8,12 +8,12 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .primary: "主声保持"
+        case .primary: "声像保真"
         case .diffusion: "环境扩散"
         case .distance: "声源距离"
         case .reflections: "早反射"
-        case .late: "晚期空间"
-        case .transient: "瞬态保护"
+        case .late: "晚混响电平"
+        case .transient: "主声瞬态保留"
         }
     }
 
@@ -24,7 +24,7 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
         case .distance: "声场 → 声源基准半径"
         case .reflections: "房间 → 早期反射电平"
         case .late: "房间 → 晚混响电平"
-        case .transient: "P/A 分解 → 瞬态保留"
+        case .transient: "P/A 分解 → 主声瞬态保留"
         }
     }
 
@@ -68,14 +68,15 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
     public func isActive(in settings: SpatialSettings, effective: SpatialPrepConfig) -> Bool {
         guard settings.enabled else { return false }
         let pa = settings.layout == .adaptive && effective.adaptiveAmbientBlend > 0
-        let roomSend = settings.sideReverbBlend > 0 || (settings.layout == .msThree && settings.centerReverbBlend > 0)
         switch self {
         case .primary: return pa && effective.primaryAmbientAlgorithm == .covarianceModel
         case .diffusion: return pa && effective.ambient == .multiband
         case .distance: return settings.layout.hasPointSources
         case .reflections:
-            return (settings.usesRays || effective.roomEnabled) && roomSend
-        case .late: return effective.separateTail || (effective.roomEnabled && roomSend)
+            if settings.usesPhase || settings.usesRays { return settings.hasRoomSend }
+            return effective.roomEnabled && settings.hasRoomSend
+        case .late:
+            return settings.usesLateRoomStage
         case .transient: return pa && effective.primaryAmbientAlgorithm != .classic
         }
     }

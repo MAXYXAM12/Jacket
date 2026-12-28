@@ -69,5 +69,58 @@ func checkSpatialQuickControls() throws {
     try expect(abs(s.sideResponseDb(at:s.bassMonoHz) + 12.0412) < 0.0001, "zero-phase cutoff")
     s.sideGain = 0
     try expect(s.sideResponseDb(at:1000).isFinite, "silent Side chart")
-    print("PASS  spatial shortcut activation, bounded mapping and exact scoped undo")
+    var ms = original
+    ms.layout = .msThree
+    ms.erEnabled = true
+    ms.next.room = .jacket
+    ms.sideReverbBlend = 0
+    ms.centerReverbBlend = 0.2
+    let midOnly = SpatialPrepConfig(settings: ms)
+    try expect(ms.hasRoomSend && [SpatialQuickControl.reflections, .late].allSatisfy {
+        $0.isActive(in: ms, effective: midOnly)
+    }, "Mid-only wet signal must expose both Jacket room shortcuts")
+    ms.next.room = .apple
+    let apple = SpatialPrepConfig(settings: ms)
+    try expect(!SpatialQuickControl.reflections.isActive(in: ms, effective: apple) &&
+               SpatialQuickControl.late.isActive(in: ms, effective: apple), "Apple exposes late but not separate early gain")
+    ms.centerReverbBlend = 0
+    try expect(!ms.hasArtificialRoomWetSignal, "an enabled room with zero sends is dry")
+    ms.sideMidCrossoverHz = 4000
+    ms.hfSoftenFcHz = 3000
+    ms.normalize()
+    try expect(ms.hfSoftenFcHz == 3000 && SpatialPrepConfig(settings: ms).hfSoftenFcHz == 4500,
+               "ordering must not rewrite the requested high crossover")
+    ms.sideMidCrossoverHz = 2000
+    ms.normalize()
+    try expect(SpatialPrepConfig(settings: ms).hfSoftenFcHz == 3000, "undoing the mid edit must restore the original high cutoff")
+
+    ms.next.backend = .phase
+    ms.next.room = .calibrated
+    ms.normalize()
+    try expect(ms.effectiveBackend == .hrtfHQ && ms.effectiveRoomEngine == .apple,
+               "unsupported layout must use safe defaults")
+    ms.layout = .directStereo
+    ms.normalize()
+    try expect(ms.usesPhase && ms.next.room == .calibrated, "a layout round trip must not erase preferences")
+    ms.next.backend = .hrtfHQ
+    ms.next.lateEnabled = true
+    try expect(!ms.hasRoomSend && ms.hasArtificialRoomWetSignal, "separate tail is not silenced by the early send")
+    ms.erEnabled = false
+    ms.trackingEnabled = false
+    ms.manualYawEnabled = false
+    ms.outputLimiter = false
+    try expect(ms.customBinauralBlockers.isEmpty, "eligible custom renderer should have no settings blockers")
+    ms.outputLimiter = true
+    try expect(ms.customBinauralBlockers.isEmpty, "custom rendering must remain eligible with the optional limiter")
+    let saved = try JSONDecoder().decode(SpatialSettings.self, from: Data(#"{"erToneFrequencyHz":3100}"#.utf8))
+    try expect(saved.lateDampingHz == SpatialSettings().lateDampingHz, "legacy early EQ must not choose late damping")
+    var separate = SpatialSettings()
+    separate.layout = .crossfeed
+    separate.activeCrossfeedGain = -21
+    separate.selectLayout(.speakerNatural)
+    try expect(separate.activeCrossfeedGain == -12, "standalone edits must not change legacy natural mode")
+    separate.activeCrossfeedGain = -8
+    separate.selectLayout(.crossfeed)
+    try expect(separate.activeCrossfeedGain == -21, "legacy edits must not change standalone mode")
+    print("PASS  spatial shortcut activation, bounded mapping, scoped undo and effective settings")
 }

@@ -44,13 +44,35 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
             throw LiveInputError("预设中的升频倍率或电平超出范围。")
         }
         p.spatial.normalize()
+        // Decode has already migrated legacy HF shaping to Side gain. Make
+        // obsolete values canonical in portable presets, so exported JSON
+        // can omit them without changing the decoded settings on re-import.
+        let defaults = SpatialSettings()
+        p.spatial.yawSign = defaults.yawSign
+        p.spatial.erLevelDb = defaults.erLevelDb
+        p.spatial.erToneEnabled = defaults.erToneEnabled
+        p.spatial.erToneFrequencyHz = defaults.erToneFrequencyHz
+        p.spatial.erToneGainDb = defaults.erToneGainDb
+        p.spatial.hfSoftenEnabled = defaults.hfSoftenEnabled
+        p.spatial.hfSoftenDb = defaults.hfSoftenDb
+        p.spatial.next.mastering = nil
         p.filter.normalize()
         return p
     }
     public func exported() throws -> Data {
-        let encoder=JSONEncoder()
-        encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(validated())
+        // Remove obsolete transport keys only after importing and migrating
+        // legacy presets. Current authoritative DSP values remain in the file.
+        let encoded = try JSONEncoder().encode(validated())
+        guard var root = try JSONSerialization.jsonObject(with: encoded) as? [String: Any],
+              var spatial = root["spatial"] as? [String: Any] else { return encoded }
+        for key in ["yawSign", "erLevelDb", "erToneEnabled", "erToneFrequencyHz", "erToneGainDb",
+                    "hfSoftenEnabled", "hfSoftenDb"] { spatial.removeValue(forKey: key) }
+        if var next = spatial["next"] as? [String: Any] {
+            next.removeValue(forKey: "mastering")
+            spatial["next"] = next
+        }
+        root["spatial"] = spatial
+        return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
     }
     public static func imported(_ data:Data, existing:[Self]) throws -> Self {
         guard data.count<=fileLimit else { throw LiveInputError("预设文件不能超过 128 KB。") }

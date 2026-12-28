@@ -12,9 +12,9 @@ public struct SpatialExportSettings: Codable, Sendable {
     let plannedRate: Double?
     var plan: PlaybackPlan { PlaybackPlan(spatial,peakProtection:protection,normalization:normalization) }
     public var summary: String {
-        let apple = spatial.next.backend == .phase && !spatial.usesPhase ? "HRTF HQ" : spatial.next.backend.rawValue
+        let apple = spatial.effectiveBackend.rawValue
         let backend = spatial.layout == .crossfeed ? "Crossfeed" : reference == nil ? apple : "HRIR / BRIR"
-        let room = spatial.effectiveRoomEnabled ? spatial.next.room.rawValue : "无人工房间"
+        let room = spatial.hasArtificialRoomWetSignal ? spatial.effectiveRoomEngine.rawValue : "无人工房间"
         let yaw = spatial.layout.usesHeadTracking && spatial.manualYawEnabled ? spatial.manualYawDeg : 0
         let rate = plannedRate.map { String(format:"%.4g kHz", $0 / 1000) } ?? "按源文件"
         let gain = (protection ? "静态余量" : "无静态余量") + (normalization ? " · 向下归一化" : "")
@@ -214,7 +214,7 @@ public enum SpatialWAVExport {
         let work = PreparationWork(expectsMusic:spatial.understand)
         work.offlineWindows = s.plan.streaming
         let config = s.spatial
-        let tail = config.effectiveRoomEnabled && config.layout != .crossfeed
+        let tail = config.hasArtificialRoomWetSignal && config.layout != .crossfeed
             ? min(8,max(2, 2 * config.erPreset.roomScale * config.lateRt60Seconds + 0.4)) : 0
         let music = spatial.understand ? await AppleWorker.guidance(source) : MusicGuidance()
         work.supply(music)

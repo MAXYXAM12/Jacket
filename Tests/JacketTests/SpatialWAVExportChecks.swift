@@ -15,7 +15,7 @@ import Foundation
         let channels = try require(input.floatChannelData,"fixture planes")
         channels[0].update(repeating:0,count:Int(count))
         channels[1].update(repeating:0,count:Int(count))
-        channels[0][512] = 0.25
+        channels[0][512] = 0.5
         channels[0][3011] = -0.125
         let file = try AVAudioFile(forWriting:source,settings:format.settings,commonFormat:.pcmFormatFloat32,interleaved:false)
         try file.write(from:input)
@@ -52,6 +52,25 @@ import Foundation
     let phase = SpatialExportSettings(spatial:s,reference:reference)
     try expect(!phase.summary.contains("BRIR") && phase.summary.contains("PHASE"), "PHASE owns binaural rendering")
     s.next.backend = .hrtfHQ
+    // Overload a synthetic HRIR/BRIR output, not the source file, to check
+    // that limiting happens after convolution and never changes the backend.
+    let elevated = try ReferenceBinauralDataset.read(Data(#"{"format":"jacket-stereo-brir-1","sampleRate":48000,"license":"synthetic","leftSpeakerToLeft":[8,0],"leftSpeakerToRight":[4,0],"rightSpeakerToLeft":[4,0],"rightSpeakerToRight":[8,0]}"#.utf8))
+    let hot = try await SpatialWAVExport.write(source:source,to:directory.appendingPathComponent("hot.wav"),
+        settings:.init(spatial:s,reference:elevated))
+    s.outputLimiter = true
+    let limitedURL = directory.appendingPathComponent("limited.wav")
+    let limited = try await SpatialWAVExport.write(source:source,to:limitedURL,settings:.init(spatial:s,reference:elevated))
+    try expect(hot.usedCustomRenderer && hot.samplePeak > 1 && limited.usedCustomRenderer &&
+        limited.samplePeak <= 0.981 && limited.samplePeak > 0.95 && limited.frames == hot.frames,
+        "custom BRIR uses linked post-convolution sample limiting without changing the backend or length")
+    let limitedFile = try AVAudioFile(forReading:limitedURL)
+    let limitedPCM = try require(AVAudioPCMBuffer(pcmFormat:limitedFile.processingFormat,
+        frameCapacity:AVAudioFrameCount(limited.frames)), "limited BRIR fixture")
+    try limitedFile.read(into:limitedPCM)
+    let limitedData = try require(limitedPCM.floatChannelData,"limited BRIR planes")
+    try expect(abs(limitedData[0][512] * 0.5 - limitedData[1][512]) < 0.0001,
+        "post-convolution limiting must preserve the stereo sample ratio")
+    s.outputLimiter = false
     s.trackingEnabled = true
     let tracked = SpatialExportSettings(spatial:s,reference:reference)
     try expect(tracked.summary.contains("HRTF HQ") && !tracked.summary.contains("BRIR"),"lock backend before freezing pose")

@@ -172,8 +172,7 @@ public enum AudioPipeline {
             ? Int((min(8, max(0, spatialExportTailSeconds)) * targetSampleRate).rounded(.up)) : 0
         guard totalFrames <= Int(AVAudioFrameCount.max) - tailFrames else { throw AudioPipelineError.trackTooLong }
         let format = makeOutputFormat(targetSampleRate: targetSampleRate)
-        let usesWindowedPath = spatial?.streaming == true && (work?.prefix != nil || work?.offlineWindows == true) &&
-            !peakProtection && !normalizationEnabled
+        let usesWindowedPath = spatial?.streaming == true && (work?.prefix != nil || work?.offlineWindows == true)
         // Keep very long rolling PCM on disk rather than in heap buffers.
         // Short tracks retain the ordinary memory path.
         let diskBacked = usesWindowedPath && Double(totalFrames) / targetSampleRate >= 30
@@ -233,7 +232,7 @@ public enum AudioPipeline {
             rolling = nil
         }
         func publish(_ end:Int) {
-            guard let rolling, let callback = work?.prefix, !isCancelled() else { return }
+            guard !peakProtection, let rolling, let callback = work?.prefix, !isCancelled() else { return }
             callback(PreparedAudio(buffer:buffer,analysis:AudioAnalysis(),sourceSampleRate:sourceRate,
                 filterInfo:kernel?.info,preparationMs:Date().timeIntervalSince(startedAt)*1000,
                 truncatedFrames:0,spatial:rolling.output),end)
@@ -288,12 +287,12 @@ public enum AudioPipeline {
                 work:work,onPrefix:prefix,tailFrames:tailFrames,isCancelled:isCancelled)
             if isCancelled() { throw AudioPipelineError.cancelled }
             guard let spatialChannels else { throw AudioPipelineError.conversionFailed("空间预处理失败") }
-            if peakProtection {
-                spatialHeadroomGain = SpatialHeadroom.gain(channels: spatialChannels, original: buffer,
-                    ceilingDb: ceilingDb, programFrames:written, isCancelled: isCancelled)
-            }
-            if isCancelled() { throw AudioPipelineError.cancelled }
         }
+        if peakProtection, let spatialChannels {
+            spatialHeadroomGain = SpatialHeadroom.gain(channels: spatialChannels, original: buffer,
+                ceilingDb: ceilingDb, programFrames:written, isCancelled: isCancelled)
+        }
+        if isCancelled() { throw AudioPipelineError.cancelled }
 
         let dspElapsedMs = Date().timeIntervalSince(startedAt) * 1000
         let blockSize = 8_192

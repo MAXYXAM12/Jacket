@@ -43,7 +43,9 @@ final class PhaseTransport {
         var emitters: [PHASESource] = []
         for (i, buffer) in buffers.enumerated() {
             let room = i < 2 && s.effectiveRoomEnabled
-            let flags: PHASESpatialPipeline.Flags = room ? [.directPathTransmission,.earlyReflections,.lateReverb] : [.directPathTransmission]
+            var flags: PHASESpatialPipeline.Flags = [.directPathTransmission]
+            if room && s.usesEarlyRoomStage { flags.insert(.earlyReflections) }
+            if room && s.usesLateRoomStage { flags.insert(.lateReverb) }
             guard let pipeline = PHASESpatialPipeline(flags: flags) else { throw Fault.pipeline }
             pipeline.entries[.earlyReflections]?.sendLevel = s.sideReverbBlend * pow(10,s.earlyLevelDb/20)
             pipeline.entries[.lateReverb]?.sendLevel = s.sideReverbBlend * pow(10,s.lateLevelDb/20)

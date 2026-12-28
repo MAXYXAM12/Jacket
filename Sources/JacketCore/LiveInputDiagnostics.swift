@@ -168,6 +168,31 @@ public enum LiveInputDiagnostics {
             guard let centered=OnlinePrimaryAmbient(sampleRate:rate,config:cfg),let center=centered.process(left:l,right:l) else { throw LiveInputError("center test") }
             let leaked=center[2].map(abs).max() ?? 1
             try require(leaked<1e-4,"center preservation \(leaked)")
+            var alternateResiduals=[[Float]]()
+            for algorithm in [PrimaryAmbientAlgorithm.classic,.enhanced] {
+                var settings=s
+                settings.primaryAmbientAlgorithm=algorithm
+                let selected=SpatialPrepConfig(settings:settings)
+                guard selected.primaryAmbientAlgorithm == algorithm,
+                      let online=OnlinePrimaryAmbient(sampleRate:rate,config:selected),
+                      let prefix=OnlinePrimaryAmbient(sampleRate:rate,config:selected),
+                      let output=online.process(left:l,right:r),
+                      let early=prefix.process(left:Array(l.prefix(count/2)),right:Array(r.prefix(count/2)))
+                else { throw LiveInputError("causal alternative setup") }
+                try require(early.indices.allSatisfy { early[$0].elementsEqual(output[$0].prefix(count/2)) },
+                            "causal alternative changed output based on future input")
+                var error:Float=0
+                for i in 0..<count {
+                    let x=i>=delay ? l[i-delay] : 0, y=i>=delay ? r[i-delay] : 0
+                    error=max(error,abs(x-output[0][i]-output[2][i]),abs(y-output[1][i]-output[3][i]))
+                }
+                try require(error<1e-6 && output.flatMap{$0}.allSatisfy{$0.isFinite}, "causal alternative reconstruction")
+                try require(zip(output[2],full[2]).contains { abs($0.0-$0.1)>1e-4 },
+                            "causal alternative must not be replaced by covariance model")
+                alternateResiduals.append(output[2])
+            }
+            try require(zip(alternateResiduals[0],alternateResiduals[1]).contains { abs($0.0-$0.1)>1e-4 },
+                        "causal PCA and robust Wiener must produce distinct residuals")
             var wetSettings=s
             wetSettings.next.adaptiveRoom=true
             wetSettings.next.room = .jacket

@@ -137,7 +137,7 @@ public final class SpatialRenderer {
         let s = currentSettings
         hasIndependentCenter = layout == .adaptive && (s.usesIndependentCenter || s.usesFiveDirections)
         route = layout == .adaptive ? s.effectiveAmbient : .bed
-        let algorithm: AVAudio3DMixingRenderingAlgorithm = s.next.backend == .automatic ? .auto : .HRTFHQ
+        let algorithm: AVAudio3DMixingRenderingAlgorithm = s.effectiveBackend == .automatic ? .auto : .HRTFHQ
         environment.renderingAlgorithm = algorithm
         guard let mono = monoFormat(for:outputFormat.sampleRate) else { throw AudioPipelineError.invalidSource }
         func point(_ player: AVAudioPlayerNode) throws {
@@ -320,7 +320,7 @@ public final class SpatialRenderer {
     private func applyReverb(_ s: SpatialSettings) {
         // AV fallback for PHASE uses a single Apple preset. Never combine
         // the precomputed Jacket room with an additional wet path.
-        let enabled = s.effectiveRoomEnabled && !s.usesCalibratedRoom && (s.next.room != .jacket || s.usesPhase)
+        let enabled = s.usesLateRoomStage && !s.usesCalibratedRoom && (s.effectiveRoomEngine != .jacket || s.usesPhase)
         guard let reverb = environment?.reverbParameters else { return }
         if enabled && lastPreset != s.erPreset {
             reverb.loadFactoryReverbPreset(s.erPreset.nativePreset)

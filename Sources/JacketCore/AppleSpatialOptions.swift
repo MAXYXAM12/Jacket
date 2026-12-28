@@ -195,7 +195,7 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
     }
     public var understand = false
     /// Read only for migrating 0.10.0 preferences to dsp.srcMode.
-    public var mastering = false
+    public var mastering: Bool?
     public var room: RoomEngine = .jacket
     public var adaptiveRoom = false
     public var translation = false
@@ -227,9 +227,13 @@ public extension SpatialSettings {
         !usesFiveDirections && next.nmfEnabled && next.independentCenter && next.centerAllocation > 0 && !usesPhase
     }
     var canUsePhase: Bool { layout == .directStereo || layout == .adaptive }
-    var usesPhase: Bool { canUsePhase && next.backend == .phase }
-    var usesCalibratedRoom: Bool { canUsePhase && !usesPhase && next.room == .calibrated && effectiveRoomEnabled }
-    var usesRays: Bool { usesCalibratedRoom || (canUsePhase && !usesPhase && next.room == .rays && effectiveRoomEnabled) }
+    var effectiveBackend: SpatialBackend { !canUsePhase && next.backend == .phase ? .hrtfHQ : next.backend }
+    var effectiveRoomEngine: RoomEngine {
+        !canUsePhase && (next.room == .rays || next.room == .calibrated) ? .apple : next.room
+    }
+    var usesPhase: Bool { effectiveBackend == .phase }
+    var usesCalibratedRoom: Bool { canUsePhase && !usesPhase && effectiveRoomEngine == .calibrated && effectiveRoomEnabled }
+    var usesRays: Bool { usesCalibratedRoom || (canUsePhase && !usesPhase && effectiveRoomEngine == .rays && effectiveRoomEnabled) }
     var effectiveAmbient: AmbientRoute { usesPhase ? .points : next.ambient }
     var nativeTracking: Bool {
         enabled && layout.usesHeadTracking && trackingEnabled && !manualYawEnabled &&

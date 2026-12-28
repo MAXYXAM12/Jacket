@@ -58,20 +58,27 @@ public struct PlaybackPlan: Equatable, Sendable {
     public let canAppend: Bool
     public let reason: String
     public let streaming: Bool
+    public let streamingBlockReason: String?
+    public let measuresWholeTrackFirst: Bool
     public var summary: String {
-        streaming ? "流式分块分析" : (canAppend ? "整曲分析 · 分段交付精修结果" : reason)
+        if streaming {
+            if !canAppend { return "分块分析 · " + reason }
+            return measuresWholeTrackFirst ? "整曲电平测量 → 分块分析 → 渐进起播" : "分块分析 · 渐进起播"
+        }
+        return canAppend ? "整曲分析 · 分段交付精修结果" : reason
     }
     public init(_ s: SpatialSettings, peakProtection: Bool, normalization: Bool = false) {
         let cfg = s.enabled ? SpatialPrepConfig(settings:s) : nil
         spatial = cfg
-        streaming = cfg?.streaming == true && !peakProtection && !normalization
-        if s.usesPhase { reason = "PHASE 使用整曲调度" }
-        else if peakProtection { reason = "静态余量依赖整曲声源" }
-        else if streaming { reason = "" }
-        else if cfg?.streaming == true && normalization { reason = "响度归一化需要整曲测量" }
-        else if cfg?.refine != true { reason = "整曲准备" }
-        else if !s.progressiveStart { reason = "已选择整曲准备" }
-        else { reason = "" }
+        let phase = s.enabled && s.usesPhase
+        streamingBlockReason = phase ? "PHASE 使用整曲调度" : nil
+        measuresWholeTrackFirst = peakProtection || normalization
+        streaming = cfg?.streaming == true && !phase
+        if phase { reason = "PHASE 使用整曲调度" }
+        else if peakProtection { reason = "待整曲空间峰值检查完成后播放" }
+        else if !s.progressiveStart { reason = "已选择完整准备后播放" }
+        else if streaming || cfg?.refine == true { reason = "" }
+        else { reason = "整曲准备" }
         canAppend = reason.isEmpty
     }
 }
@@ -113,9 +120,9 @@ public extension SpatialSettings {
             } else { steps.append("仅前方双音箱") }
         default: steps.append(layout.title)
         }
-        if effectiveRoomEnabled { steps.append(usesPhase ? "PHASE 房间" : next.room.rawValue) }
+        if effectiveRoomEnabled { steps.append(usesPhase ? "PHASE 房间" : effectiveRoomEngine.rawValue) }
         if SpatialPrepConfig(settings:self).fdnEnabled { steps.append("八向 FDN") }
-        steps.append(next.backend.rawValue)
+        steps.append(effectiveBackend.rawValue)
         return steps.joined(separator:" → ")
     }
 }

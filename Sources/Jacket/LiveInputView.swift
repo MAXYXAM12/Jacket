@@ -76,7 +76,7 @@ struct LiveInputView: View {
                 if draftPending { Text("请先应用或撤销空间音频草稿。").foregroundStyle(.orange) }
                 LabeledContent("空间方案",value:displayedSettings.enabled ? displayedSettings.layout.title : "关闭 · 立体声直通")
                 if displayedSettings.enabled && displayedSettings.layout == .adaptive {
-                    LabeledContent("P/A",value:"连续 STFT · 在线协方差")
+                    LabeledContent("P/A",value:"连续 STFT · 因果版：" + displayedSettings.primaryAmbientAlgorithm.title)
                     Picker("试听",selection:$session.audition) {
                         ForEach(PrimaryAmbientAudition.allCases) { a in Text(a.title).tag(a) }
                     }.pickerStyle(.segmented)
@@ -88,7 +88,7 @@ struct LiveInputView: View {
                     Text(session.gain>0 ? String(format:"%.1f dB",20*log10(Double(session.gain))) : "静音")
                         .monospacedDigit().frame(width:65,alignment:.trailing)
                 }
-                Text("使用已应用的空间音频设置。修改设置后返回本页重新启动。PHASE、整曲精修、乐器辅助、Jacket 自定义升频与整曲归一化暂不参与实时输入。")
+                Text("使用已应用的空间音频设置。修改设置后返回本页重新启动。PHASE、整曲精修、乐器辅助、Jacket 自定义升频、整曲峰值余量与响度衰减不参与实时输入。")
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Label("实时处理",systemImage:"waveform.path") }
 
