@@ -273,6 +273,24 @@ extension SnapshotRenderer {
 
 extension SnapshotRenderer {
     /// Offscreen room chart fixture. No playback engine, camera or library.
+    @MainActor static func renderStages(to path:String) -> Bool {
+        var s = SpatialSettings.adaptiveReference
+        s.next.room = .calibrated; s.next.adaptiveRoom = true; s.next.lateEnabled = true
+        s.next.fdnEnabled = true; s.next.ambient = .multiband
+        s.sideAzimuthDeg = 45; s.chooseFront(.five)
+        let content = VStack(alignment:.leading,spacing:12) {
+            Label("声源俯视图",systemImage:"scope").font(.headline)
+            SpatialStage(settings:s)
+            Divider()
+            Label("M/S 分频示例",systemImage:"slider.horizontal.3").font(.headline)
+            SideResponsePreview(settings: SpatialSettings())
+        }.padding(20).frame(width:580).background(Color(nsColor:.windowBackgroundColor)).preferredColorScheme(.dark)
+        let renderer = ImageRenderer(content:content)
+        renderer.scale = 2
+        guard let cg = renderer.cgImage, let data = NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]) else { return false }
+        do { try data.write(to:URL(fileURLWithPath:path),options:.withoutOverwriting); return true }
+        catch { return false }
+    }
     @MainActor static func renderRoomCharts(to path: String) -> Bool {
         var s = SpatialSettings()
         s.enabled = true; s.layout = .directStereo; s.erEnabled = true

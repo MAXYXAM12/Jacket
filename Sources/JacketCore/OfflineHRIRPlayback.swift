@@ -3,7 +3,7 @@ import Foundation
 
 enum OfflineHRIRPlayback {
     static func supports(_ settings: SpatialSettings) -> Bool {
-        settings.enabled && settings.layout == .directStereo && !settings.effectiveRoomEnabled
+        settings.enabled && !settings.usesPhase && settings.layout == .directStereo && !settings.effectiveRoomEnabled
             && !settings.trackingEnabled && !settings.manualYawEnabled && !settings.outputLimiter
     }
 

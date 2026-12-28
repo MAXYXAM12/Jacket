@@ -68,13 +68,14 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
     public func isActive(in settings: SpatialSettings, effective: SpatialPrepConfig) -> Bool {
         guard settings.enabled else { return false }
         let pa = settings.layout == .adaptive && effective.adaptiveAmbientBlend > 0
+        let roomSend = settings.sideReverbBlend > 0 || (settings.layout == .msThree && settings.centerReverbBlend > 0)
         switch self {
         case .primary: return pa && effective.primaryAmbientAlgorithm == .covarianceModel
         case .diffusion: return pa && effective.ambient == .multiband
         case .distance: return settings.layout.hasPointSources
         case .reflections:
-            return (settings.usesRays || effective.roomEnabled) && settings.sideReverbBlend > 0
-        case .late: return effective.separateTail || (effective.roomEnabled && settings.sideReverbBlend > 0)
+            return (settings.usesRays || effective.roomEnabled) && roomSend
+        case .late: return effective.separateTail || (effective.roomEnabled && roomSend)
         case .transient: return pa && effective.primaryAmbientAlgorithm != .classic
         }
     }

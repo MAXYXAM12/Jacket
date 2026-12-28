@@ -48,6 +48,10 @@ import Foundation
     let custom = directory.appendingPathComponent("reference.wav")
     let rendered = try await SpatialWAVExport.write(source:source,to:custom,settings:.init(spatial:s,reference:reference))
     try expect(rendered.usedCustomRenderer && rendered.samplePeak > 0,"custom renderer used once")
+    s.next.backend = .phase
+    let phase = SpatialExportSettings(spatial:s,reference:reference)
+    try expect(!phase.summary.contains("BRIR") && phase.summary.contains("PHASE"), "PHASE owns binaural rendering")
+    s.next.backend = .hrtfHQ
     s.trackingEnabled = true
     let tracked = SpatialExportSettings(spatial:s,reference:reference)
     try expect(tracked.summary.contains("HRTF HQ") && !tracked.summary.contains("BRIR"),"lock backend before freezing pose")

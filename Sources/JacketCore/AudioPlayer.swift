@@ -1988,18 +1988,33 @@ public final class AudioPlayer: ObservableObject {
         spatialSettings = s
     }
 
+    public func customRendererLabel(for value:SpatialSettings) -> String? {
+        guard let referenceHRIR, OfflineHRIRPlayback.supports(value) else { return nil }
+        if let track = currentTrack {
+            let rate = targetOutputSampleRate(for:track)
+            guard abs(rate-referenceHRIR.sampleRate) < 0.5, track.duration <= 600 else { return nil }
+        }
+        if case .brir = referenceHRIR { return "实测 BRIR" }
+        return "自定义 HRIR"
+    }
+
+    private func spatialChange(_ value:SpatialSettings, from old:SpatialSettings) -> SpatialChange {
+        if referenceHRIR != nil {
+            let before = OfflineHRIRPlayback.supports(old), after = OfflineHRIRPlayback.supports(value)
+            if before != after || (after && value.sideAzimuthDeg != old.sideAzimuthDeg) { return .audio }
+        }
+        return value.change(from:old,accumulating:prefixEnd != nil || isLoading)
+    }
+
     public func changeForDraft(_ value: SpatialSettings) -> SpatialChange {
-        value.change(from:spatialSettings,accumulating:prefixEnd != nil || isLoading)
+        spatialChange(value,from:spatialSettings)
     }
 
     private func applySpatialSettingsChange(from old: SpatialSettings) {
         // The external renderer owns a snapshot. Editing settings must
         // never restart the previously paused library track behind it.
         guard !liveInput.busy else { return }
-        let customChanged = referenceHRIR != nil
-            && (OfflineHRIRPlayback.supports(old) || OfflineHRIRPlayback.supports(spatialSettings))
-        let change: SpatialChange = forcePresetReload || customChanged
-            ? .audio : spatialSettings.change(from:old,accumulating:prefixEnd != nil || isLoading)
+        let change: SpatialChange = forcePresetReload ? .audio : spatialChange(spatialSettings,from:old)
         let s = spatialSettings
         if !s.enabled { guidanceStatus = ""; rendererNote = "" }
         if !s.enabled || s.layout != .adaptive || s.adaptiveAmbientBlend == 0 || old.layout != s.layout {

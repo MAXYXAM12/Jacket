@@ -35,5 +35,39 @@ func checkSpatialQuickControls() throws {
     inactive.enabled = false
     try expect(SpatialQuickControl.allCases.allSatisfy { !$0.isActive(in: inactive, effective: without) },
                "disabled spatial mode surfaced controls")
+    var s = SpatialSettings.adaptiveReference
+    s.sideAzimuthDeg = 40
+    s.next.refinement = .wpe
+    s.next.centerAllocation = 0
+    s.chooseFront(.center)
+    try expect(s.frontLayout == .center && s.next.refinement == .combined &&
+               s.frontAzimuths == [-40,40,0], "center needs NMF and preserves WPE")
+    s.chooseFront(.five)
+    try expect(s.frontAzimuths == [-40,40,0,-20,20] && !s.next.independentCenter, "exclusive front layout")
+    s.next.backend = .phase
+    try expect(s.frontLayout == .pair, "PHASE front fallback")
+    s.next.backend = .hrtfHQ
+    s.next.ambient = .multiband
+    s.next.diffusionAmount = 0
+    try expect(s.frontLayout == .five && s.ambientAzimuths.count == 2, "rear pair")
+    s.next.diffusionAmount = 0.5
+    try expect(s.ambientAzimuths.count == 4, "multiband diffusion")
+    s.adaptiveAmbientBlend = 0
+    try expect(s.frontLayout == .pair && s.ambientAzimuths.isEmpty, "bypass analysis")
+
+    s.layout = .msThree
+    s.bassMonoEnabled = false
+    s.sideGain = 0.5
+    s.sideLowGainDb = 0
+    s.sideMidGainDb = 0
+    s.sideUpperMidGainDb = 0
+    s.sideHighGainDb = 0
+    for f in [20, s.bassMonoHz, s.sideMidCrossoverHz, s.hfSoftenFcHz, 20000] {
+        try expect(abs(s.sideResponseDb(at:f) + 6.0206) < 0.0001, "complementary Side response")
+    }
+    s.bassMonoEnabled = true
+    try expect(abs(s.sideResponseDb(at:s.bassMonoHz) + 12.0412) < 0.0001, "zero-phase cutoff")
+    s.sideGain = 0
+    try expect(s.sideResponseDb(at:1000).isFinite, "silent Side chart")
     print("PASS  spatial shortcut activation, bounded mapping and exact scoped undo")
 }

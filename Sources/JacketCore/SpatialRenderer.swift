@@ -273,7 +273,7 @@ public final class SpatialRenderer {
 
     private func applyGeometry(_ s: SpatialSettings) {
         let radius = Float(s.speakerRadiusMeters)
-        let azimuth = connectedLayout == .speakerNatural ? 32.0 : s.sideAzimuthDeg
+        let azimuth = s.frontAngle
         let az = Float(azimuth) * Float.pi / 180
         let cY = Float(s.centerElevationMeters)
         let sY = Float(s.sideElevationMeters)

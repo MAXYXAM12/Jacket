@@ -346,6 +346,10 @@ enum JacketLauncher {
             _ = NSApplication.shared
             exit(SnapshotRenderer.renderAlbumGrid(to: CommandLine.arguments[2]) ? 0 : 1)
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--stage-fixture" {
+            _ = NSApplication.shared
+            exit(SnapshotRenderer.renderStages(to:CommandLine.arguments[2]) ? 0 : 1)
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--room-fixture" {
             _ = NSApplication.shared
             exit(SnapshotRenderer.renderRoomCharts(to: CommandLine.arguments[2]) ? 0 : 1)
