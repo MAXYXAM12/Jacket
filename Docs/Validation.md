@@ -13,7 +13,7 @@
 
 ## 复现关键检查
 
-- 0.15.2 设置一致性回归（包含在 --spatial-dsp、--pa-ablation、--integration-15）：旧 JSON 的 yawSign、erToneFrequencyHz、erLevel/erTone 字段不再改写偏航方向或晚混响阻尼，也不再写入新预设（hfSoften 旧字段仅在缺 sideHighGainDb 时一次性迁移）；next.mastering 只解码迁移到 dsp.srcMode 后不再编码，部分 next 字段可缺省解码。M/S 三个分频点在 normalize() 中各自独立夹紧，不再因相邻滑块改写而永久上移；SpatialPrepConfig 在内部保证分频递增且不改动草稿。自定义 HRIR 阻断条件（布局、房间、头位、限幅器、采样率）与 OfflineHRIRPlayback.blockers 逐条对应，并与 OfflineHRIRPlayback.supports 结果一致。快捷调节验证 M/S 侧发送为零但中置发送非零、以及 Apple Reverb 引擎下 lateLevelDb 的激活条件。以上均为数字/逻辑断言，未在物理 DAC 端做听感判定。
+- 0.15.2 设置一致性回归（包含在 --spatial-dsp、--pa-ablation、--integration-15）：旧 JSON 的 yawSign、erToneFrequencyHz、erLevel/erTone 字段不再改写偏航方向或晚混响阻尼，也不再写入新预设（hfSoften 旧字段仅在缺 sideHighGainDb 时一次性迁移）；next.mastering 只解码迁移到 dsp.srcMode 后不再编码，部分 next 字段可缺省解码。M/S 三个分频点在 normalize() 中各自独立夹紧，不再因相邻滑块改写而永久上移；SpatialPrepConfig 在内部保证分频递增且不改动草稿。自定义 HRIR 阻断条件（布局、房间、头位、PHASE、采样率；本地曲目还受十分钟上限约束，联动 PCM 限幅可用）与 OfflineHRIRPlayback.blockers 逐条对应，并与 OfflineHRIRPlayback.supports 结果一致。快捷调节验证 M/S 侧发送为零但中置发送非零、以及 Apple Reverb 引擎下 lateLevelDb 的激活条件。以上均为数字/逻辑断言，未在物理 DAC 端做听感判定。
 - 运行 JacketChecks 的 --spatial-wav-export。直接构造 16/24 位整数及 32 位浮点 WAV 字节，核对解码为 Float32 后的每个样本。32 位整数、系统混音、硬件音量和 DAC 端不在证明范围内。
 - 5.138 秒合成片段采用分块分析、多分辨率、五方向、联动房间。逐样本比较播放及导出正文的每条总线。Apple Spatial Mixer 可用时，再将单独搭建的手动播放图与独立进程导出结果按零偏移比较。相对 RMS 误差必须低于 −60 dB。此处没有录制真实设备的输出。
 - 保存 WAV 前按 Float32 平面分块计算 SHA-256。回读文件后再次计算，两个摘要完全相同才提交。该验证只证明写盘保真。

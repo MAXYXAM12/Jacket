@@ -83,7 +83,7 @@ Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compens
 
 Playback Diagnostics shows the prepared and connected stages, including decode format, actual SRC, static gain, component analysis, source allocation, room, binaural renderer, device and scheduling. Expand the effective parameters, sampled PCM RMS/peaks and preparation timeline, or copy the diagnostic JSON. The spatial geometry, M/S bands, room decay and synthetic measurements complement these records. Apple’s internal HRTF and the DAC analog output are not directly observed.
 
-[Settings mind map](Docs/Jacket-Settings-Mindmap.html) · [Settings-to-processing audit](Docs/PipelineAudit.md)
+[Settings mind map](Docs/Jacket-Settings-Mindmap.html) · [Settings-to-processing audit](Docs/PipelineAudit.md) · [Documentation index](Docs/README.md)
 
 ## Export and audition
 

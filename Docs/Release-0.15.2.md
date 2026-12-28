@@ -1,4 +1,4 @@
-# Jacket 0.15.2 · Build 73 · 整合测试版
+# Jacket 0.15.2 · Build 73
 
 Apple Silicon · macOS 14.2 或以上 · 临时签名，未经 Apple 公证。
 
@@ -11,6 +11,8 @@ Apple Silicon · macOS 14.2 或以上 · 临时签名，未经 Apple 公证。
 
 ## English
 
-Integrated preview consolidating local visualization and both settings-fix branches. The playback inspector now reports prepared PCM, actual SRC, effective processing, renderer connectivity, device state, fallback notes and a preparation timeline. Settings and DSP share crossover, room and scheduling rules. Hardware-independent regression checks are included; actual Apple spatial rendering and physical device verification remain separate.
+This release consolidates local visualization and both settings-fix branches. The playback inspector now reports prepared PCM, actual SRC, effective processing, renderer connectivity, device state, fallback notes and a preparation timeline. Settings and DSP share crossover, room and scheduling rules. Hardware-independent regression checks are included; actual Apple spatial rendering and physical device verification remain separate.
 
-[Pipeline audit](PipelineAudit.md) · [Validation](Validation.md)
+[Pipeline audit](https://github.com/MAXYXAM12/Jacket/blob/v0.15.2/Docs/PipelineAudit.md) · [Validation](https://github.com/MAXYXAM12/Jacket/blob/v0.15.2/Docs/Validation.md)
+
+Release package: ad-hoc signed local Apple Silicon build; offline regression checks passed. Apple spatial mixer tests were skipped because the local build environment could not access the component. SHA-256 verification file included.

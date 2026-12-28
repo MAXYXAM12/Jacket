@@ -29,12 +29,12 @@ jobs:
         run: |
           swift run -c release --skip-build JacketChecks --stream-tests
           zsh Scripts/package.sh --dmg
-          (cd dist && shasum -a 256 -c Jacket-0.15.2.dmg.sha256)
+          (cd dist && shasum -a 256 -c Jacket-*.dmg.sha256)
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref_name, 'fix/settings-preview') || startsWith(github.ref_name, 'integration/')
         with:
           name: Jacket-settings-preview
           if-no-files-found: error
           path: |
-            dist/Jacket-0.15.2.dmg
-            dist/Jacket-0.15.2.dmg.sha256
+            dist/Jacket-*.dmg
+            dist/Jacket-*.dmg.sha256

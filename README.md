@@ -83,7 +83,7 @@ P/A 设置中可独立试用主声置信保护、发送级协方差和晚场避�
 
 「设置 → 播放诊断」显示实际准备与连接状态：解码规格、实际 SRC、静态电平、成分处理、声源分配、人工房间、双耳渲染、输出设备及调度。展开可查看有效参数、PCM 抽样 RMS / 峰值和准备时间线，复制诊断 JSON。它与空间设置中的几何、M/S 分频、房间衰减及合成信号测量互补；Apple 内部 HRTF 和 DAC 模拟输出不属于直接观测范围。
 
-[设置思维导图](Docs/Jacket-Settings-Mindmap.html) · [参数与执行链对照](Docs/PipelineAudit.md)
+[设置思维导图](Docs/Jacket-Settings-Mindmap.html) · [参数与执行链对照](Docs/PipelineAudit.md) · [技术文档索引](Docs/README.md)
 
 ## 导出与复听
 

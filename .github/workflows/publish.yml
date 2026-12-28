@@ -1,8 +1,6 @@
 name: Publish Jacket
 
 on:
-  push:
-    branches: ['release/[0-9]*']
   workflow_dispatch:
 
 permissions:
@@ -30,7 +28,7 @@ jobs:
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
           build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]+$ ]]
-          test "$GITHUB_REF_NAME" = "release/$version"
+          test "$GITHUB_REF_NAME" = "main"
           test -f "Docs/Release-$version.md"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
