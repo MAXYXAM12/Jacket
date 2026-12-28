@@ -7,7 +7,7 @@ import JacketCore
 /// preprocessing only — never requires Spatial Mixer or an output device.
 func checkCombinationGateH() throws {
     let base = SpatialSettings.adaptiveReference
-    let modelVersions = [SpatialModelVersion.legacy, SpatialModelVersion.posteriorWiener, SpatialModelVersion.priorAPES]
+    let modelVersions = [SpatialModelVersion.legacy, SpatialModelVersion.posteriorWiener, SpatialModelVersion.priorAPES, SpatialModelVersion.paramWiener]
     var count = 0
 
     for mv in modelVersions {
@@ -131,7 +131,7 @@ func checkCombinationGateH() throws {
     }
 
     // Adaptive v2 / APES paths actually produce valid, distinct prepared PCM.
-    for mv in [SpatialModelVersion.posteriorWiener, SpatialModelVersion.priorAPES] {
+    for mv in [SpatialModelVersion.posteriorWiener, SpatialModelVersion.priorAPES, SpatialModelVersion.paramWiener] {
         var s = base
         s.roomEnabledAcrossLayouts = false
         s.erEnabled = false
@@ -143,4 +143,5 @@ func checkCombinationGateH() throws {
         print("  Gate H adaptive \(mv) produced \(pcm.count) finite prepared buses")
     }
     print("  Gate H checked \(count) model/experiment cross product configs + deactivation/PCM gates")
+    try checkParametricWienerP2Integration()
 }

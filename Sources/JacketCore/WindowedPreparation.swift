@@ -53,6 +53,16 @@ final class WindowedPreparation {
                 guard model.process(left:a,right:b,primaryLeft:&l,primaryRight:&r,
                     ambientLeft:&left,ambientRight:&right,frameCount:n,parallel:false,
                     isCancelled:cancelled), !cancelled() else { return }
+            } else if config.primaryAmbientAlgorithm == .covarianceModel && config.modelVersion == SpatialModelVersion.paramWiener {
+                guard let model = ParametricWienerPAModel(sampleRate:rate,
+                    transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
+                    ambientLearning:config.primaryAmbientLearning,
+                    statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter,
+                    externalAmbientPrior:externalPrior, priorBlend:config.crossWindowPriorBlend,
+                    stateSpacePrior:config.stateSpacePrior) else { return }
+                guard model.process(left:a,right:b,primaryLeft:&l,primaryRight:&r,
+                    ambientLeft:&left,ambientRight:&right,frameCount:n,parallel:false,
+                    isCancelled:cancelled), !cancelled() else { return }
             } else {
                 guard let model = ModelPrimaryAmbientProcessor(sampleRate:rate,
                     transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,

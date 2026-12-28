@@ -51,7 +51,7 @@ public struct ImprovedPAOptions: Sendable, Equatable {
     public static func neutral() -> ImprovedPAOptions { ImprovedPAOptions() }
 }
 
-private enum PAProtoMath {
+enum PAProtoMath {
     static func generalizedPrimaryVector(_ x: StereoCovariance, _ b: StereoCovariance) -> (Cplx, Cplx) {
         let a = x.ll, d = x.rr, cr = x.crossReal, ci = x.crossImag
         let u = b.ll, v = b.rr, zr = b.crossReal, zi = b.crossImag

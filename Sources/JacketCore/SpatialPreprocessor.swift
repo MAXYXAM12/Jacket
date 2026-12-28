@@ -115,6 +115,18 @@ public enum SpatialPreprocessor {
                             primaryLeft: primaryL, primaryRight: primaryR,
                             ambientLeft: destination[0], ambientRight: destination[1],
                             frameCount: frames, isCancelled: isCancelled)
+                    } else if config.modelVersion == SpatialModelVersion.paramWiener {
+                        guard let processor = ParametricWienerPAModel(sampleRate: fs,
+                            transientProtection: config.primaryTransientProtection,
+                            bassProtection: config.primaryBassProtection,
+                            ambientLearning: config.primaryAmbientLearning,
+                            statisticalShrinkage: config.primaryStatisticalShrinkage,
+                            stabilizeCenter: config.stabilizeCenter,
+                            stateSpacePrior: config.stateSpacePrior) else { return nil }
+                        completed = processor.process(left: source[0], right: source[1],
+                            primaryLeft: primaryL, primaryRight: primaryR,
+                            ambientLeft: destination[0], ambientRight: destination[1],
+                            frameCount: frames, parallel: true, isCancelled: isCancelled)
                     } else {
                         guard let processor = ModelPrimaryAmbientProcessor(sampleRate: fs,
                             transientProtection: config.primaryTransientProtection,

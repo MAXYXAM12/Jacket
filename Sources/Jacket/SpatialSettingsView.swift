@@ -918,8 +918,8 @@ struct SpatialSettingsView: View {
                 Text("当前实际参与：" + draft.activeAnalysisStages.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                 Text(player.liveInput.busy
-                    ? "实时输入使用启动时设置的因果单窗 STFT 算法。应用修改并重启输入后使用所选分解算法；不启用离线精修与 v2/APES 模型版本。"
-                    : "实时输入使用因果单窗 STFT 版本；v2 / 先验 APES 模型版本仅作用于本地离线准备。")
+                    ? "实时输入使用启动时设置的因果单窗 STFT 算法。应用修改并重启输入后使用所选分解算法；不启用离线精修与实验模型版本（v2/APES/P2）。"
+                    : "实时输入使用因果单窗 STFT 版本；v2 / 先验 APES / 参数化 Wiener (P2) 模型版本仅作用于本地离线准备。")
                     .font(.caption).foregroundStyle(.secondary)
                 if draft.adaptiveAmbientBlend > 0 {
                     if draft.primaryAmbientAlgorithm == .covarianceModel {

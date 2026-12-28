@@ -7,8 +7,9 @@ public enum SpatialModelVersion {
     public static let legacy = "spatial-stack-v1"
     public static let posteriorWiener = "pa-posterior-v2" // E4: 5-class posterior Wiener
     public static let priorAPES = "pa-ase-prior-v1"       // E5: prior-guided analytic APES hybrid
+    public static let paramWiener = "pa-param-wiener-v1"  // P2: parametric Wiener with ambient share compensation (experimental)
 
-    public static let known = [legacy, posteriorWiener, priorAPES]
+    public static let known = [legacy, posteriorWiener, priorAPES, paramWiener]
 
     public static func isKnown(_ value: String) -> Bool { known.contains(value) }
 
@@ -16,6 +17,7 @@ public enum SpatialModelVersion {
         switch value {
         case posteriorWiener: return "统一空间后验 v2（5 类后验 Wiener · 实验）"
         case priorAPES: return "先验解析 APES（k_prior 放松等幅 · 实验）"
+        case paramWiener: return "参数化空间 Wiener（环境份额补偿 P2 · 实验）"
         default: return "经典空间处理栈 v1（默认）"
         }
     }
