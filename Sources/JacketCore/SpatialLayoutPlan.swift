@@ -43,15 +43,16 @@ public extension SpatialSettings {
     }
     var roomLabel: String {
         guard enabled && effectiveRoomEnabled else { return "关闭" }
-        if usesPhase { return "PHASE" }
+        if !hasArtificialRoomWetSignal { return "无湿声" }
+        if usesPhase { return next.lateEnabled ? "PHASE ER + LR" : "PHASE ER" }
         switch effectiveRoomEngine {
         case .calibrated:
             if sideReverbBlend == 0 { return next.lateEnabled ? "仅晚场" : "无发送" }
             if !next.lateEnabled { return "仅早反射" }
             return next.fdnEnabled ? "镜像 + FDN" : "分频镜像"
-        case .apple: return "Apple"
-        case .jacket: return "Jacket"
-        case .rays: return "镜像 + Apple"
+        case .apple: return "Apple Reverb"
+        case .jacket: return next.lateEnabled ? "Jacket ER + LR" : "Jacket ER"
+        case .rays: return next.lateEnabled ? "镜像 + Apple" : "仅镜像"
         }
     }
 }

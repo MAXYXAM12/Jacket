@@ -18,6 +18,7 @@ public final class PreparedAudio {
     /// Static post-preparation attenuation, independent of transport volume.
     public let spatialHeadroomGain: Float
     public let usesPreparedBinauralBuffer: Bool
+    public let trace: PreparedTrace?
 
     public init(
         buffer: AVAudioPCMBuffer,
@@ -29,7 +30,8 @@ public final class PreparedAudio {
         truncatedFrames: Int = 0,
         spatial: SpatialChannels? = nil,
         spatialHeadroomGain: Float = 1,
-        usesPreparedBinauralBuffer: Bool = false
+        usesPreparedBinauralBuffer: Bool = false,
+        trace: PreparedTrace? = nil
     ) {
         self.buffer = buffer
         self.analysis = analysis
@@ -41,6 +43,7 @@ public final class PreparedAudio {
         self.spatial = spatial
         self.spatialHeadroomGain = spatialHeadroomGain
         self.usesPreparedBinauralBuffer = usesPreparedBinauralBuffer
+        self.trace = trace
     }
 
     public var duration: Double {
@@ -140,6 +143,7 @@ public enum AudioPipeline {
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) throws -> PreparedAudio {
         let startedAt = Date()
+        work?.stage("读取音频格式与 SRC 设计")
         let probe = try AVAudioFile(forReading: url)
         let sourceRate = probe.processingFormat.sampleRate
         let sourceChannels = Int(probe.processingFormat.channelCount)
@@ -195,6 +199,7 @@ public enum AudioPipeline {
             // loudness normalisation sets the target gain and the ceiling acts
             // as a hard upper bound, so a quiet track is never boosted into
             // clipping and a loud one is never made quieter than necessary.
+            work?.stage("整曲干声峰值与响度测量")
             let measured = try renderPass(
                 url: url,
                 targetRate: targetSampleRate,
@@ -231,12 +236,19 @@ public enum AudioPipeline {
         } else {
             rolling = nil
         }
+        func trace(_ complete: Bool, channels: SpatialChannels?) -> PreparedTrace {
+            PreparedTrace.build(sourceChannels:sourceChannels,rate:sourceRate,target:targetSampleRate,
+                converter:mode,kernel:kernel?.info,direct:false,rolling:usesWindowedPath,disk:diskBacked,
+                progressive:work?.prefix != nil,peak:peakProtection,normalization:normalizationEnabled,config:spatial,
+                buffer:complete ? buffer : nil,channels:complete ? channels : nil)
+        }
         func publish(_ end:Int) {
             guard !peakProtection, let rolling, let callback = work?.prefix, !isCancelled() else { return }
             callback(PreparedAudio(buffer:buffer,analysis:AudioAnalysis(),sourceSampleRate:sourceRate,
                 filterInfo:kernel?.info,preparationMs:Date().timeIntervalSince(startedAt)*1000,
-                truncatedFrames:0,spatial:rolling.output),end)
+                truncatedFrames:0,spatial:rolling.output,trace:trace(false,channels:nil)),end)
         }
+        if rolling == nil { work?.stage(needsResampling ? "解码、SRC 与静态电平" : "同率解码与静态电平") }
         let rendered = try renderPass(
             url: url,
             targetRate: targetSampleRate,
@@ -273,6 +285,7 @@ public enum AudioPipeline {
             try rolling.consume(written,final:true,publish:publish)
             spatialChannels = rolling.output
         } else if let spatial {
+            work?.stage("空间预处理 · " + spatial.layout.title)
             work?.startedSpatial = true
             let prefix: ((SpatialChannels, Int) -> Void)?
             if let callback = work?.prefix, !peakProtection, spatial.refine {
@@ -280,7 +293,7 @@ public enum AudioPipeline {
                 prefix = { channels, end in
                     callback(PreparedAudio(buffer:buffer,analysis:measured,sourceSampleRate:sourceRate,
                         filterInfo:kernel?.info,preparationMs:Date().timeIntervalSince(startedAt)*1000,
-                        truncatedFrames:rendered.truncatedFrames,spatial:channels), end)
+                        truncatedFrames:rendered.truncatedFrames,spatial:channels,trace:trace(false,channels:nil)), end)
                 }
             } else { prefix = nil }
             spatialChannels = SpatialPreprocessor.process(stereo:buffer,config:spatial,music:music,
@@ -289,11 +302,14 @@ public enum AudioPipeline {
             guard let spatialChannels else { throw AudioPipelineError.conversionFailed("空间预处理失败") }
         }
         if peakProtection, let spatialChannels {
+            work?.stage("整曲空间声源余量检查")
             spatialHeadroomGain = SpatialHeadroom.gain(channels: spatialChannels, original: buffer,
                 ceilingDb: ceilingDb, programFrames:written, isCancelled: isCancelled)
         }
         if isCancelled() { throw AudioPipelineError.cancelled }
 
+        work?.stage("记录已准备 PCM 的抽样诊断")
+        let completedTrace = trace(true,channels:spatialChannels)
         let dspElapsedMs = Date().timeIntervalSince(startedAt) * 1000
         let blockSize = 8_192
         let blockCount = max(1, Int(ceil(Double(buffer.frameLength) / Double(blockSize))))
@@ -311,7 +327,8 @@ public enum AudioPipeline {
             preparationMs: Date().timeIntervalSince(startedAt) * 1000,
             truncatedFrames: rendered.truncatedFrames,
             spatial: spatialChannels,
-            spatialHeadroomGain: spatialHeadroomGain
+            spatialHeadroomGain: spatialHeadroomGain,
+            trace: completedTrace
         )
     }
 
@@ -442,7 +459,8 @@ public enum AudioPipeline {
                 blockSizeFrames: Int(ChunkDecoder.blockFrames)
             ),
             preparationMs: Date().timeIntervalSince(startedAt) * 1000,
-            truncatedFrames: truncated
+            truncatedFrames: truncated,
+            trace: PreparedTrace.build(sourceChannels:Int(file.processingFormat.channelCount),rate:sourceRate,target:sourceRate,converter:.jacket,kernel:nil,direct:true,rolling:false,disk:false,progressive:false,peak:false,normalization:false,config:nil,buffer:output)
         )
     }
 

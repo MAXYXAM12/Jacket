@@ -71,8 +71,13 @@ struct BasicSettingsView: View {
             case "src": filterSection
             case "levels": levelSection
             case "status":
-                pipelineSection
-                preparationSection
+                if player.liveInput.busy {
+                    Section { PipelineInspector(report:player.liveInput.pipelineReport) } header: { Label("外部输入 · 实际链路",systemImage:"waveform.path") }
+                } else {
+                    Section { PipelineInspector(report:player.pipelineReport) } header: { Label("本地播放 · 实际链路",systemImage:"waveform.path") }
+                    pipelineSection
+                    preparationSection
+                }
             default: deviceSection
             }
         }
@@ -546,13 +551,13 @@ struct BasicSettingsView: View {
 
     private var pipelineSection: some View {
         Section {
-            LabeledContent("所选 DSP 路径") {
+            LabeledContent("当前设置预期路径") {
                 Text(pipelineDescription)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(JacketTheme.accent)
                     .multilineTextAlignment(.trailing)
             }
-            LabeledContent("中间精度") {
+            LabeledContent("预计中间精度") {
                 Text(player.usesDirectFloatPath ? "无 FP64 中间级" : "Float64 · FIR 累加 / 电平计算")
                     .font(.system(size: 10, design: .monospaced))
             }
@@ -562,7 +567,7 @@ struct BasicSettingsView: View {
                      : "\(player.outputDevice.physicalFormatName) · 不抖动 / 不噪声整形")
                     .font(.system(size: 10, design: .monospaced))
             }
-            LabeledContent("内存策略") {
+            LabeledContent("预计准备策略") {
                 Text(PlaybackPlan(player.spatialSettings,peakProtection:player.peakProtection,normalization:player.normalizationEnabled).summary)
                     .font(.system(size: 10, design: .monospaced))
             }
@@ -717,6 +722,8 @@ struct BasicSettingsView: View {
             }
 
             Toggle("独占输出（Hog Mode）", isOn: $player.hogModeEnabled)
+                .disabled(player.usesSystemPhaseOutput)
+            if player.usesSystemPhaseOutput { Text("PHASE 实际使用系统默认输出，设备选择仅保存为 Apple HRTF 路径偏好；Jacket 音量为软件衰减。").font(.caption).foregroundStyle(.secondary) }
 
             LabeledContent("设备最高支持采样率") {
                 Text(player.deviceMaximumRateSummary)

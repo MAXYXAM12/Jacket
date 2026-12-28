@@ -77,7 +77,13 @@ flowchart TD
 
 P/A 设置中可独立试用主声置信保护、发送级协方差和晚场避让。诊断页用合成信号分阶段测量，可以导出 JSON。[试听对照表](Experiments/015/README.md) · [测量方法与边界](Docs/Validation.md)
 
-固定头位的干声双音箱可载入[自定义 HRIR / BRIR 和耳机补偿](Docs/SOFA-HRIR-Reference.md)。需要采样率匹配、关闭头追和后级限幅，实测 BRIR 不再叠加人工房间。
+固定头位的干声双音箱可载入[自定义 HRIR / BRIR 和耳机补偿](Docs/SOFA-HRIR-Reference.md)。需要采样率匹配、关闭房间与头追，并限于十分钟以内的本地曲目。可选联动 PCM 限幅，实测 BRIR 不再叠加人工房间。
+
+### 链路可视化
+
+「设置 → 播放诊断」显示实际准备与连接状态：解码规格、实际 SRC、静态电平、成分处理、声源分配、人工房间、双耳渲染、输出设备及调度。展开可查看有效参数、PCM 抽样 RMS / 峰值和准备时间线，复制诊断 JSON。它与空间设置中的几何、M/S 分频、房间衰减及合成信号测量互补；Apple 内部 HRTF 和 DAC 模拟输出不属于直接观测范围。
+
+[设置思维导图](Docs/Jacket-Settings-Mindmap.html) · [参数与执行链对照](Docs/PipelineAudit.md)
 
 ## 导出与复听
 

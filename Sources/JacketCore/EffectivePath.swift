@@ -3,8 +3,8 @@ import AVFoundation
 extension PreparedAudio {
     func effectivePath(settings s: SpatialSettings, converter: SRCMode, phaseActive: Bool? = nil) -> String {
         let converted = abs(buffer.format.sampleRate-sourceSampleRate) > 0.5
-        let src = !converted ? "同率" : filterInfo == nil ? converter.title :
-            (converter == .jacket ? "Jacket SRC" : "Apple SRC → Jacket 回退")
+        let src = trace?.src ?? (!converted ? "同率" : filterInfo == nil ? converter.title :
+            (converter == .jacket ? "Jacket SRC" : "Apple SRC → Jacket 回退"))
         var parts = [String(format:"%.4g kHz",buffer.format.sampleRate/1000),src]
         if usesPreparedBinauralBuffer { parts.append("自定义 HRIR / BRIR") }
         else if s.enabled && s.layout == .crossfeed { parts.append("Crossfeed") }
@@ -16,7 +16,7 @@ extension PreparedAudio {
                 parts.append(String(format:"±%.0f°",s.layout == .speakerNatural ? 32 : s.sideAzimuthDeg))
             }
             parts.append(fallback ? "PHASE → HRTF HQ 回退" : s.effectiveBackend.rawValue)
-            if s.layout == .adaptive { parts.append(s.effectiveAmbient.rawValue) }
+            if s.layout == .adaptive && s.hasPA { parts.append(s.effectiveAmbient.rawValue) }
             if s.effectiveRoomEnabled {
                 let wet = s.hasArtificialRoomWetSignal
                 parts.append(wet ? (s.usesPhase ? (fallback ? "Apple Reverb" : "PHASE 房间") :

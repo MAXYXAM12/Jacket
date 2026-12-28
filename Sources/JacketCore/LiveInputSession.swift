@@ -67,6 +67,22 @@ public final class LiveInputSession: ObservableObject {
     private var lastRouteCheck=Date.distantPast
     private var tapLaunchInFlight=false
 
+    public var pipelineReport: PipelineReport {
+        let s = appliedSettings
+        let ready = active ? "已启动" : starting ? "准备中" : "未运行"
+        let rows = [
+            PipelineRow("外部 PCM 捕获",ready,sourceName + String(format:" · %.4g kHz · %llu 帧",inputRate/1000,captureFrames)),
+            PipelineRow("时钟与重采样",ready,String(format:"%.4g → %.4g kHz · ASRC 反馈 %+.0f ppm",inputRate/1000,outputRate/1000,clockPPM)),
+            PipelineRow("实时处理",ready,busy ? s.signalPath + " · " + detail : "待启动"),
+            PipelineRow("双耳 / 输出图",ready,renderer?.graphEvidence ?? "未连接"),
+            PipelineRow("头动",ready,trackerStatus),
+            PipelineRow("播放缓冲",ready,String(format:"估计 %.0f ms · 重缓冲 %d 次 · 采集错误 %llu 次",estimatedLatencyMs,rebufferCount,captureErrors)),
+            PipelineRow("耳机输出",ready,selectedOutput?.name ?? "未选择"),
+            PipelineRow("状态",ready,status)
+        ]
+        return .init(rows:rows,events:[],observations:[],spatialParameters:[])
+    }
+
     public var appliedSettings:SpatialSettings { currentSettings }
     public var selectedProcess:LiveAudioProcess? { processCapture?.process ?? pendingProcess }
     public var inputDeviceUID:String { selectedInput?.uid ?? "" }

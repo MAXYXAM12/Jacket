@@ -92,6 +92,11 @@ struct LiveInputView: View {
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Label("实时处理",systemImage:"waveform.path") }
 
+            if session.busy {
+                Section {
+                    DisclosureGroup("实际处理链路") { PipelineInspector(report:session.pipelineReport) }
+                }
+            }
             Section {
                 HStack(alignment:.center,spacing:10) {
                     Circle().fill(session.active ? Color.green : Color.secondary.opacity(0.6)).frame(width:8,height:8)

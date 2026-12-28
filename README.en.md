@@ -77,7 +77,13 @@ flowchart TD
 
 Compare confidence protection, send-domain covariance and late-field masking independently. Diagnostics use synthetic signals and can export a JSON report. [Listening matrix](Experiments/015/README.md) · [Measurement scope](Docs/Validation.md)
 
-Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates with tracking and the output limiter off. A measured BRIR supplies its own room.
+Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates, with tracking and artificial room disabled, on local tracks up to ten minutes. Optional linked PCM limiting is supported. A measured BRIR supplies its own room.
+
+### Signal-path inspection
+
+Playback Diagnostics shows the prepared and connected stages, including decode format, actual SRC, static gain, component analysis, source allocation, room, binaural renderer, device and scheduling. Expand the effective parameters, sampled PCM RMS/peaks and preparation timeline, or copy the diagnostic JSON. The spatial geometry, M/S bands, room decay and synthetic measurements complement these records. Apple’s internal HRTF and the DAC analog output are not directly observed.
+
+[Settings mind map](Docs/Jacket-Settings-Mindmap.html) · [Settings-to-processing audit](Docs/PipelineAudit.md)
 
 ## Export and audition
 

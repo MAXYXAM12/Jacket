@@ -91,6 +91,7 @@ public extension SpatialSettings {
     /// A graph edit must not invalidate analysis buffers that have identical
     /// preparation inputs. PHASE has no growing-buffer scheduler.
     func change(from old: SpatialSettings, accumulating: Bool = false) -> SpatialChange {
+        if enabled && old.enabled && usesPhase != old.usesPhase { return .audio } // output clock changes
         guard requiresPreparation(comparedTo:old) else { return .live }
         guard enabled, old.enabled, SpatialPrepConfig(settings:self) == SpatialPrepConfig(settings:old),
               !(accumulating && (usesPhase != old.usesPhase)) else { return .audio }

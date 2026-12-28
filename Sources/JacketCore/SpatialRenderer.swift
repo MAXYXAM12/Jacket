@@ -336,6 +336,18 @@ public final class SpatialRenderer {
         bedPlayer.reverbBlend = connectedLayout == .ambienceBed ? send : 0
     }
 
+    /// Actual graph topology, not the requested preference. Apple does not
+    /// expose the impulse response or PCM between its internal spatial nodes.
+    var graphEvidence: String {
+        guard isConnected, let layout = connectedLayout else { return "未连接" }
+        if layout == .crossfeed { return "双声道 Crossfeed · 无 HRTF" }
+        if phaseActive { return "PHASE · 系统默认输出 · 独立时钟" }
+        let renderer = environment?.renderingAlgorithm == .auto ? "Apple Auto" : "HRTF HQ"
+        let fronts = layout == .msThree ? 3 : layout.hasPointSources ? frontCount : 0
+        let reverb = environment?.reverbParameters.enable == true ? "Apple Reverb 开启" : "Apple Reverb 关闭"
+        return "\(renderer) · 前方 \(fronts) 路 · 环境点 \(ambientNodes.count) · 镜像 \(rays.count) 路 · 晚场点 \(latePoints.count) · \(reverb) · \(limiter == nil ? "无后级限幅" : "Apple Peak Limiter")"
+    }
+
     private(set) var mirrorAttenuationDb = 0.0
     private var headroomGain: Float = 1
 

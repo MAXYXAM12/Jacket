@@ -353,10 +353,6 @@ struct SpatialSettingsView: View {
             DisclosureGroup("自定义 HRIR / BRIR / HpTF · 实验") {
                 if let name = player.referenceHRIRName {
                     LabeledContent("本次会话的双耳数据", value: name)
-                    if !draft.customBinauralBlockers.isEmpty {
-                        Text("自定义双耳渲染不会启用：" + draft.customBinauralBlockers.joined(separator: "；"))
-                            .font(.caption).foregroundStyle(JacketTheme.accentWarm)
-                    }
                     Button("清除并返回 Apple 后端") { player.clearReferenceHRIR() }
                 }
                 Button("导入 SOFA 桥接或双音箱 BRIR JSON…") {
@@ -386,9 +382,7 @@ struct SpatialSettingsView: View {
                     }
                 }
                 if let actionMessage { Text(actionMessage).font(.caption) }
-                let hrirBlockers = OfflineHRIRPlayback.blockers(settings: draft,
-                    outputSampleRate: player.expectedCustomHRIROutputSampleRate,
-                    datasetSampleRate: player.referenceHRIRSampleRate)
+                let hrirBlockers = player.customRendererBlockers(for:draft)
                 if player.referenceHRIRName != nil {
                     if hrirBlockers.isEmpty {
                         Text("自定义双耳当前可生效：固定头位双耳卷积，不使用距离/房间几何模型。")
@@ -417,7 +411,7 @@ struct SpatialSettingsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Text("生效条件：开启空间音频、布局为「\(SpatialLayout.directStereo.title)」、关闭房间/反射、固定正前方（关闭自动追踪与手动偏航）、非 PHASE 后端，且 HRIR 采样率与输出采样率一致。BRIR 已包含房间，不叠加人工房间；HpTF 只作用于自定义双耳输出。不支持实时输入。")
+                Text("生效条件：开启空间音频、布局为「\(SpatialLayout.directStereo.title)」、关闭房间/反射、固定正前方（关闭自动追踪与手动偏航）、非 PHASE 后端，且 HRIR 采样率与输出采样率一致。BRIR 已包含房间，不叠加人工房间；HpTF 只作用于自定义双耳输出。仅支持 10 分钟以内的本地曲目，不支持实时输入。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             LabeledContent("个性化空间音频", value: AppleCapabilities.profile
@@ -609,17 +603,17 @@ struct SpatialSettingsView: View {
     private var startupSection: some View {
         Section {
             LabeledContent("实际策略",value:plan.summary)
-            let blocked = draft.usesPhase || player.peakProtection || player.normalizationEnabled
+            let blocked = plan.streamingBlockReason != nil
             Toggle("流式分块分析",isOn:binding(\.streamingAnalysis))
                 .disabled(blocked && !draft.streamingAnalysis)
             if blocked {
-                Text("分块分析暂不可用。需切换到 HRTF HQ 或 Auto，并关闭静态余量及响度归一化。")
+                Text("PHASE 使用整曲分析与调度；切回 HRTF HQ 或 Auto 可恢复保存的分块设置。")
                     .font(.caption).foregroundStyle(.secondary)
             } else if plan.streaming {
-                Text("边解码边分析。局部统计可能改变声场，长曲需要磁盘暂存。").font(.caption).foregroundStyle(.secondary)
+                Text("边解码边分析。局部统计可能改变声场；静态电平测量可先执行，开启空间峰值检查时等待整曲。长曲需要磁盘暂存。").font(.caption).foregroundStyle(.secondary)
             }
-            if draft.next.refine && !plan.streaming && !draft.usesPhase && !player.peakProtection && !player.normalizationEnabled {
-                Toggle("整曲分析后分段交付精修结果",isOn:binding(\.progressiveStart))
+            if (draft.next.refine || plan.streaming) && !draft.usesPhase && !player.peakProtection {
+                Toggle("首批完成后开始播放",isOn:binding(\.progressiveStart))
             }
         } header: { Label("起播方式",systemImage:"play.circle") }
     }
@@ -738,7 +732,7 @@ struct SpatialSettingsView: View {
             } else if draft.layout == .speakerNatural {
                 LabeledContent("固定侧音箱方位角", value: "±32°")
             } else {
-                numberRow("单侧方位角", customHRIRActive
+                numberRow("单侧方位角", customLabel != nil
                     ? "自定义 HRIR 唯一使用的几何参数：左右声源位于 ±方位角卷积"
                     : "从正前方量起；30° 表示左右音箱夹角 60°", \.sideAzimuthDeg, unit: "°", digits: 0, live: true)
                 Slider(value: binding(\.sideAzimuthDeg, live: true), in: 0...90, step: 1)
@@ -869,7 +863,7 @@ struct SpatialSettingsView: View {
                     }
                 }
                 .pickerStyle(.menu)
-                Text(appleIROnly
+                Text(draft.usesPhase || draft.effectiveRoomEngine == .apple
                     ? "当前引擎将所选尺度名称映射到 Apple 内置工厂混响脉冲响应（而非 Jacket 尺寸倍率）。"
                     : "当前引擎将房间尺度作为尺寸倍率 ×\(draft.erPreset.roomScale, specifier: "%.1f") 乘到延迟与 RT60 上。")
                     .font(.caption).foregroundStyle(.secondary)

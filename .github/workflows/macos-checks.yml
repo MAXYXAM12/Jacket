@@ -2,7 +2,7 @@ name: macOS checks
 
 on:
   push:
-    branches: [main, 'fix/**']
+    branches: [main, 'fix/**', 'integration/**']
     paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', '.github/workflows/publish.yml', 'Experiments/**']
   pull_request:
     paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', '.github/workflows/publish.yml', 'Experiments/**']
@@ -21,16 +21,17 @@ jobs:
       - run: swift build -c release
       - run: swift run -c release --skip-build JacketChecks --integration-15
       - run: swift run -c release --skip-build JacketChecks --spatial-wav-export
+      - run: swift run -c release --skip-build JacketChecks --pipeline-trace
       - name: Run hardware-independent spatial DSP checks
         run: swift run -c release --skip-build JacketChecks --spatial-dsp
       - name: Package tested preview
-        if: startsWith(github.ref_name, 'fix/settings-preview')
+        if: startsWith(github.ref_name, 'fix/settings-preview') || startsWith(github.ref_name, 'integration/')
         run: |
           swift run -c release --skip-build JacketChecks --stream-tests
           zsh Scripts/package.sh --dmg
           (cd dist && shasum -a 256 -c Jacket-0.15.2.dmg.sha256)
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref_name, 'fix/settings-preview')
+        if: startsWith(github.ref_name, 'fix/settings-preview') || startsWith(github.ref_name, 'integration/')
         with:
           name: Jacket-settings-preview
           if-no-files-found: error

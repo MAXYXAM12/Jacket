@@ -106,6 +106,13 @@ public final class AudioPlayer: ObservableObject {
     @Published public private(set) var firstReadyMs: Double?
     @Published public private(set) var preparationStage = ""
     @Published public private(set) var preparedFraction = 0.0
+    @Published public private(set) var pipelineEvents: [PipelineEvent] = []
+    private func recordPipeline(_ message: String) {
+        guard pipelineEvents.last?.message != message else { return }
+        // Keep the leading events and latest 64 transitions; do not log audio callbacks.
+        if pipelineEvents.count >= 96 { pipelineEvents.remove(at: 32) }
+        pipelineEvents.append(.init(elapsedMS:max(0,elapsedPreparation),message:message))
+    }
     private var prepareStart = 0.0
     private var prefixEnd: Int?
     private var pendingPCM: BoundedPrefetchQueue<Int>?
@@ -154,7 +161,7 @@ public final class AudioPlayer: ObservableObject {
     @Published public var hogModeEnabled: Bool {
         didSet {
             UserDefaults.standard.set(hogModeEnabled, forKey: "output.hogMode")
-            configureOutputDevice(requestedSampleRate: playbackSampleRate)
+            if !usesSystemPhaseOutput { configureOutputDevice(requestedSampleRate: playbackSampleRate) }
         }
     }
 
@@ -220,6 +227,8 @@ public final class AudioPlayer: ObservableObject {
 
     /// True when the short Float32-only path can be used: built-in endpoint,
     /// no FIR, no analysis-dependent gain stage.
+    public var usesSystemPhaseOutput: Bool { currentTrack != nil && !previewingExport && spatialSettings.enabled && spatialSettings.usesPhase }
+
     public var usesDirectFloatPath: Bool {
         usesNativeFloatOutput && !upsamplingEnabled && !normalizationEnabled && !peakProtection && !spatialSettings.enabled
     }
@@ -956,13 +965,18 @@ public final class AudioPlayer: ObservableObject {
         if let uid = selectedOutputUID,
            let current = availableOutputDevices.first(where: { $0.uid == uid }) {
             selectedOutputDevice = current
-            outputDevice = selectedDeviceInfo()
+            outputDevice = usesSystemPhaseOutput ? OutputDeviceManager.current() : selectedDeviceInfo()
         }
     }
 
     public func selectOutputDevice(uid: String) {
         guard let device = availableOutputDevices.first(where: { $0.uid == uid }) else { return }
         guard selectedOutputUID != uid || selectedOutputDevice?.id != device.id else { return }
+        if usesSystemPhaseOutput {
+            selectedOutputDevice = device; selectedOutputUID = device.uid
+            UserDefaults.standard.set(device.uid, forKey: "output.deviceUID")
+            return // keep the preference for the AVAudioEngine path
+        }
         if liveInput.busy { liveInput.stop() }
         if isPlaying { updateTime() }
         let wasLoading = isLoading
@@ -1094,6 +1108,8 @@ public final class AudioPlayer: ObservableObject {
             }
             if !engine.isRunning && !lockEngineToSelectedDevice(reportError: true, usePhaseOutput: true) { return false }
             outputDevice = OutputDeviceManager.current()
+            volumeState = HardwareVolumeState()
+            setNodeGain(volume)
             return true
         }
         refreshAvailableOutputDevices()
@@ -1149,7 +1165,9 @@ public final class AudioPlayer: ObservableObject {
         prefixEnd = nil
         waitFrame = nil
         prepareStart = ProcessInfo.processInfo.systemUptime
+        pipelineEvents = []
         preparationStage = "准备输出设备"
+        recordPipeline(preparationStage)
         sourceSampleRate = track.sampleRate
         currentTime = resumeAt
         playbackOffset = resumeAt
@@ -1177,6 +1195,7 @@ public final class AudioPlayer: ObservableObject {
             return
         }
 
+        recordPipeline("输出设备已准备")
         let protection = peakProtection && canUsePeakHeadroom
         let ceiling = ceilingDb
         let normalization = normalizationEnabled
@@ -1214,6 +1233,7 @@ public final class AudioPlayer: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.loadToken == token, !cancellation.isCancelled else { return }
                 self.preparationStage = name
+                self.recordPipeline(name)
             }
         },prefix:publish,streamingGate:gate)
         work.offlineWindows = plan.streaming
@@ -1248,11 +1268,13 @@ public final class AudioPlayer: ObservableObject {
                 } catch {
                     guard useApple, !cancellation.isCancelled,
                           !work.startedSpatial else { throw error }
+                    work.stage("Apple SRC 失败 · 使用 Jacket 后备转换器")
                     result = try prepare(spatialConfig, converter:.jacket)
                     note = "Apple SRC 不可用，已回退 Jacket Kaiser 18 kHz 线性相位"
                 }
                 if let dataset = customHRIR {
                     do {
+                        work.stage("自定义双耳卷积")
                         let matching = headphone.flatMap { abs($0.sampleRate-dataset.sampleRate) < 0.01 ? $0 : nil }
                         result = try OfflineHRIRPlayback.render(result, dataset:dataset, headphone:matching,
                             settings:referenceSettings, protect:protection, cancelled:{ cancellation.isCancelled })
@@ -1294,10 +1316,12 @@ public final class AudioPlayer: ObservableObject {
         let previous = prefixEnd
         if previous == nil { rollingTransport = end != nil }
         let limit = end ?? Int(result.buffer.frameLength)
-        guard limit > (previous ?? 0) else { return }
+        guard limit > 0, end == nil || limit > (previous ?? 0) else { return }
+        // Final may have the same frame count as the last published prefix.
+        // It still owns final analysis and completion state.
         prefixEnd = end
         preparedFraction = Double(limit)/Double(result.buffer.frameLength)
-        if end == nil { preparationStage = ""; lastPreparationMs = elapsedPreparation; streamingGate = nil }
+        if end == nil { recordPipeline("整曲 PCM 准备完成"); preparationStage = ""; lastPreparationMs = elapsedPreparation; streamingGate = nil }
         let waiting = isLoading
         prepared = result
         analysis = result.analysis
@@ -1321,7 +1345,7 @@ public final class AudioPlayer: ObservableObject {
                 try queueAvailable(result,token:scheduleToken)
             } else {
                 try schedule(result,offset:pendingStartOffset,autoplay:pendingAutoplay)
-                if !isLoading && firstReadyMs == nil { firstReadyMs = elapsedPreparation }
+                if !isLoading && firstReadyMs == nil { firstReadyMs = elapsedPreparation; recordPipeline("播放图已调度首批 PCM") }
             }
         } catch {
             failLoading(error,token:token)
@@ -1344,6 +1368,7 @@ public final class AudioPlayer: ObservableObject {
         guidanceStatus = ""
         stopTrackers()
         isLoading = false
+        recordPipeline("失败 · " + error.localizedDescription)
         errorMessage = "无法播放 \(currentTrack?.title ?? "曲目")：\(error.localizedDescription)"
     }
 
@@ -1631,11 +1656,43 @@ public final class AudioPlayer: ObservableObject {
         )
     }
 
+    public var pipelineReport: PipelineReport {
+        let audio = prepared
+        let t = audio?.trace
+        let graph = connectedFormat != nil && engine.isRunning
+        let finished = audio != nil && prefixEnd == nil
+        let preparedState = finished ? "已准备" : audio != nil ? "部分准备" : isLoading ? "等待 / 处理中" : "未准备"
+        let connected = graph ? (connectedSpatial ? spatialRenderer.graphEvidence : (audio?.usesPreparedBinauralBuffer == true ? "预渲染双耳 PCM" : "立体声节点")) : "输出图未连接"
+        let processing = t?.precision ?? "待实际解码"
+        let device = graph && connectedSpatial && spatialSettings.usesPhase ? OutputDeviceManager.current() : outputDevice
+        var rows = [
+            PipelineRow("输入与解码",preparedState,audio.map { String(format:"%.4g kHz · %d 输入声道 → 2ch Float32 · %d 帧", $0.sourceSampleRate/1000,t?.sourceChannels ?? 0,$0.buffer.frameLength) } ?? (isLoading ? preparationStage : "未载入 PCM")),
+            PipelineRow("采样率转换",t?.src == "同率旁路" ? "旁路" : preparedState,t.map { $0.src + " · " + processing } ?? "待确认实际转换器"),
+            PipelineRow("静态电平",t?.staticGain == "关闭" ? "旁路" : preparedState,t.map { $0.staticGain + (finished ? String(format:" · 实际干声增益 %+.2f dB",audio?.analysis.gainAppliedDb ?? 0) : " · 完成后显示统计") } ?? "待准备"),
+            PipelineRow("成分分析",t?.analysis.hasPrefix("旁路") == true || t?.analysis.hasPrefix("P/A 旁路") == true ? "旁路" : preparedState,t?.analysis ?? "待准备"),
+            PipelineRow("声源分配",preparedState,t?.scene ?? "待准备"),
+            PipelineRow("人工房间",preparedState,(t?.room ?? "待准备") + (graph && connectedSpatial ? " · 后级见渲染图" : "")),
+            PipelineRow("双耳渲染",graph ? (isPlaying ? "已调度" : "已连接 / 暂停") : "未连接",connected + (t?.customBinaural.map { " · " + $0 } ?? "")),
+            PipelineRow("头动与试听",graph && connectedSpatial ? "运行状态" : "旁路 / 未连接",graph && connectedSpatial ? spatialStatusText + " · " + primaryAmbientAudition.title : "未运行空间渲染器"),
+            PipelineRow("输出增益与设备",graph ? (abs(device.sampleRate-playbackSampleRate)>1 ? "时钟不一致" : "已连接") : "未连接",
+                graph ? String(format:"空间余量 %+.2f dB · 镜像 %+.2f dB · 节点 %+.2f dB · %@ · %.4g kHz · %@ · Hog %@",
+                    20*log10(max(1e-15,Double(audio?.spatialHeadroomGain ?? 1))),
+                    connectedSpatial ? spatialRenderer.mirrorAttenuationDb : 0,20*log10(max(1e-15,Double(currentNodeGain))),
+                    device.name,device.sampleRate/1000,device.physicalFormatName,device.isHogOwnedByThisProcess ? "是":"否") : "未验证设备实际输出"),
+            PipelineRow("调度",finished ? "已完成" : isLoading || audio != nil ? "处理中" : "未运行",t?.scheduling ?? preparationStage)
+        ]
+        if let audio, audio.truncatedFrames > 0 { rows.append(.init("解码完整性","警告","容器少解码 \(audio.truncatedFrames) 帧，末尾已淡出")) }
+        if !rendererNote.isEmpty { rows.append(.init("渲染器通知","通知",rendererNote)) }
+        if !guidanceStatus.isEmpty { rows.append(.init("分析与回退","通知",guidanceStatus)) }
+        if let errorMessage { rows.append(.init("错误","失败",errorMessage)) }
+        return .init(rows:rows,events:pipelineEvents,observations:t?.observations ?? [],spatialParameters:t?.spatialParameters ?? [])
+    }
+
     public var appliedPathDetails: String {
         guard let audio = prepared else { return "等待曲目准备" }
         let rate = audio.buffer.format.sampleRate
         let converted = abs(audio.sourceSampleRate-rate) > 0.5
-        let src = !converted ? "同率旁路" : (audio.filterInfo == nil ? srcMode.title : "Jacket FIR")
+        let src = audio.trace?.src ?? (!converted ? "同率旁路" : "未记录转换器")
         let mirror = connectedSpatial ? spatialRenderer.mirrorAttenuationDb : 0
         let node = Double(currentNodeGain)
         let backend = connectedSpatial || audio.usesPreparedBinauralBuffer
@@ -1746,7 +1803,7 @@ public final class AudioPlayer: ObservableObject {
     /// keys, a MIDI controller, another player) so the slider never disagrees
     /// with the system.
     private func receiveVolumeState(_ state: HardwareVolumeState) {
-        guard state.deviceID == (selectedOutputDevice?.id ?? 0) else { return }
+        guard !usesSystemPhaseOutput, state.deviceID == (selectedOutputDevice?.id ?? 0) else { return }
         if volumeState != state { volumeState = state }
         // Keep exactly one gain stage: the device when it exposes a volume
         // control, otherwise the player node. Without this, an endpoint that
@@ -1785,6 +1842,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func applyVolumeToDevice() {
+        if usesSystemPhaseOutput { volumeState = HardwareVolumeState(); setNodeGain(volume); return }
         guard let deviceID = selectedOutputDevice?.id else {
             setNodeGain(volume)
             return
@@ -1845,6 +1903,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func refreshVolumeState() {
+        if usesSystemPhaseOutput { return }
         guard let deviceID = selectedOutputDevice?.id else { return }
         let state = HardwareVolume.state(deviceID: deviceID)
         // CoreAudio hands out a fresh device ID when an endpoint is
@@ -1945,6 +2004,10 @@ public final class AudioPlayer: ObservableObject {
         playlistIndex = next.index
         currentTrack = playlist[next.index]
         prepared = next.audio
+        prepareStart = ProcessInfo.processInfo.systemUptime
+        pipelineEvents = []
+        recordPipeline("预取 PCM · 连续切换")
+        preparedFraction = 1
         analysis = next.audio.analysis
         lastDSPStats = next.audio.dspStats
         lastPreparationMs = next.audio.preparationMs
@@ -1975,7 +2038,7 @@ public final class AudioPlayer: ObservableObject {
             updateSpatialStatusText()
         }
         if tickCount % 50 == 0 {
-            outputDevice = selectedDeviceInfo()
+            outputDevice = usesSystemPhaseOutput ? OutputDeviceManager.current() : selectedDeviceInfo()
             // Property listeners cover the normal case; this slow re-read is
             // the safety net for endpoints that refuse listener registration.
             refreshVolumeState()
@@ -1984,7 +2047,7 @@ public final class AudioPlayer: ObservableObject {
 
     // MARK: - 头追空间音频（集成）
 
-    private var currentNodeGain: Float { volumeState.hasVolumeControl ? 1 : volume }
+    private var currentNodeGain: Float { !usesSystemPhaseOutput && volumeState.hasVolumeControl ? 1 : volume }
 
     private func setNodeGain(_ value: Float) {
         playerNode.volume = value
@@ -2017,12 +2080,16 @@ public final class AudioPlayer: ObservableObject {
         spatialSettings = s
     }
 
+    public func customRendererBlockers(for value:SpatialSettings) -> [String] {
+        var reasons = OfflineHRIRPlayback.blockers(settings:value,
+            outputSampleRate:expectedCustomHRIROutputSampleRate, datasetSampleRate:referenceHRIRSampleRate)
+        if let track = currentTrack, track.duration > 600 { reasons.append("当前曲目超过自定义双耳的 10 分钟上限") }
+        if liveInput.busy { reasons.append("实时输入不支持自定义双耳预渲染") }
+        return reasons
+    }
+
     public func customRendererLabel(for value:SpatialSettings) -> String? {
-        guard let referenceHRIR, OfflineHRIRPlayback.supports(value) else { return nil }
-        if let track = currentTrack {
-            let rate = targetOutputSampleRate(for:track)
-            guard abs(rate-referenceHRIR.sampleRate) < 0.5, track.duration <= 600 else { return nil }
-        }
+        guard let referenceHRIR, customRendererBlockers(for:value).isEmpty else { return nil }
         if case .brir = referenceHRIR { return "实测 BRIR" }
         return "自定义 HRIR"
     }
@@ -2030,7 +2097,7 @@ public final class AudioPlayer: ObservableObject {
     private func spatialChange(_ value:SpatialSettings, from old:SpatialSettings) -> SpatialChange {
         if referenceHRIR != nil {
             let before = OfflineHRIRPlayback.supports(old), after = OfflineHRIRPlayback.supports(value)
-            if before != after || (after && value.sideAzimuthDeg != old.sideAzimuthDeg) { return .audio }
+            if before != after || (after && (value.sideAzimuthDeg != old.sideAzimuthDeg || value.outputLimiter != old.outputLimiter)) { return .audio }
         }
         return value.change(from:old,accumulating:prefixEnd != nil || isLoading)
     }

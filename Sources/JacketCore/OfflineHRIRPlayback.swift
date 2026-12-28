@@ -79,8 +79,13 @@ public enum OfflineHRIRPlayback {
                 destination[1][i] *= gain
             }
         }
+        var trace = audio.trace
+        if case .brir = dataset { trace?.customBinaural = "实测 BRIR" } else { trace?.customBinaural = "自定义 HRIR" }
+        if headphone != nil { trace?.customBinaural? += " + HpTF" }
+        if settings.outputLimiter { trace?.customBinaural? += " + 联动 PCM 限幅" }
+        trace?.observations.append(.sample(result,label:"自定义双耳输出（DAC 前 PCM）"))
         return PreparedAudio(buffer: result, analysis: audio.analysis, sourceSampleRate: audio.sourceSampleRate,
             filterInfo: audio.filterInfo, dspStats: audio.dspStats, preparationMs: audio.preparationMs,
-            truncatedFrames: audio.truncatedFrames, usesPreparedBinauralBuffer: true)
+            truncatedFrames: audio.truncatedFrames, usesPreparedBinauralBuffer: true, trace:trace)
     }
 }
