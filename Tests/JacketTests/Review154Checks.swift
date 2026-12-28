@@ -1,5 +1,5 @@
 import Foundation
-import JacketCore
+@_spi(Validation) import JacketCore
 
 func checkReview154() throws {
     var s = SpatialSettings.adaptiveReference
@@ -22,6 +22,16 @@ func checkReview154() throws {
     try expect(s.effectiveAmbient == .points && SpatialPrepConfig(settings:s).ambient == .points &&
         s.ambientAzimuths == [-130,130] && s.ambientPointAzimuth(2) == -65 &&
         s.ambientPointAzimuth(3) == 65, "PHASE forces two points and shares distinct geometry")
+    s.sideAzimuthDeg = 30
+    s.speakerRadiusMeters = 2; s.sideDistanceFactor = 1.25; s.sideElevationMeters = 0.2
+    let phasePoints = (0..<4).map { s.phaseSourceTranslation(index: $0) }
+    for index in [0, 2] {
+        let left = phasePoints[index], right = phasePoints[index + 1]
+        try expect(left.x < 0 && right.x > 0 && abs(left.x + right.x) < 0.00001 &&
+            abs(left.z - right.z) < 0.00001 && abs(left.y - 0.2) < 0.00001 &&
+            left.w == 1 && right.w == 1, "PHASE source transform must keep left and right separate")
+    }
+    try expect(phasePoints[0].z < 0 && phasePoints[2].z > 0, "PHASE front and rear half-spaces")
     try expect(PlaybackPlan(s,peakProtection:false).streamingBlockReason != nil, "PHASE streaming unavailable")
     s.next.backend = .hrtfHQ; s.streamingAnalysis = true; s.progressiveStart = true
     try expect(PlaybackPlan(s,peakProtection:false).canAppend, "progressive enabled")
@@ -29,6 +39,27 @@ func checkReview154() throws {
     s.layout = .directStereo
     try expect(PlaybackPlan(s,peakProtection:false).streamingBlockReason != nil &&
         PlaybackPlan(s,peakProtection:false).progressiveBlockReason != nil, "non-model scheduling disabled")
+    for layout in [SpatialLayout.directStereo, .msThree, .crossfeed] {
+        s.layout = layout
+        let p = PlaybackPlan(s, peakProtection: false)
+        try expect(p.streamingBlockReason == "仅适用于自适应空间增强模式" && !p.canAppend,
+                   "inactive layouts must not direct users to a missing P/A panel")
+    }
+    s.enabled = false
+    try expect(PlaybackPlan(s, peakProtection: false).streamingBlockReason == "空间音频已关闭", "disabled startup controls")
+    s.enabled = true; s.layout = .adaptive; s.primaryAmbientAlgorithm = .classic
+    try expect(PlaybackPlan(s, peakProtection: false).streamingBlockReason?.contains("P/A 分解") == true,
+               "adaptive classic has an accessible P/A panel")
+    s.layout = .directStereo
+    let original = Data([0xFF, 0x03, 0x18])
+    var backedUp: Data?
+    let cancelled = try ListeningPreset.recoveredLibrary(original: original, replacement: []) { _ in false }
+    try expect(cancelled == nil, "cancelled backup must not create a replacement")
+    let reset = try ListeningPreset.recoveredLibrary(original: original, replacement: []) { raw in
+        backedUp = raw
+        return true
+    }
+    try expect(backedUp == original && reset == Data("[]".utf8), "reset must preserve exact original bytes first")
     s.trackerSource = .airPodsMotion; s.trackingEnabled = true; s.manualYawEnabled = false
     let start = HeadTrackingConfiguration(settings:s)
     s.sideAzimuthDeg += 10; s.speakerRadiusMeters += 0.1; s.manualYawDeg = 5

@@ -72,12 +72,16 @@ public struct PlaybackPlan: Equatable, Sendable {
         let cfg = s.enabled ? SpatialPrepConfig(settings:s) : nil
         spatial = cfg
         let phase = s.enabled && s.usesPhase
-        streamingBlockReason = phase ? "PHASE 使用整曲调度" :
-            !s.hasModel ? "需要在 P/A 分解页启用协方差模型及非零分解强度" : nil
+        let modelBlock: String?
+        if !s.enabled { modelBlock = "空间音频已关闭" }
+        else if s.layout != .adaptive { modelBlock = "仅适用于自适应空间增强模式" }
+        else if !s.hasModel { modelBlock = "在「P/A 分解」启用协方差模型并将分解强度设为非零" }
+        else { modelBlock = nil }
+        streamingBlockReason = phase ? "PHASE 使用整曲调度" : modelBlock
         measuresWholeTrackFirst = peakProtection || normalization
         streaming = cfg?.streaming == true && !phase
         if phase { progressiveBlockReason = "PHASE 使用整曲调度" }
-        else if !s.hasModel { progressiveBlockReason = "需要启用 P/A 协方差模型" }
+        else if let modelBlock { progressiveBlockReason = modelBlock }
         else if peakProtection { progressiveBlockReason = "需要关闭电平页的整曲峰值余量" }
         else if !streaming && cfg?.refine != true { progressiveBlockReason = "需要分块分析或 P/A 精修" }
         else { progressiveBlockReason = nil }

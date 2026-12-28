@@ -52,7 +52,11 @@ struct SpatialSettingsView: View {
         if draft.layout.usesHeadTracking { items += [.renderer,.pose,.diagnostics] }
         return items
     }
-    private var plan: PlaybackPlan { PlaybackPlan(draft,peakProtection:player.peakProtection,normalization:player.normalizationEnabled) }
+    private var draftPlan: PlaybackPlan { startupPlan(for: draft) }
+    private var appliedPlan: PlaybackPlan { startupPlan(for: player.spatialSettings) }
+    private func startupPlan(for settings: SpatialSettings) -> PlaybackPlan {
+        PlaybackPlan(settings, peakProtection: player.peakProtection, normalization: player.normalizationEnabled)
+    }
     private var actionHint: String {
         if player.liveInput.busy { return "外部输入使用启动时的设置。应用更改后，请重新启动输入。" }
         if !dirty {
@@ -225,9 +229,6 @@ struct SpatialSettingsView: View {
                 }
             }
             if draft.layout == .adaptive {
-                if plan.spatial?.refine == true || draft.streamingAnalysis {
-                    LabeledContent("起播策略",value:plan.summary)
-                }
                 if player.spatialSettings.enabled && player.spatialSettings.layout == .adaptive &&
                     player.spatialSettings.adaptiveAmbientBlend > 0 && !dirty && !player.liveInput.busy && !player.previewingExport {
                     Picker("独听渲染路径",selection:$player.primaryAmbientAudition) {
@@ -347,10 +348,6 @@ struct SpatialSettingsView: View {
             }
             if draft.usesPhase {
                 Text("PHASE 使用系统默认输出与独立播放时钟。建议先降低音量。当前后端强制使用点声源，不使用 Apple Peak Limiter。音频按当前系统默认输出的采样率准备，不改系统默认设备，也不申请独占。").font(.caption).foregroundStyle(JacketTheme.accentWarm)
-                if draft.outputLimiter {
-                    Text("注意：PHASE 不挂载 Apple Peak Limiter，已跳过下方限幅器设置（参数保留，切回 HRTF HQ / Auto 恢复）。")
-                        .font(.caption).foregroundStyle(JacketTheme.accentWarm)
-                }
             }
             DisclosureGroup("自定义 HRIR / BRIR / HpTF · 实验") {
                 if let name = player.referenceHRIRName {
@@ -418,7 +415,7 @@ struct SpatialSettingsView: View {
             }
             LabeledContent("个性化空间音频", value: AppleCapabilities.profile
                 ? "已签名授权，由系统根据个人配置应用" : "当前签名无权限，使用通用渲染")
-            if !draft.usesPhase { limiterControls }
+            limiterControls
         } header: { Label("双耳渲染", systemImage:"waveform.circle") }
     }
 
@@ -502,8 +499,10 @@ struct SpatialSettingsView: View {
     private var limiterControls: some View {
         Group {
                 Toggle("双耳渲染后启用限幅", isOn: binding(\.outputLimiter))
-                    .disabled(!AppleCapabilities.limiter && player.referenceHRIRName == nil && !draft.outputLimiter)
-                Text("Apple 渲染使用 Apple Peak Limiter 自身阈值；自定义 HRIR / BRIR 使用电平页目标值的左右联动采样峰值限幅。整曲峰值余量开启时额外检查估算真峰值。")
+                    .disabled(draft.usesPhase || (!AppleCapabilities.limiter && customLabel == nil && !draft.outputLimiter))
+                Text(draft.usesPhase
+                     ? "PHASE 不使用此限幅器。保留已保存偏好；切回兼容渲染器后恢复。"
+                     : "Apple 渲染使用 Apple Peak Limiter 自身阈值；自定义 HRIR / BRIR 使用电平页目标值的左右联动采样峰值限幅。整曲峰值余量开启时额外检查估算真峰值。")
                     .font(.caption).foregroundStyle(.secondary)
             }
     }
@@ -610,17 +609,22 @@ struct SpatialSettingsView: View {
 
     private var startupSection: some View {
         Section {
-            LabeledContent("实际策略",value:plan.summary)
+            if dirty {
+                LabeledContent("草稿策略 · 尚未应用", value: draftPlan.summary)
+                LabeledContent("已应用策略", value: appliedPlan.summary)
+            } else {
+                LabeledContent("已应用策略", value: draftPlan.summary)
+            }
             Toggle("流式分块分析",isOn:binding(\.streamingAnalysis))
-                .disabled(plan.streamingBlockReason != nil)
-            if let reason = plan.streamingBlockReason {
+                .disabled(draftPlan.streamingBlockReason != nil)
+            if let reason = draftPlan.streamingBlockReason {
                 Text(reason + "；保留已保存偏好。").font(.caption).foregroundStyle(.secondary)
-            } else if plan.streaming {
+            } else if draftPlan.streaming {
                 Text("边解码边分析。局部统计可能改变声场；长曲需要磁盘暂存。").font(.caption).foregroundStyle(.secondary)
             }
             Toggle("首批完成后开始播放",isOn:binding(\.progressiveStart))
-                .disabled(plan.progressiveBlockReason != nil)
-            if let reason = plan.progressiveBlockReason {
+                .disabled(draftPlan.progressiveBlockReason != nil)
+            if let reason = draftPlan.progressiveBlockReason {
                 Text(reason + "；保留已保存偏好。").font(.caption).foregroundStyle(.secondary)
             }
         } header: { Label("起播方式",systemImage:"play.circle") }
@@ -686,7 +690,7 @@ struct SpatialSettingsView: View {
                 }
                 Toggle("Apple Music Understanding 乐器辅助",isOn:binding(\.next.understand))
                     .disabled(!AppleCapabilities.music && !draft.next.understand)
-                Text(AppleCapabilities.music ? (plan.streaming ? "活动曲线与分解并行计算，整曲使用同一份曲线；首次可能需要等待。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 和支持该框架的构建。")
+                Text(AppleCapabilities.music ? (draftPlan.streaming ? "活动曲线与分解并行计算，整曲使用同一份曲线；首次可能需要等待。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 和支持该框架的构建。")
                     .font(.caption).foregroundStyle(.secondary)
                 if draft.primaryAmbientAlgorithm != .classic {
                     DisclosureGroup("算法参数",isExpanded:$showAlgorithm) {

@@ -89,11 +89,8 @@ final class PhaseTransport {
         sourceGain = s.distanceReferenceMeters / (s.distanceReferenceMeters +
                     s.distanceRolloffFactor * max(0,distance-s.distanceReferenceMeters))
         for (i, source) in sources.enumerated() {
-            let degrees = i < 2 ? (i == 0 ? -s.frontAngle : s.frontAngle) : s.ambientPointAzimuth(i-2)
-            let angle = degrees * .pi/180
             var transform = matrix_identity_float4x4
-            transform.columns.3 = SIMD4(Float(sin(angle)*radius),
-                Float(s.sideElevationMeters),Float(-cos(angle)*radius),1)
+            transform.columns.3 = s.phaseSourceTranslation(index: i)
             source.transform = transform
         }
         audition(selection)
@@ -144,5 +141,16 @@ final class PhaseTransport {
         failure = nil
         event.stopAndInvalidate()
         engine.stop()
+    }
+}
+
+extension SpatialSettings {
+    /// The actual PHASE transform column, kept independent of an audio device
+    /// so the signed front and rear positions can be regression tested.
+    @_spi(Validation) public func phaseSourceTranslation(index: Int) -> SIMD4<Float> {
+        let degrees = index < 2 ? (index == 0 ? -frontAngle : frontAngle) : ambientPointAzimuth(index - 2)
+        let angle = degrees * .pi / 180
+        let radius = speakerRadiusMeters * sideDistanceFactor
+        return SIMD4(Float(sin(angle) * radius), Float(sideElevationMeters), Float(-cos(angle) * radius), 1)
     }
 }

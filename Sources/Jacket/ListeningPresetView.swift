@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
-import JacketCore
+@_spi(Validation) import JacketCore
 
 struct ListeningPresetView: View {
     @EnvironmentObject private var player: AudioPlayer
@@ -15,6 +15,7 @@ struct ListeningPresetView: View {
     @ViewState private var deleting:ListeningPreset?
     @ViewState private var applying:ListeningPreset?
     @ViewState private var readFailure=false
+    @ViewState private var confirmingReset=false
     var body:some View {
         Form {
             Section {
@@ -24,7 +25,7 @@ struct ListeningPresetView: View {
                         .onSubmit { save() }
                     Button("保存当前参数",action:save)
                         .buttonStyle(.borderedProminent)
-                        .disabled(draftPending || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        .disabled(readFailure || draftPending || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
                 if draftPending { Text("空间音频有未应用的草稿，请先应用或撤销更改。").foregroundStyle(.orange) }
                 Text(player.spatialSettings.signalPath).font(.callout).foregroundStyle(.secondary)
@@ -32,11 +33,20 @@ struct ListeningPresetView: View {
             footer: { Text("保存已应用的空间、房间、头动、升频滤波和电平参数。设备选择、固定 96 kHz 偏好、硬件音量、独占和外部输入来源保持本机设置。") }
             Section {
                 HStack {
-                    Button("导入 JSON…",action:importFile)
+                    Button(readFailure ? "导入 JSON 并重建…" : "导入 JSON…",action:importFile)
                     Spacer()
                     if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
                 }
-                if presets.isEmpty { Text("保存或导入后，预设会出现在这里。").foregroundStyle(.secondary) }
+                if readFailure {
+                    Text("预设库无法读取。原始数据仍在；导入重建或清空前必须先保存一份原始备份。")
+                        .foregroundStyle(.orange)
+                    HStack {
+                        Button("导出原始库备份…") { perform { if try writeRawBackup(data) { message = "原始数据已备份" } } }
+                        Button("重置预设库…",role:.destructive) { confirmingReset = true }
+                    }
+                } else if presets.isEmpty {
+                    Text("保存或导入后，预设会出现在这里。").foregroundStyle(.secondary)
+                }
                 ForEach(presets) { item in
                     HStack(spacing:12) {
                         VStack(alignment:.leading,spacing:4) {
@@ -55,11 +65,24 @@ struct ListeningPresetView: View {
             } header: { Label("我的预设",systemImage:"square.stack") }
             footer: { Text(session.busy ? "停止外部输入后可以应用预设。" : "导入只加入列表，同名文件自动编号。应用会按需重新准备当前曲目。") }
         }
-        .formStyle(.grouped).disabled(readFailure)
+        .formStyle(.grouped)
         .onAppear {
-            guard !data.isEmpty else { return }
-            do { presets=try JSONDecoder().decode([ListeningPreset].self,from:data).map { try $0.validated() } }
-            catch { readFailure=true; failure="无法读取预设库。原数据已保留。" }
+            guard !data.isEmpty else { presets = []; readFailure = false; return }
+            do {
+                presets = try JSONDecoder().decode([ListeningPreset].self,from:data).map { try $0.validated() }
+                readFailure = false
+            } catch {
+                presets = []
+                readFailure = true
+            }
+        }
+        .confirmationDialog("重置本机预设库？", isPresented: $confirmingReset, titleVisibility: .visible) {
+            Button("先备份，再重置", role: .destructive) {
+                perform { try recover(with: [], message: "已备份原始数据并重置预设库") }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("这会清空预设列表，不会更改目前生效的音频设置。取消或备份失败时，原数据保持不变。")
         }
         .alert("预设操作失败",isPresented:Binding(get:{failure != nil},set:{if !$0 { failure=nil }})) {
             Button("好") { failure=nil }
@@ -76,7 +99,15 @@ struct ListeningPresetView: View {
     private func summary(_ p:ListeningPreset)->String {
         let src=p.upsampling ? p.converter.title+" · "+String(p.converter == .jacket ? p.filter.effectiveUpsamplingFactor(p.factor):p.factor)+"×" : "原采样率"
         let levels=p.normalization ? String(format:"%.1f LUFS",p.targetLUFS) : "不归一化"
-        return [p.spatial.signalPath,src,levels].joined(separator:" · ")
+        let peak: String
+        if p.peakProtection {
+            peak = String(format: "整曲峰值余量 · 前级目标 %.1f dBTP", p.ceilingDB)
+        } else if p.normalization {
+            peak = String(format: "无整曲峰值余量 · 响度衰减峰值护栏 %.1f dBTP", p.ceilingDB)
+        } else {
+            peak = "无整曲峰值余量"
+        }
+        return [p.spatial.signalPath,src,levels,peak].joined(separator:" · ")
     }
     private func perform(_ operation:() throws -> Void) {
         do { try operation() } catch { failure=error.localizedDescription }
@@ -106,9 +137,32 @@ struct ListeningPresetView: View {
             defer { try? file.close() }
             let bytes=try file.read(upToCount:ListeningPreset.fileLimit+1) ?? Data()
             let p=try ListeningPreset.imported(bytes,existing:presets)
-            try store([p]+presets); message="已导入 "+p.name
+            if readFailure {
+                try recover(with: [p], message: "已备份原始数据并导入 " + p.name)
+            } else {
+                try store([p]+presets); message="已导入 "+p.name
+            }
         }
     }
+    private func writeRawBackup(_ original: Data) throws -> Bool {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Jacket-Preset-Library-Backup.bin"
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        try original.write(to: url, options: .atomic)
+        guard try Data(contentsOf: url) == original else { throw CocoaError(.fileWriteUnknown) }
+        return true
+    }
+
+    private func recover(with replacement: [ListeningPreset], message newMessage: String) throws {
+        guard readFailure, let encoded = try ListeningPreset.recoveredLibrary(
+            original: data, replacement: replacement, backup: writeRawBackup
+        ) else { return }
+        data = encoded
+        presets = replacement
+        readFailure = false
+        message = newMessage
+    }
+
     private func export(_ item:ListeningPreset) {
         let panel=NSSavePanel()
         panel.allowedContentTypes=[.json]

@@ -33,6 +33,16 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
         self.ceilingDB=ceilingDB
     }
     public static let fileLimit=128*1024
+
+    /// Prepare a replacement without exposing it to storage until a verified
+    /// copy of the original bytes has been written. Cancellation is not a reset.
+    @_spi(Validation)
+    public static func recoveredLibrary(original: Data, replacement: [Self],
+                                        backup: (Data) throws -> Bool) throws -> Data? {
+        let encoded = try JSONEncoder().encode(replacement.map { try $0.validated() })
+        guard try backup(original) else { return nil }
+        return encoded
+    }
     public func validated() throws -> Self {
         var p=self
         p.name=name.trimmingCharacters(in:.whitespacesAndNewlines)
