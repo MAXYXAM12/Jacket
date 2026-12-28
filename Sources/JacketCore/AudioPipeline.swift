@@ -2,6 +2,13 @@ import Accelerate
 import AVFoundation
 import Foundation
 
+/// Final measured custom binaural PCM, with separately reported baked gains.
+public struct BinauralPostProcessing: Sendable {
+    public let analysis: AudioAnalysis
+    public let staticGainDb: Double
+    public let minimumLimiterGainDb: Double
+    public let ceilingDb: Double
+}
 public final class PreparedAudio {
     public let buffer: AVAudioPCMBuffer
     public let analysis: AudioAnalysis
@@ -19,6 +26,7 @@ public final class PreparedAudio {
     public let spatialHeadroomGain: Float
     public let usesPreparedBinauralBuffer: Bool
     public let trace: PreparedTrace?
+    public let binauralPostProcessing: BinauralPostProcessing?
 
     public init(
         buffer: AVAudioPCMBuffer,
@@ -31,7 +39,8 @@ public final class PreparedAudio {
         spatial: SpatialChannels? = nil,
         spatialHeadroomGain: Float = 1,
         usesPreparedBinauralBuffer: Bool = false,
-        trace: PreparedTrace? = nil
+        trace: PreparedTrace? = nil,
+        binauralPostProcessing: BinauralPostProcessing? = nil
     ) {
         self.buffer = buffer
         self.analysis = analysis
@@ -44,6 +53,7 @@ public final class PreparedAudio {
         self.spatialHeadroomGain = spatialHeadroomGain
         self.usesPreparedBinauralBuffer = usesPreparedBinauralBuffer
         self.trace = trace
+        self.binauralPostProcessing = binauralPostProcessing
     }
 
     public var duration: Double {

@@ -59,9 +59,10 @@ import Foundation
         settings:.init(spatial:s,reference:elevated))
     s.outputLimiter = true
     let limitedURL = directory.appendingPathComponent("limited.wav")
-    let limited = try await SpatialWAVExport.write(source:source,to:limitedURL,settings:.init(spatial:s,reference:elevated))
+    let limited = try await SpatialWAVExport.write(source:source,to:limitedURL,settings:.init(spatial:s,ceilingDb:-3,reference:elevated))
+    let target = Float(pow(10.0,-3.0/20))
     try expect(hot.usedCustomRenderer && hot.samplePeak > 1 && limited.usedCustomRenderer &&
-        limited.samplePeak <= 0.981 && limited.samplePeak > 0.95 && limited.frames == hot.frames,
+        abs(limited.samplePeak - target) < 0.00001 && limited.frames == hot.frames,
         "custom BRIR uses linked post-convolution sample limiting without changing the backend or length")
     let limitedFile = try AVAudioFile(forReading:limitedURL)
     let limitedPCM = try require(AVAudioPCMBuffer(pcmFormat:limitedFile.processingFormat,
@@ -70,6 +71,19 @@ import Foundation
     let limitedData = try require(limitedPCM.floatChannelData,"limited BRIR planes")
     try expect(abs(limitedData[0][512] * 0.5 - limitedData[1][512]) < 0.0001,
         "post-convolution limiting must preserve the stereo sample ratio")
+    s.outputLimiter = false
+    for db in [-6.0,-1.0] {
+        let protectedURL = directory.appendingPathComponent("protected-\(db).wav")
+        let protected = try await SpatialWAVExport.write(source:source,to:protectedURL,
+            settings:.init(spatial:s,protection:true,ceilingDb:db,reference:elevated))
+        try expect(protected.usedCustomRenderer && protected.frames == hot.frames &&
+            protected.samplePeak <= Float(pow(10,db/20)) + 0.00001,"custom BRIR static protection respects ceiling")
+    }
+    s.outputLimiter = true
+    let both = try await SpatialWAVExport.write(source:source,to:directory.appendingPathComponent("both.wav"),
+        settings:.init(spatial:s,protection:true,ceilingDb:-4,reference:elevated))
+    try expect(both.usedCustomRenderer && both.samplePeak <= Float(pow(10,-4.0/20)) + 0.00001,
+        "custom BRIR limiter and static protection respect the same ceiling")
     s.outputLimiter = false
     s.trackingEnabled = true
     let tracked = SpatialExportSettings(spatial:s,reference:reference)

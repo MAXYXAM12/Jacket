@@ -411,7 +411,7 @@ public final class AudioPlayer: ObservableObject {
             savedSpatial.normalize()
             spatialSettings = savedSpatial
         } else {
-            spatialSettings = .adaptiveReference
+            spatialSettings = .firstLaunchDefaults
         }
         spatialRenderer = SpatialRenderer(engine: engine)
         if UserDefaults.standard.object(forKey: "dsp.peakProtection") == nil {
@@ -1277,7 +1277,7 @@ public final class AudioPlayer: ObservableObject {
                         work.stage("自定义双耳卷积")
                         let matching = headphone.flatMap { abs($0.sampleRate-dataset.sampleRate) < 0.01 ? $0 : nil }
                         result = try OfflineHRIRPlayback.render(result, dataset:dataset, headphone:matching,
-                            settings:referenceSettings, protect:protection, cancelled:{ cancellation.isCancelled })
+                            settings:referenceSettings, protect:protection, ceilingDb:ceiling, cancelled:{ cancellation.isCancelled })
                         if case .brir = dataset { note += " · 实测 BRIR · 未叠加人工房间" }
                         else { note += " · 自定义 HRIR · 静态预渲染" }
                         if referenceSettings.outputLimiter { note += " · 双耳 PCM 联动限幅" }
@@ -1656,6 +1656,8 @@ public final class AudioPlayer: ObservableObject {
         )
     }
 
+    public var binauralPostProcessing: BinauralPostProcessing? { prepared?.binauralPostProcessing }
+
     public var pipelineReport: PipelineReport {
         let audio = prepared
         let t = audio?.trace
@@ -1681,6 +1683,11 @@ public final class AudioPlayer: ObservableObject {
                     device.name,device.sampleRate/1000,device.physicalFormatName,device.isHogOwnedByThisProcess ? "是":"否") : "未验证设备实际输出"),
             PipelineRow("调度",finished ? "已完成" : isLoading || audio != nil ? "处理中" : "未运行",t?.scheduling ?? preparationStage)
         ]
+        if let b = audio?.binauralPostProcessing {
+            rows.append(.init("自定义双耳 PCM 电平","已准备",
+                String(format:"目标 %.2f dB · 静态衰减 %+.2f dB · 限幅最大衰减 %+.2f dB · 输出峰值 %.2f dBFS · 估算真峰值 %.2f dBTP",
+                    b.ceilingDb,b.staticGainDb,b.minimumLimiterGainDb,b.analysis.samplePeakDb,b.analysis.truePeakDb)))
+        }
         if let audio, audio.truncatedFrames > 0 { rows.append(.init("解码完整性","警告","容器少解码 \(audio.truncatedFrames) 帧，末尾已淡出")) }
         if !rendererNote.isEmpty { rows.append(.init("渲染器通知","通知",rendererNote)) }
         if !guidanceStatus.isEmpty { rows.append(.init("分析与回退","通知",guidanceStatus)) }
@@ -1704,7 +1711,10 @@ public final class AudioPlayer: ObservableObject {
         let clock = String(format:"解码 Float32 %.4g → %.4g kHz · %@ · HAL %.4g kHz",
                            audio.sourceSampleRate/1000,rate/1000,src,outputDevice.sampleRate/1000)
         let warning = abs(rate-outputDevice.sampleRate) > 1 ? " · 时钟不一致，可能有系统 SRC" : ""
-        return [clock + warning,backend,levels].joined(separator:"\n")
+        let custom = audio.binauralPostProcessing.map {
+            String(format:"双耳后级静态 %+.2f dB · 限幅最大衰减 %+.2f dB", $0.staticGainDb,$0.minimumLimiterGainDb)
+        }
+        return ([clock + warning,backend,levels] + (custom.map { [$0] } ?? [])).joined(separator:"\n")
     }
 
     public var deviceRateMatchesEngine: Bool {

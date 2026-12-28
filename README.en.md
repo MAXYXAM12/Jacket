@@ -77,7 +77,7 @@ flowchart TD
 
 Compare confidence protection, send-domain covariance and late-field masking independently. Diagnostics use synthetic signals and can export a JSON report. [Listening matrix](Experiments/015/README.md) · [Measurement scope](Docs/Validation.md)
 
-Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates, with tracking and artificial room disabled, on local tracks up to ten minutes. Optional linked PCM limiting is supported. A measured BRIR supplies its own room.
+Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates, with tracking and artificial room disabled, on local tracks up to ten minutes. Optional linked PCM limiting uses the configured peak target. Whole-track peak protection measures estimated true peak after convolution. A measured BRIR supplies its own room.
 
 ### Signal-path inspection
 

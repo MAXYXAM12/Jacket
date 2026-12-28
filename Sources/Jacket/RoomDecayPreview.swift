@@ -141,15 +141,15 @@ struct EarlyReflectionPreview: View {
     @ViewState private var channel = 0
 
     var body: some View {
-        let hasCenter = settings.usesIndependentCenter || settings.usesFiveDirections
+        let hasCenter = settings.usesRays && (settings.usesIndependentCenter || settings.usesFiveDirections)
         let side = channel == 2 && !hasCenter ? 0 : channel
         let taps = SpatialRoomProcessor.earlyTaps(settings: settings, side: side)
         let end = max(5.0, (taps.map(\.milliseconds).max() ?? 0) * 1.16)
         let floor = min(-65, (taps.map(\.gainDb).min() ?? -65) - 5)
         VStack(alignment: .leading, spacing: 6) {
-            Picker("反射声源", selection: $channel) {
+            Picker("反射声源", selection: Binding(get: { side }, set: { channel = $0 })) {
                 Text(settings.layout == .msThree ? "Mid" : "左声源").tag(0)
-                if hasCenter && settings.usesRays { Text("中置").tag(2) }
+                if hasCenter { Text("中置").tag(2) }
                 Text(settings.layout == .msThree ? "Side" : "右声源").tag(1)
             }.pickerStyle(.segmented)
             if taps.isEmpty {

@@ -633,7 +633,7 @@ struct BasicSettingsView: View {
             }
 
             HStack {
-                Text("空间化前估算峰值目标")
+                Text("峰值目标（估算）")
                 Spacer()
                 TextField(
                     "天花板",
@@ -645,7 +645,7 @@ struct BasicSettingsView: View {
                 )
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 62)
-                .disabled(!player.peakProtection && !player.normalizationEnabled)
+                .disabled(!player.peakProtection && !player.normalizationEnabled && !(player.referenceHRIRName != nil && player.spatialSettings.outputLimiter))
                 Text("dBTP")
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
@@ -670,13 +670,21 @@ struct BasicSettingsView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
             }
-            Text("「干声峰值目标」同时作为输出余量衰减与响度对齐的参考上限，作用于空间化之前的干声；两者合并为一次静态衰减（取 min(0, 各项衰减)），不提升安静曲目、不插入 Limiter。开启输出余量衰减或响度对齐会禁用空间页的「流式分块分析」，开启输出余量衰减还会禁用「首批就绪后播放」。空间化与混响后峰值仍可能超过该目标；后级 Apple Peak Limiter 使用自身默认阈值。参数随下次载入或点下方按钮生效。")
+            Text("「峰值目标」用于整曲峰值余量和整曲响度衰减的干声测量，合并为一次向下静态衰减。分块分析仍可使用；开启整曲峰值余量时等待整曲空间峰值检查，只有响度衰减时可先测量再渐进起播。Apple 渲染后的峰值仍可能超过目标，其 Peak Limiter 使用自身默认阈值。自定义 HRIR / BRIR 使用此目标进行卷积后估算真峰值保护及可选联动采样峰值限幅。参数随下次载入或点击应用生效。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             Button("将电平设置应用到当前曲目") { player.applyDSPSettingsToCurrentTrack() }
                 .disabled(player.currentTrack == nil)
+            if let b = player.binauralPostProcessing {
+                LabeledContent("自定义双耳静态衰减",value:formatDecibels(b.staticGainDb) + " dB")
+                LabeledContent("联动限幅最大衰减",value:formatDecibels(b.minimumLimiterGainDb) + " dB")
+                LabeledContent("双耳 PCM 峰值",value:formatDecibels(b.analysis.samplePeakDb) + " dBFS")
+                LabeledContent("双耳估算真峰值",value:formatDecibels(b.analysis.truePeakDb) + " dBTP")
+                LabeledContent("双耳响度",value:formatDecibels(b.analysis.loudnessLufs) + " LUFS")
+            }
             if let analysis = player.analysis {
+                Text("空间化前干声测量").font(.caption.weight(.medium))
                 LabeledContent("Sample Peak") {
                     Text(formatDecibels(analysis.samplePeakDb) + " dBFS")
                         .font(.system(size: 10, design: .monospaced))

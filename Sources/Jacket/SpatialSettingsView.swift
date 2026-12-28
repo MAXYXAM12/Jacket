@@ -168,7 +168,7 @@ struct SpatialSettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("恢复当前方案的推荐渲染、房间与追踪调节参数；保留空间音频开关、渲染模式与追踪方式。需点击应用后生效。")
+            Text("恢复当前方案的推荐参数（默认干声、关闭人工房间）；保留空间音频开关、空间布局与追踪方式。需点击应用后生效。")
         }
     }
 
@@ -269,15 +269,17 @@ struct SpatialSettingsView: View {
     private func quickRow(_ control: SpatialQuickControl) -> some View {
         let current = control.value(in: player.spatialSettings)
         let proposed = control.value(in: draft)
+        let title = control == .late && draft.usesAppleRoomControls ? "Apple Reverb 电平" : control.title
+        let parameter = control == .late && draft.usesAppleRoomControls ? "房间 → Apple Reverb 电平" : control.parameter
         return VStack(alignment: .leading, spacing: 4) {
-            LabeledContent(control.title, value: (current == proposed ? "" : quickValue(current,control)+" → ") + quickValue(proposed,control))
+            LabeledContent(title, value: (current == proposed ? "" : quickValue(current,control)+" → ") + quickValue(proposed,control))
             Slider(value: Binding(get: { control.value(in: draft) }, set: { value in
                 guard value != control.value(in: draft) else { return }
                 if quickOriginals[control] == nil { quickOriginals[control] = draft }
                 edit { control.set(value, in: &$0) }
             }), in: control.range, step: control.step)
-            .accessibilityLabel(Text(control.title))
-            Text(control.parameter).font(.caption).foregroundStyle(.secondary)
+            .accessibilityLabel(Text(title))
+            Text(parameter).font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -501,7 +503,7 @@ struct SpatialSettingsView: View {
         Group {
                 Toggle("双耳渲染后启用限幅", isOn: binding(\.outputLimiter))
                     .disabled(!AppleCapabilities.limiter && player.referenceHRIRName == nil && !draft.outputLimiter)
-                Text("Apple 渲染使用 Apple Peak Limiter；自定义 HRIR / BRIR 使用左右联动采样峰值限幅。不保证真峰值上限。")
+                Text("Apple 渲染使用 Apple Peak Limiter 自身阈值；自定义 HRIR / BRIR 使用电平页目标值的左右联动采样峰值限幅。整曲峰值余量开启时额外检查估算真峰值。")
                     .font(.caption).foregroundStyle(.secondary)
             }
     }
@@ -626,7 +628,7 @@ struct SpatialSettingsView: View {
                     Button("双项精修 + 乐器辅助") { setAnalysis(refine:true,understand:true) }
                         .disabled(!AppleCapabilities.music)
                 }.buttonStyle(.bordered)
-                Text("快捷方案使用协方差模型。基础分解会暂停独立中置，房间和头动设置保留。")
+                Text("快捷方案使用协方差模型。基础分解只关闭精修、乐器辅助；独立中置、房间及头动参数保留。")
                     .font(.caption).foregroundStyle(.secondary)
             numberRow("环境分解强度","设为 0 时跳过 P/A，保留前方双音箱",\.adaptiveAmbientBlend)
             Slider(value:binding(\.adaptiveAmbientBlend),in:0...1)
@@ -637,13 +639,10 @@ struct SpatialSettingsView: View {
                 Picker("分解算法",selection:binding(\.primaryAmbientAlgorithm)) {
                     ForEach(PrimaryAmbientAlgorithm.allCases) { item in Text(item.title).tag(item) }
                 }
-                if player.liveInput.busy && draft.primaryAmbientAlgorithm != .covarianceModel {
-                    Text("外部实时输入当前正在运行：实时模式固定使用在线协方差模型，此处选择的「\(draft.primaryAmbientAlgorithm.title)」不会作用于实时输入，仅用于本地文件。重启输入也不会改变此规则。")
-                        .font(.caption).foregroundStyle(JacketTheme.accentWarm)
-                } else if draft.layout == .adaptive && draft.primaryAmbientAlgorithm != .covarianceModel {
-                    Text("注意：切换到外部实时输入时，分解算法会被强制改为协方差模型。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Text(player.liveInput.busy
+                    ? "实时输入使用启动时设置的因果单窗 STFT 算法。应用修改并重启输入后使用所选分解算法；不启用离线精修。"
+                    : "实时输入使用所选分解算法的因果单窗 STFT 版本；与本地离线处理的统计范围和瞬态行为不同。")
+                    .font(.caption).foregroundStyle(.secondary)
                 if draft.primaryAmbientAlgorithm == .covarianceModel {
                     Toggle("多分辨率分析",isOn:binding(\.next.multiResolution))
                     if draft.next.multiResolution {
@@ -720,8 +719,8 @@ struct SpatialSettingsView: View {
             Label("Crossfeed", systemImage: "hifispeaker.2")
         } footer: {
             Text(draft.layout == .crossfeed
-                 ? "独立 Crossfeed 无 HRTF、房间或头动追踪，具有同相低频增益补偿。注意：以上三项参数与旧版自然音箱共享，修改会同时影响两者。"
-                 : "旧版自然音箱保留原有交叉馈送与 HRTF 级联。注意：以上三项参数与独立 Crossfeed 共享，修改会同时影响两者。")
+                 ? "独立 Crossfeed 无 HRTF、房间或头动追踪，具有同相低频增益补偿。以上三项参数独立于旧版自然音箱，互不修改。"
+                 : "旧版自然音箱保留原有交叉馈送与 HRTF 级联。以上三项参数独立于独立 Crossfeed，互不修改。")
         }
     }
 
@@ -870,7 +869,7 @@ struct SpatialSettingsView: View {
                 if draft.layout == .msThree {
                     numberRow("Mid 房间发送量", "0 = Mid 不发送湿声；不影响 Side", \.centerReverbBlend)
                 }
-                Toggle("启用晚混响", isOn: binding(\.next.lateEnabled))
+                Toggle(draft.usesAppleRoomControls ? "启用 Apple Reverb" : "启用晚混响", isOn: binding(\.next.lateEnabled))
                 if draft.usesCalibratedRoom {
                     calibratedControls
                 } else {
@@ -878,11 +877,16 @@ struct SpatialSettingsView: View {
                 if draft.usesPhase || draft.effectiveRoomEngine != .apple {
                     numberRow("早期反射电平", nil, \.earlyLevelDb, unit: "dB", digits: 1)
                 }
-                if !draft.hasRoomSend {
-                    Text("房间已启用，但当前输入发送量为 0，实际没有湿声。")
+                if !draft.hasArtificialRoomWetSignal {
+                    Text(!draft.hasConfiguredRoomSend ? "房间已启用，但输入发送量为 0，实际没有湿声。" :
+                        "房间已启用，但 Apple Reverb 已关闭，实际没有湿声。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if draft.next.lateEnabled { numberRow("晚混响电平", nil, \.lateLevelDb, unit: "dB", digits: 1) }
+                if draft.usesAppleRoomControls {
+                    Text("Apple 工厂预设包含自身早期反射和晚期混响，开关与电平控制整个 Apple 湿声阶段。镜像反射（若选用）独立。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if draft.next.lateEnabled { numberRow(draft.usesAppleRoomControls ? "Apple Reverb 电平" : "晚混响电平", nil, \.lateLevelDb, unit: "dB", digits: 1) }
                 if SpatialPrepConfig(settings: draft).roomEnabled {
                     if draft.usesLateRoomStage {
                         numberRow("基础 RT60", "房间尺度会乘到此参数上", \.lateRt60Seconds, unit: "s", digits: 2)

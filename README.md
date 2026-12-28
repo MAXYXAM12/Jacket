@@ -77,7 +77,7 @@ flowchart TD
 
 P/A 设置中可独立试用主声置信保护、发送级协方差和晚场避让。诊断页用合成信号分阶段测量，可以导出 JSON。[试听对照表](Experiments/015/README.md) · [测量方法与边界](Docs/Validation.md)
 
-固定头位的干声双音箱可载入[自定义 HRIR / BRIR 和耳机补偿](Docs/SOFA-HRIR-Reference.md)。需要采样率匹配、关闭房间与头追，并限于十分钟以内的本地曲目。可选联动 PCM 限幅，实测 BRIR 不再叠加人工房间。
+固定头位的干声双音箱可载入[自定义 HRIR / BRIR 和耳机补偿](Docs/SOFA-HRIR-Reference.md)。需要采样率匹配、关闭房间与头追，并限于十分钟以内的本地曲目。可选联动 PCM 限幅（使用电平页目标），开启整曲峰值余量时测量卷积后估算真峰值，实测 BRIR 不再叠加人工房间。
 
 ### 链路可视化
 

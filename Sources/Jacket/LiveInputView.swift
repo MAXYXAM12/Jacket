@@ -135,7 +135,7 @@ struct LiveInputView: View {
                     }
                     HStack {
                         LabeledContent("头部姿态",value:session.trackerStatus)
-                        if displayedSettings.trackingEnabled && displayedSettings.trackerSource != .system {
+                        if displayedSettings.enabled && displayedSettings.layout.usesHeadTracking && displayedSettings.trackingEnabled && !displayedSettings.manualYawEnabled && displayedSettings.trackerSource != .system {
                             Button("校准正前方") { session.calibrate() }
                         }
                     }

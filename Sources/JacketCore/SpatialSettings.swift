@@ -393,10 +393,9 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         manualYawEnabled = try c.decodeIfPresent(Bool.self, forKey: .manualYawEnabled) ?? manualYawEnabled
         manualYawDeg = try c.decodeIfPresent(Double.self, forKey: .manualYawDeg) ?? manualYawDeg
         // 旧版高频柔化仅用于迁移到 sideHighGainDb，合并一次后不再持久化旧字段。
+        // The new explicit gain is authoritative, including partial JSON.
         if !c.contains(.sideHighGainDb) {
             sideHighGainDb = legacyHFEnabled ? legacyHFGain : 0
-        } else if !c.contains(.sideUpperMidGainDb) {
-            sideHighGainDb += legacyHFEnabled ? legacyHFGain : 0
         }
         // A legacy early-reflection EQ frequency is not a late-tail damping setting.
     }
@@ -416,6 +415,31 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         if value != layout { roomEnabledAcrossLayouts = previousRoom }
         layout = value
     }
+    /// Portable presets describe the selected mode, not hidden local history.
+    /// Preserve its audible Crossfeed values and the global room preference.
+    mutating func canonicalizePortablePreferences() {
+        if let legacy = legacyNaturalCrossfeed {
+            if layout == .speakerNatural {
+                naturalCrossfeedDb = legacy.gain
+                naturalDelayMs = legacy.delay
+                naturalCutoffHz = legacy.cutoff
+            }
+            legacyNaturalCrossfeed = nil
+        }
+        if let room = roomPreference {
+            erEnabled = room
+            next.adaptiveRoom = room
+            roomPreference = nil
+        }
+    }
+
+    /// Apple factory reverb exposes a single wet stage, even with mirror ER.
+    public var usesAppleRoomControls: Bool {
+        !usesPhase && (effectiveRoomEngine == .apple || effectiveRoomEngine == .rays)
+    }
+    public var hasConfiguredRoomSend: Bool {
+        effectiveRoomEnabled && (sideReverbBlend > 0 || (layout == .msThree && centerReverbBlend > 0))
+    }
     public var effectiveRoomEnabled: Bool { layout.supportsRoom && roomEnabledAcrossLayouts }
     public var usesEarlyRoomStage: Bool {
         hasRoomSend && (usesPhase || effectiveRoomEngine != .apple)
@@ -426,7 +450,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
     /// The switch is a saved preference; a zero send can still make the room dry.
     public var hasRoomSend: Bool {
-        effectiveRoomEnabled && (sideReverbBlend > 0 || (layout == .msThree && centerReverbBlend > 0))
+        hasConfiguredRoomSend && (usesPhase || effectiveRoomEngine != .apple || next.lateEnabled)
     }
 
     /// Calibrated late reflections have their own send, independent of the early channel.
@@ -459,7 +483,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public mutating func normalize() {
         if layout == .stereoMonitor {
             layout = .directStereo
-            erEnabled = false
+            roomEnabledAcrossLayouts = false
         }
         next.ambientAngle = clamp(next.ambientAngle, 90, 165)
         next.midSend = clamp(next.midSend, 0, 1)

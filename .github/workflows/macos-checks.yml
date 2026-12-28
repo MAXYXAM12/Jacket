@@ -22,6 +22,7 @@ jobs:
       - run: swift run -c release --skip-build JacketChecks --integration-15
       - run: swift run -c release --skip-build JacketChecks --spatial-wav-export
       - run: swift run -c release --skip-build JacketChecks --pipeline-trace
+      - run: swift run -c release --skip-build JacketChecks --review-153
       - name: Run hardware-independent spatial DSP checks
         run: swift run -c release --skip-build JacketChecks --spatial-dsp
       - name: Package tested preview

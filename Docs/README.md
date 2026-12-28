@@ -4,7 +4,7 @@
 
 | 主题 | 文档 |
 | --- | --- |
-| 设置与实际执行路径 | [参数与执行链审计](PipelineAudit.md) · [设置思维导图](Jacket-Settings-Mindmap.html) |
+| 设置与实际执行路径 | [参数与执行链审计](PipelineAudit.md) · [设置思维导图](Jacket-Settings-Mindmap.html) · [0.15.3 复审处置](Review-0.15.3.md) |
 | 输入与采样率 | [外部输入](ExternalInput.md) · [SRC](SRC.md) |
 | 空间分析 | [P/A 基础模型](PrimaryAmbientModel.md) · [P/A 实验](PrimaryAmbientLab.md) · [环境扩散](AdaptiveDiffusion.md) |
 | 房间、双耳与头动 | [方向房间](DirectionalRoom.md) · [Spatial controls](Spatial14.md) · [SOFA / HRIR / BRIR](SOFA-HRIR-Reference.md) |
@@ -15,7 +15,7 @@
 ## 历史记录 / History
 
 - [GitHub Releases](https://github.com/MAXYXAM12/Jacket/releases) — 安装包及各版本更新说明。
-- [0.14.1](https://github.com/MAXYXAM12/Jacket/blob/v0.14.1/Docs/Release-0.14.1.md) · [0.14.2](https://github.com/MAXYXAM12/Jacket/blob/v0.14.2/Docs/Release-0.14.2.md) · [0.15.0 / Build 71](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/Release-0.15.0.md) · [0.15.1](https://github.com/MAXYXAM12/Jacket/blob/v0.15.1/Docs/Release-0.15.1.md)
+- [0.14.1](https://github.com/MAXYXAM12/Jacket/blob/v0.14.1/Docs/Release-0.14.1.md) · [0.14.2](https://github.com/MAXYXAM12/Jacket/blob/v0.14.2/Docs/Release-0.14.2.md) · [0.15.0 / Build 71](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/Release-0.15.0.md) · [0.15.1](https://github.com/MAXYXAM12/Jacket/blob/v0.15.1/Docs/Release-0.15.1.md) · [0.15.2](https://github.com/MAXYXAM12/Jacket/blob/v0.15.2/Docs/Release-0.15.2.md)
 - [早期空间发展路线](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/SpatialRoadmap.md) · [0.15 / 0.16 历史检查点](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/Development-015-016-Checkpoint.md) — 历史设计资料，不作为当前能力说明。
 
 发布维护：在 main 上完成验证并更新 `Docs/Release-<版本>.md`，通过 GitHub Actions 手动运行 Publish Jacket，或发布经过验证的本机打包产物。无需维护永久 release 分支。发布流程拒绝覆盖既有 Release。

@@ -1011,6 +1011,9 @@ if CommandLine.arguments.contains("--cache-profile") {
     do { try profileCache(seconds:Int(CommandLine.arguments.last ?? "") ?? 0); exit(0) }
     catch { print("FAIL",error); exit(1) }
 }
+if CommandLine.arguments.contains("--review-153") {
+    do { try checkReview153(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
 if CommandLine.arguments.contains("--pipeline-trace") {
     do { try checkPipelineTrace(); exit(0) } catch { print("FAIL", error); exit(1) }
 }

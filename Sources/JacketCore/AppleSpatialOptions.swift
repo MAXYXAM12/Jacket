@@ -328,15 +328,24 @@ public extension SpatialSettings {
     }
     /// Factory reset follows the selected mode, while retaining on/off and pose source.
     func restoringModeDefaults() -> SpatialSettings {
-        var settings = layout == .adaptive ? Self.adaptiveReference : SpatialSettings()
+        var settings = Self.modeDefaults(layout)
         settings.enabled = enabled
-        settings.layout = layout
         settings.trackingEnabled = trackingEnabled
         settings.manualYawEnabled = manualYawEnabled
         settings.trackerSource = trackerSource
         settings.next.copyYawCalibration(from:next)
         settings.normalize()
         return settings
+    }
+    /// Recommended product defaults, separate from the historical decode defaults.
+    static var firstLaunchDefaults: SpatialSettings { modeDefaults(.adaptive) }
+    static func modeDefaults(_ layout: SpatialLayout) -> SpatialSettings {
+        if layout == .adaptive { return .adaptiveReference }
+        var s = SpatialSettings()
+        s.layout = layout
+        s.roomEnabledAcrossLayouts = false
+        s.normalize()
+        return s
     }
     static var adaptiveReference: SpatialSettings {
         var s = SpatialSettings()

@@ -7,14 +7,15 @@ import Foundation
 struct CustomBinauralLimiter {
     private let recovery: Double
     private var current = 1.0
-    private static let ceiling = 0.98
+    private let ceiling: Double
 
-    init(sampleRate: Double) {
+    init(sampleRate: Double, ceiling: Double) {
+        self.ceiling = ceiling
         recovery = exp(-1 / (sampleRate * 0.050))
     }
 
     mutating func gain(forPeak peak: Double) -> Double {
-        let limit = peak > Self.ceiling ? Self.ceiling / peak : 1
+        let limit = peak > ceiling ? ceiling / peak : 1
         current = min(limit, 1 - (1 - current) * recovery)
         return current
     }

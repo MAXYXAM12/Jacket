@@ -1,6 +1,6 @@
 # Jacket 的测量边界与复测方法
 
-本页记录 Jacket 0.15.2 的验证范围。用下列入口区分文件、渲染图和硬件。数字测试不评价某一搭配更好听。
+本页记录 Jacket 0.15.3 的验证范围。用下列入口区分文件、渲染图和硬件。数字测试不评价某一搭配更好听。
 
 | 位置 | 检查方法 | 可以判断什么 |
 | --- | --- | --- |
@@ -12,6 +12,9 @@
 | 实时 | --live-input | 合成环形缓冲、在线 P/A、时钟控制和故障恢复。需要另测播放器到耳机的实际延迟 |
 
 ## 复现关键检查
+
+- 0.15.3 复审：`--review-153` 验证 Monitor 迁移保持干声、部分 JSON 的显式 Side 高频增益权威性、迁移幂等性、首启与当前模式恢复干声默认、Apple Reverb 的全湿声开关、镜像反射独立状态、局部 Crossfeed 隔离和便携预设往返。 `--spatial-wav-export` 使用人工 BRIR 验证 -3 dBFS 联动限幅、-6 / -1 dB 静态保护、二者同时启用及左右比例。自定义双耳诊断保留干声统计，同时单独测量实际输出 PCM（包括估算真峰值）。不是 DAC 模拟输出测量。
+
 
 - 0.15.2 设置一致性回归（包含在 --spatial-dsp、--pa-ablation、--integration-15）：旧 JSON 的 yawSign、erToneFrequencyHz、erLevel/erTone 字段不再改写偏航方向或晚混响阻尼，也不再写入新预设（hfSoften 旧字段仅在缺 sideHighGainDb 时一次性迁移）；next.mastering 只解码迁移到 dsp.srcMode 后不再编码，部分 next 字段可缺省解码。M/S 三个分频点在 normalize() 中各自独立夹紧，不再因相邻滑块改写而永久上移；SpatialPrepConfig 在内部保证分频递增且不改动草稿。自定义 HRIR 阻断条件（布局、房间、头位、PHASE、采样率；本地曲目还受十分钟上限约束，联动 PCM 限幅可用）与 OfflineHRIRPlayback.blockers 逐条对应，并与 OfflineHRIRPlayback.supports 结果一致。快捷调节验证 M/S 侧发送为零但中置发送非零、以及 Apple Reverb 引擎下 lateLevelDb 的激活条件。以上均为数字/逻辑断言，未在物理 DAC 端做听感判定。
 - 运行 JacketChecks 的 --spatial-wav-export。直接构造 16/24 位整数及 32 位浮点 WAV 字节，核对解码为 Float32 后的每个样本。32 位整数、系统混音、硬件音量和 DAC 端不在证明范围内。

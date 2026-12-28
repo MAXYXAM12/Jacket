@@ -44,6 +44,7 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
             throw LiveInputError("预设中的升频倍率或电平超出范围。")
         }
         p.spatial.normalize()
+        p.spatial.canonicalizePortablePreferences()
         // Decode has already migrated legacy HF shaping to Side gain. Make
         // obsolete values canonical in portable presets, so exported JSON
         // can omit them without changing the decoded settings on re-import.
@@ -58,7 +59,7 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
         guard var root = try JSONSerialization.jsonObject(with: encoded) as? [String: Any],
               var spatial = root["spatial"] as? [String: Any] else { return encoded }
         for key in ["yawSign", "erLevelDb", "erToneEnabled", "erToneFrequencyHz", "erToneGainDb",
-                    "hfSoftenEnabled", "hfSoftenDb"] { spatial.removeValue(forKey: key) }
+                    "hfSoftenEnabled", "hfSoftenDb", "legacyNaturalCrossfeed", "roomPreference"] { spatial.removeValue(forKey: key) }
         if var next = spatial["next"] as? [String: Any] {
             next.removeValue(forKey: "mastering")
             spatial["next"] = next

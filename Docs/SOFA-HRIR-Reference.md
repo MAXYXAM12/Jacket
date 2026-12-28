@@ -16,13 +16,13 @@ Reference: [SOFA SimpleFreeFieldHRIR](https://www.sofaconventions.org/mediawiki/
 
 ## Local offline listening adapter
 
-In **Spatial settings → Renderer → 自定义 HRIR 参考播放 · 实验**, select a decoded SOFA JSON exported by the offline bridge. This choice is session-only. Select dry virtual stereo speakers and fixed forward pose, disable the render-output limiter, and use an output sample rate matching the dataset. The adapter prepares the whole local track using the two virtual speaker azimuths and four partitioned paths (two speakers × two ears), then schedules stereo PCM without a second HRTF. The selected Apple backend remains available as a fallback. Clearing the dataset resumes the current track through the selected Apple path.
+In **Spatial settings → Renderer → 自定义 HRIR 参考播放 · 实验**, select a decoded SOFA JSON exported by the offline bridge. This choice is session-only. Select dry virtual stereo speakers and fixed forward pose, optionally enable linked sample-peak limiting, and use an output sample rate matching the dataset. The adapter prepares the whole local track using the two virtual speaker azimuths and four partitioned paths (two speakers × two ears), then schedules stereo PCM without a second HRTF. The selected Apple backend remains available as a fallback. The linked limiter uses the configured peak target; whole-track peak protection additionally measures and attenuates the rendered PCM using the estimated true peak. Dry and post-convolution measurements are reported separately. Clearing the dataset resumes the current track through the selected Apple path.
 
 The research adapter uses a fixed 0.5 summation coefficient and a global fallback attenuation only if the rendered sample peak would exceed full scale. Quiet calibrated measurements are never amplified. Separate geometry/distance, head motion, rooms, external capture, BRIR, rate conversion, kernel switching during playback, and tracks longer than ten minutes are not supported by this route. FIR tails beyond the original track endpoint are not scheduled. Statistics and waveform are derived from pre-HRIR prepared audio, not a measurement of the final stereo buffer. No sample data or assets are provided. Before judging the listening result, level-match with the selected Apple route and confirm the renderer status.
 
 ## Audition in Jacket 0.14.1 · 在 Jacket 里试听
 
-1. 在空间设置中选「虚拟双音箱」，关闭人工房间、头动追踪、手动偏航和渲染后限幅。
+1. 在空间设置中选「虚拟双音箱」，关闭人工房间、头动追踪、手动偏航。可选启用自定义双耳联动 PCM 限幅。
 2. 在渲染设置中导入转换后的 HRIR JSON，或导入符合下方格式的 BRIR JSON。
 3. 播放不超过 10 分钟的本地双声道曲目。渲染采样率必须与测量文件相同；不满足条件时，播放器会提示并继续用原选后端。试听前先降音量。
 4. 导入只在当前会话生效。可清除导入以返回原选后端。外部实时输入不使用这条静态预渲染路径。
