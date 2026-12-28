@@ -1058,6 +1058,15 @@ if CommandLine.arguments.contains("--spatial-wav-export") {
     dispatchMain()
 }
 
+if CommandLine.arguments.contains("--pa-metric-selftest") {
+    do { try checkPAMetricSelfTest(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--pa-improved-dev") {
+    do { try runPAImprovedDev(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--pa-improved-bench") {
+    do { try runPAImprovedHeldout(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
 if CommandLine.arguments.contains("--pa-model-bench") {
     do {
         try benchmarkPrimaryAmbientModel()

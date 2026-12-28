@@ -142,7 +142,7 @@ public enum SpatialSignalDSP {
 // MARK: - DSR / LSR / ISR orthogonal error decomposition (Chapter 6.2)
 
 public struct PrimaryAmbientErrorReport: Equatable, Sendable {
-    /// Primary output decomposed into alpha*P_true + beta*A_true + residual.
+    /// Least-squares coefficient on `pTrue` in projection `pHat ≈ u*pTrue + beta*aTrue + r` (1.0 for ideal).
     public var primaryTargetProjectionGain: Double
     public var primaryAmbientLeakProjectionGain: Double
     /// Energy ratios (linear, >= 0): target distortion residual / target energy.
@@ -165,8 +165,36 @@ public struct PrimaryAmbientErrorReport: Equatable, Sendable {
 }
 
 public enum PrimaryAmbientErrorDecomposition {
-    /// Concatenated stereo vectors L and R projected jointly onto the 2D span
-    /// of clean targets so coefficients are exact and orthogonality holds.
+    /// Least-squares (Gram) projection of `est` onto `span(target, leak)` with
+    /// explicit target/leak roles: `est = u*target + beta*leak + r`, `r ⟂ span(target, leak)`.
+    /// For `est = u0*target + beta0*leak + r0` with `r0` orthogonal to the span,
+    /// `(u, beta)` recovers `(u0, beta0)` exactly. `projE + resE == ||est||²` holds
+    /// exactly; `targetE` and `leakE` are the respective component energies.
+    private static func gramParts(est: [Double], target: [Double], leak: [Double],
+                                  gTT: Double, gTL: Double, gLL: Double)
+        -> (u: Double, beta: Double, targetE: Double, leakE: Double, resE: Double, closure: Double) {
+        let det = max(1e-30, gTT*gLL - gTL*gTL)
+        let bT = dot(est, target), bL = dot(est, leak)
+        let u = (gLL*bT - gTL*bL)/det
+        let beta = (gTT*bL - gTL*bT)/det
+        var res = [Double](repeating: 0, count: est.count)
+        var projE = 0.0
+        for i in est.indices {
+            let p = u*target[i] + beta*leak[i]
+            projE += p*p
+            res[i] = est[i] - p
+        }
+        let resE = dot(res, res)
+        let totalE = dot(est, est)
+        let closure = abs(projE + resE - totalE)/max(1e-30, totalE)
+        return (u, beta, u*u*gTT, beta*beta*gLL, resE, closure)
+    }
+
+    /// Concatenated stereo vectors L and R projected jointly. Both estimates are
+    /// evaluated with their own target/leak roles (never sharing coefficients):
+    /// - `lsrAmbientIntoPrimaryRatio` = ambient leaked into primary / primary target energy (lower better).
+    /// - `lsrPrimaryIntoAmbientRatio` = primary leaked into ambient / ambient target energy (lower better).
+    /// - `dsrDistortionRatio` and `isrAmbientResidualRatio` = orthogonal residual / respective target energy.
     public static func measure(pTrueL: [Double], pTrueR: [Double],
                                aTrueL: [Double], aTrueR: [Double],
                                pHatL: [Double], pHatR: [Double],
@@ -174,46 +202,23 @@ public enum PrimaryAmbientErrorDecomposition {
         let n = pTrueL.count
         guard n > 0, pTrueR.count == n, aTrueL.count == n, aTrueR.count == n,
               pHatL.count == n, pHatR.count == n, aHatL.count == n, aHatR.count == n else { return nil }
-        var pTrue = pTrueL + pTrueR, aTrue = aTrueL + aTrueR
+        let pTrue = pTrueL + pTrueR, aTrue = aTrueL + aTrueR
         let pHat = pHatL + pHatR, aHat = aHatL + aHatR
-        let pNorm2 = dot(pTrue, pTrue), aNorm2 = dot(aTrue, aTrue)
-        guard pNorm2 > 1e-24, aNorm2 > 1e-24 else { return nil }
-        // Gram matrix of (pTrue, aTrue): [[g11, g12], [g12, g22]]
         let g11 = dot(pTrue, pTrue), g12 = dot(pTrue, aTrue), g22 = dot(aTrue, aTrue)
-        let det = max(1e-30, g11*g22 - g12*g12)
-
-        func project(_ est: [Double]) -> (alpha: Double, beta: Double, targetE: Double, leakE: Double, resE: Double, totalE: Double, closureErr: Double) {
-            let b1 = dot(est, pTrue), b2 = dot(est, aTrue)
-            let alpha = (g22*b1 - g12*b2)/det
-            let beta = (g11*b2 - g12*b1)/det
-            let targetE = alpha*alpha*g11
-            let leakE = beta*beta*g22
-            var proj = [Double](repeating: 0, count: est.count)
-            var residual = [Double](repeating: 0, count: est.count)
-            for i in 0..<est.count {
-                proj[i] = alpha*pTrue[i] + beta*aTrue[i]
-                residual[i] = est[i] - proj[i]
-            }
-            // Exact orthogonal decomposition: ||proj||^2 + ||r||^2 == ||est||^2
-            // (proj norm already includes the non-orthogonal cross term 2*alpha*beta*<P,A>).
-            let projE = dot(proj, proj)
-            let resE = dot(residual, residual)
-            let totE = dot(est, est)
-            return (alpha, beta, targetE, leakE, resE, totE, abs(projE + resE - totE))
-        }
-        let pp = project(pHat)
-        let pa = project(aHat)
-        let totalEnergy = max(1e-30, pp.totalE + pa.totalE)
-        let closureSum = pp.closureErr + pa.closureErr
+        guard g11 > 1e-24, g22 > 1e-24 else { return nil }
+        let pp = gramParts(est: pHat, target: pTrue, leak: aTrue, gTT: g11, gTL: g12, gLL: g22)
+        let pa = gramParts(est: aHat, target: aTrue, leak: pTrue, gTT: g22, gTL: g12, gLL: g11)
+        let closureWeightSum = (pp.targetE + pp.leakE + pp.resE) + (pa.targetE + pa.leakE + pa.resE)
+        let closureSum = pp.closure*(pp.targetE + pp.leakE + pp.resE) + pa.closure*(pa.targetE + pa.leakE + pa.resE)
         return PrimaryAmbientErrorReport(
-            primaryTargetProjectionGain: pp.alpha,
+            primaryTargetProjectionGain: pp.u,
             primaryAmbientLeakProjectionGain: pp.beta,
             dsrDistortionRatio: pp.resE/max(pp.targetE, 1e-30),
             lsrAmbientIntoPrimaryRatio: pp.leakE/max(pp.targetE, 1e-30),
             lsrPrimaryIntoAmbientRatio: pa.leakE/max(pa.targetE, 1e-30),
             isrAmbientResidualRatio: pa.resE/max(pa.targetE, 1e-30),
             isrCombinedInterferenceRatio: (pp.resE + pa.resE)/max(1e-30, pp.targetE + pa.targetE),
-            closureRelativeError: closureSum/totalEnergy
+            closureRelativeError: closureSum/max(1e-30, closureWeightSum)
         )
     }
 
