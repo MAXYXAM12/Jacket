@@ -1,0 +1,21 @@
+--- !tapi-tbd
+# Minimal linker-only stub for weak-linking MusicUnderstanding on macOS SDKs that
+# do not ship the framework stub (e.g. macOS 26.5 SDK). Contains only public
+# install-name and symbol names, no code. macOS versions without the framework
+# skip LC_LOAD_WEAK_DYLIB and leave the symbols null.
+tbd-version: 4
+targets: [ x86_64-macos, arm64e-macos ]
+install-name: '/System/Library/Frameworks/MusicUnderstanding.framework/Versions/A/MusicUnderstanding'
+current-version: 13
+compatibility-version: 13
+swift-abi-version: 7
+exports:
+  - targets: [ x86_64-macos, arm64e-macos ]
+    symbols:
+      - '_$s18MusicUnderstanding0aB7SessionC5assetACs8Sendable_So7AVAssetCXc_tYaKcfC'
+      - '_$s18MusicUnderstanding0aB7SessionC5assetACs8Sendable_So7AVAssetCXc_tYaKcfCTu'
+      - '_$s18MusicUnderstanding0aB7SessionC7analyze3forAC0C6ResultVShyAA12AnalysisTypeVG_tYaKFTj'
+      - '_$s18MusicUnderstanding0aB7SessionC7analyze3forAC0C6ResultVShyAA12AnalysisTypeVG_tYaKFTjTu'
+      - '_$s18MusicUnderstanding0aB7SessionC6cancelyyYaFTj'
+      - '_$s18MusicUnderstanding0aB7SessionC6cancelyyYaFTjTu'
+...

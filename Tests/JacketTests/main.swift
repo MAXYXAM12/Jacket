@@ -1158,8 +1158,14 @@ if CommandLine.arguments.contains("--apple-music-analysis") {
         do {
             let url = try makeTestFile(rate:44100, seconds:16)
             defer { try? FileManager.default.removeItem(at:url) }
+            try expect(AppleCapabilities.music == MusicUnderstandingAvailability.isSupported,
+                       "AppleCapabilities.music 与运行时 Music Understanding 可用性不一致")
             let result = await AppleWorker.guidance(url)
             print(result.status, "activity", result.vocal.count, result.drum.count, result.bass.count)
+            if AppleCapabilities.music {
+                try expect(!result.vocal.isEmpty || !result.drum.isEmpty || !result.bass.isEmpty,
+                           "AppleCapabilities.music 为真但返回空活动曲线（\(result.status)）")
+            }
             var settings = SpatialSettings.adaptiveReference
             settings.next.understand = true
             let prepared = try AudioPipeline.prepare(url:url, targetSampleRate:44100,peakProtection:false,

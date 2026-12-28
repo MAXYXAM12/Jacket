@@ -92,7 +92,8 @@ func checkNextgenModels() async throws {
             guard let mInv = ComplexMatrix2.hermitianInverse(xn, load: max(1e-6, xn.trace*1e-4)) else {
                 throw CheckError(message: "no inverse")
             }
-            // 1) Global coarse grid upper-bound check: analytic must be <= every sampled point.
+            // 1) Global coarse grid upper-bound check: analytic must be <= every sampled point
+            //    of the scale-invariant Rayleigh quotient (u^H M u)/(u^H u).
             var bruteMin = Double.infinity
             for ki in 0...100 {
                 let k = kLo + Double(ki)/100.0*(kHi - kLo)
@@ -100,7 +101,7 @@ func checkNextgenModels() async throws {
                     let th = Double(ti)/360.0*2*Double.pi
                     let qr = k*cos(th), qi = k*sin(th)
                     let v = mInv.apply(1, 0, qr, qi)
-                    let d = (Cplx(1)*Cplx(v.0, v.1) + Cplx(qr, qi).conj*Cplx(v.2, v.3)).re
+                    let d = (Cplx(1)*Cplx(v.0, v.1) + Cplx(qr, qi).conj*Cplx(v.2, v.3)).re/(1 + k*k)
                     if d < bruteMin { bruteMin = d }
                 }
             }
@@ -114,7 +115,7 @@ func checkNextgenModels() async throws {
                     let th = res.theta - 0.05 + 0.1*Double(ti)/200.0
                     let qr = k*cos(th), qi = k*sin(th)
                     let v = mInv.apply(1, 0, qr, qi)
-                    let d = (Cplx(1)*Cplx(v.0, v.1) + Cplx(qr, qi).conj*Cplx(v.2, v.3)).re
+                    let d = (Cplx(1)*Cplx(v.0, v.1) + Cplx(qr, qi).conj*Cplx(v.2, v.3)).re/(1 + k*k)
                     if d < localMin { localMin = d }
                 }
             }
@@ -122,7 +123,75 @@ func checkNextgenModels() async throws {
             worstRelative = max(worstRelative, relErr)
             try expect(relErr < 1e-6, "analytic APES differs from local fine grid by \(relErr)")
         }
-        print(String(format: "PASS Nextgen 2: APES exact closed form matches 200 brute grids (worst rel diff %.2e)", worstRelative))
+        print(String(format: "PASS Nextgen 2: APES Rayleigh closed form matches 200 brute grids (worst rel diff %.2e)", worstRelative))
+
+        // 2b. Analytic minimizer L/R swap equivariance:
+        // swapping covariance channels maps k* -> 1/k*, q* -> 1/q* and preserves Rayleigh value.
+        var worstQSwap = 0.0, worstKSwap = 0.0, worstRayDiff = 0.0
+        for _ in 0..<400 {
+            let c1 = u()*2*Double.pi
+            let ll = 0.02 + u()*40, rr = 0.02 + pow(10, (u() - 0.5)*5.0)
+            let crossMag = (0.05 + 0.9*u())*sqrt(ll*rr) // <= 0.95*sqrt(ll*rr) -> guaranteed PD
+            let x = StereoCovariance(ll: ll, rr: rr,
+                                     crossReal: crossMag*cos(c1), crossImag: crossMag*sin(c1))
+            let kLo = pow(10, (u() - 0.5)*2.0), kHi = kLo*pow(10, 0.2 + u()*1.5)
+            let a = try require(PriorGuidedAPESProcessor.analyticMinimum(rx: x, kLo: kLo, kHi: kHi), "APES orig nil")
+            let xSwap = StereoCovariance(ll: x.rr, rr: x.ll, crossReal: x.crossReal, crossImag: -x.crossImag)
+            let b = try require(PriorGuidedAPESProcessor.analyticMinimum(rx: xSwap, kLo: 1.0/kHi, kHi: 1.0/kLo), "APES swap nil")
+            worstKSwap = max(worstKSwap, abs(a.k - 1.0/b.k)/a.k)
+            worstQSwap = max(worstQSwap, (a.q - (b.q.conj*(1.0/b.q.norm))).abs) // 1/b.q = b.q.conj/|b.q|²
+            worstRayDiff = max(worstRayDiff, abs(a.value - b.value)/max(1e-12, abs(a.value)))
+        }
+        try expect(worstKSwap < 1e-9 && worstQSwap < 1e-8 && worstRayDiff < 1e-9,
+                   "APES analyticMinimum not swap-equivariant: k=\(worstKSwap) q=\(worstQSwap) ray=\(worstRayDiff)")
+        print(String(format: "PASS Nextgen 2b: APES analytic L/R swap equivariance (k %.2e, q %.2e, Rayleigh %.2e)", worstKSwap, worstQSwap, worstRayDiff))
+
+        // 2c. End-to-end PriorGuidedAPESProcessor L/R input-output equivariance:
+        // F(swap(x)) must equal swap(F(x)) on (primary, ambient) outputs.
+        do {
+            let sr = 48_000.0, frames = 120_000 // 2.5 s
+            var l = [Float](repeating: 0, count: frames), r = [Float](repeating: 0, count: frames)
+            var st: UInt64 = 0x51A7_2026
+            func rnd() -> Double {
+                st = st &* 6364136223846793005 &+ 1442695040888963407
+                return Double(Int64(bitPattern: st >> 12))/Double(1 << 51)
+            }
+            for i in 0..<frames {
+                let t = Double(i)/sr
+                // Panned primary tone cluster + slightly right-heavy bass transient.
+                let p = sin(2*Double.pi*440*t) + 0.5*sin(2*Double.pi*1320*t + 0.4)
+                l[i] = Float(0.35*p + 0.08*rnd())
+                r[i] = Float(0.12*p + 0.10*rnd())
+            }
+            var pL1 = [Float](repeating: 0, count: frames), pR1 = [Float](repeating: 0, count: frames)
+            var aL1 = [Float](repeating: 0, count: frames), aR1 = [Float](repeating: 0, count: frames)
+            var pL2 = [Float](repeating: 0, count: frames), pR2 = [Float](repeating: 0, count: frames)
+            var aL2 = [Float](repeating: 0, count: frames), aR2 = [Float](repeating: 0, count: frames)
+            func runPair(_ il: UnsafePointer<Float>, _ ir: UnsafePointer<Float>,
+                         _ pl: UnsafeMutablePointer<Float>, _ pr: UnsafeMutablePointer<Float>,
+                         _ al: UnsafeMutablePointer<Float>, _ ar: UnsafeMutablePointer<Float>) throws {
+                let proc = try require(PriorGuidedAPESProcessor(sampleRate: sr, stabilizeCenter: true), "APES init nil")
+                try expect(proc.process(left: il, right: ir, primaryLeft: pl, primaryRight: pr,
+                                        ambientLeft: al, ambientRight: ar, frameCount: frames, parallel: true), "APES process failed")
+            }
+            try l.withUnsafeBufferPointer { lb in try r.withUnsafeBufferPointer { rb in
+                try runPair(lb.baseAddress!, rb.baseAddress!, &pL1, &pR1, &aL1, &aR1)
+            } }
+            try r.withUnsafeBufferPointer { rb in try l.withUnsafeBufferPointer { lb in
+                try runPair(rb.baseAddress!, lb.baseAddress!, &pL2, &pR2, &aL2, &aR2)
+            } }
+            func relErr(_ x: [Float], _ y: [Float]) -> Double {
+                var num = 0.0, den = 0.0
+                for i in 0..<frames { let d = Double(x[i] - y[i]); num += d*d; den += Double(x[i])*Double(x[i]) }
+                return sqrt(num/max(1e-20, den))
+            }
+            let ePL = relErr(pL1, pR2), ePR = relErr(pR1, pL2)
+            let eAL = relErr(aL1, aR2), eAR = relErr(aR1, aL2)
+            let worstEndToEnd = max(max(ePL, ePR), max(eAL, eAR))
+            try expect(worstEndToEnd < 1e-3,
+                       "APES end-to-end L/R swap mismatch: pL=\(ePL) pR=\(ePR) aL=\(eAL) aR=\(eAR)")
+            print(String(format: "PASS Nextgen 2c: APES end-to-end L/R swap equivariance (worst rel L2 %.2e)", worstEndToEnd))
+        }
     }
 
     // 3. E7 state-space model: online vs fixed-lag vs RTS, lookahead causality, long-run stability.

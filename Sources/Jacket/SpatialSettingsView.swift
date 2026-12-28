@@ -1003,7 +1003,7 @@ struct SpatialSettingsView: View {
                 }
                 Toggle("Apple Music Understanding 乐器辅助",isOn:binding(\.next.understand))
                     .disabled(!AppleCapabilities.music && !draft.next.understand)
-                Text(AppleCapabilities.music ? (draftPlan.streaming ? "活动曲线与分解并行计算，整曲使用同一份曲线；首次可能需要等待。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 和支持该框架的构建。")
+                Text(AppleCapabilities.music ? (draftPlan.streaming ? "活动曲线与分解并行计算，整曲使用同一份曲线；首次可能需要等待。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 且系统提供 Music Understanding 框架。")
                     .font(.caption).foregroundStyle(.secondary)
                 if draft.next.understand {
                     Toggle("先用 DSP 起播，乐器曲线就绪后淡入（实验）",isOn:experimentBinding(\.nonBlockingMusicPrior))

@@ -4,15 +4,19 @@ import Foundation
 /// smooth covariance-Wiener fallback.
 ///
 /// For ambient steering vector `u(q) = [1, q]^T`, `q = k e^{iθ}` and
-/// `M = R_x^-1` (Hermitian, `cross = E[L conj(R)]` convention):
-///   `D(k, θ) = u^H M u = m00 + m11 k² + 2 Re(m01 q)`
-///            = `m00 + m11 k² + 2 k (m01.re cosθ - m01.im sinθ)`.
-/// For fixed `k`, minimizing over `θ` gives `m01 q` negative real, i.e.
-///   `q*(k) = -k * conj(m01) / |m01|`  (real part contribution `-2 k |m01|`),
-/// and substituting back yields the convex parabola
-///   `D_min(k) = m00.re + m11.re k² - 2 k |m01|`.
-/// Its minimizer on the prior-relaxed interval `[k_lo, k_hi]` is therefore the
-/// exact closed form `k* = clamp(|m01| / m11.re, k_lo, k_hi)` — no grid search.
+/// `M = R_x^-1` (Hermitian, `cross = E[L conj(R)]` convention), minimize the
+/// **scale-invariant Rayleigh quotient** (not the unnormalized quadratic form):
+///   `f(k, θ) = (u^H M u) / (u^H u) = (m00 + m11 k² + 2 k Re(m01 e^{iθ})) / (1 + k²)`.
+/// Minimizing an unnormalized quadratic over `[1, k e^{iθ}]` is NOT invariant
+/// under left/right channel swap (`u' = [1, 1/q] = (1/q)[q, 1]` multiplies `u^H M u`
+/// by `1/|q|²`), so fixed L=1 and fixed R=1 solved different weighted objectives.
+/// With Rayleigh normalization, fixed `k` still minimizes over phase at
+///   `q*(k) = -k * conj(m01) / |m01|`  (cross term `-2 k |m01|`),
+/// and substituting back gives `f(k) = (a + b k² - 2 c k)/(1 + k²)` with
+/// `a = m00.re`, `b = m11.re`, `c = |m01|`. Its derivative numerator is
+/// `2 * (c k² + (b - a) k - c)`, whose two roots multiply to -1. The positive
+/// root therefore gives the global minimum on `(0, ∞)` in closed form and
+/// satisfies exact L/R equivariance on `[1/k_hi, 1/k_lo]`.
 public final class PriorGuidedAPESProcessor {
     public struct MinimumResult: Equatable, Sendable {
         public var k: Double
@@ -50,24 +54,34 @@ public final class PriorGuidedAPESProcessor {
         self.priorBlend = externalAmbientPrior != nil && priorBlend.isFinite ? min(1, max(0, priorBlend)) : 0
     }
 
-    /// Exact analytic minimizer of `u^H M u` over `q = k e^{iθ}` with
-    /// `k ∈ [kLo, kHi]`, `0 < kLo <= kHi`. Also evaluates `D` directly from the
-    /// matrix to guarantee self-consistency.
+    /// Exact analytic minimizer of Rayleigh quotient `(u^H M u)/(u^H u)` over
+    /// `q = k e^{iθ}` with `k ∈ [kLo, kHi]`, `0 < kLo <= kHi`. `value` is the
+    /// Rayleigh quotient evaluated directly from the matrix at the returned `q`.
     public static func analyticMinimum(rx: StereoCovariance, kLo: Double, kHi: Double) -> MinimumResult? {
         guard rx.trace > 1e-20 else { return nil }
         let xn = rx.normalized(trace: 2)
         guard let m = ComplexMatrix2.hermitianInverse(xn, load: max(1e-6, xn.trace*1e-4)) else { return nil }
-        let m00 = m.m00.re, m11 = m.m11.re, absM01 = m.m01.abs
+        let a = m.m00.re, b = m.m11.re, c = m.m01.abs
         let lo = max(1e-4, min(kLo, kHi)), hi = max(lo, max(kLo, kHi))
-        let unconstrained = m11 > 1e-20 ? absM01/m11 : lo
-        let k = min(hi, max(lo, unconstrained))
-        let q: Cplx = absM01 > 1e-20 ? m.m01.conj*(-k/absM01) : Cplx(k)
+        let k: Double
+        if c > 1e-15 {
+            // Positive root of c*k² + (b-a)*k - c = 0, written without cancellation:
+            // k = 2c / (sqrt((b-a)² + 4c²) + (b-a)), valid for every sign of b-a.
+            let root = sqrt((b - a)*(b - a) + 4*c*c)
+            let unconstrained = 2*c / max(1e-30, root + (b - a))
+            k = min(hi, max(lo, unconstrained))
+        } else {
+            // Negligible cross-power: Rayleigh quotient (a + b*k²)/(1 + k²) is monotonic,
+            // so compare both interval endpoints directly.
+            let fLo = (a + b*lo*lo)/(1 + lo*lo), fHi = (a + b*hi*hi)/(1 + hi*hi)
+            k = fLo <= fHi ? lo : hi
+        }
+        let q: Cplx = c > 1e-20 ? m.m01.conj*(-k/c) : Cplx(k)
         let theta = atan2(q.im, q.re)
-        // Direct quadratic form u^H M u with u = [1, q].
         let mu = m.apply(1, 0, q.re, q.im)
         let quad = (Cplx(1).conj*Cplx(mu.0, mu.1) + q.conj*Cplx(mu.2, mu.3)).re
-        _ = m00; _ = m11
-        return MinimumResult(k: k, theta: theta, q: q, value: quad)
+        let rayleigh = quad / max(1e-30, 1 + k*k)
+        return MinimumResult(k: k, theta: theta, q: q, value: rayleigh)
     }
 
     /// Relaxation interval for ambient R/L magnitude ratio `k_prior` given prior
@@ -168,20 +182,24 @@ public final class PriorGuidedAPESProcessor {
                                             let sEnv = num*(1/denom)
                                             let aA = (u.0*sEnv, u.1*sEnv)
                                             // Primary steering from dominant eigenvector of mixture covariance.
+                                            // Use unit-vector overlap (sin angle in C^2) instead of complex
+                                            // division v1/v0: no singularity when v0 ≈ 0 and exactly swap-invariant.
                                             let (v0, v1) = SpatialMatrixMath.dominantEigenvector(mix)
-                                            // Complex division v1 / v0: (v1 * v0.conj) / |v0|².
-                                            let qPrim = v0.norm > 1e-20 ? (v1*v0.conj)*(1/v0.norm) : Cplx.zero
+                                            let vNorm = max(1e-30, sqrt(v0.norm + v1.norm))
+                                            let invV = 1.0/vNorm
+                                            let p0 = v0*invV, p1 = v1*invV
                                             let uNorm = sqrt(1 + best.q.norm)
-                                            let pNorm = sqrt(1 + qPrim.norm)
-                                            // sin(angle between steering vectors) in C^2.
-                                            let detAB = (u.1 - qPrim).abs
-                                            let sinAngle = min(1, detAB/(uNorm*pNorm))
+                                            let overlap: Double = (p0 + best.q.conj*p1).abs/uNorm
+                                            let sinAngle = sqrt(max(0, 1 - min(1, overlap*overlap)))
                                             let separability = StereoCovariance.smoothstep((sinAngle - 0.14)/0.28)
-                                            // APES concentration gain relative to unsteered vector [1, kPrior]:
+                                            // APES concentration relative to prior vector [1, kPrior] using
+                                            // scale-invariant Rayleigh quotients for BOTH reference and best.
                                             let qRef = interval.kPrior
                                             let muRef = mInv.apply(1, 0, qRef, 0)
-                                            let refVal = max(1e-12, (Cplx(muRef.0, muRef.1) + Cplx(qRef)*Cplx(muRef.2, muRef.3)).re)
-                                            let concentration = min(2, max(0.5, refVal/max(denom, 1e-12)))
+                                            let refQuad = (Cplx(muRef.0, muRef.1) + Cplx(qRef)*Cplx(muRef.2, muRef.3)).re
+                                            let refRay = refQuad/(1 + qRef*qRef)
+                                            let bestRay = max(1e-12, best.value)
+                                            let concentration = min(2, max(0.5, refRay/bestRay))
                                             let concentrationScore = StereoCovariance.smoothstep((concentration - 0.98)/0.35)
                                             let trustGate = (0.35 + 0.65*interval.trust)*separability*(0.4 + 0.6*concentrationScore)*(1 - keep)
                                             let wApes = min(1, max(0, trustGate))

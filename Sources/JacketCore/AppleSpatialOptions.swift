@@ -376,10 +376,7 @@ public enum AppleCapabilities {
         return false
     }()
     public static var music: Bool {
-        #if canImport(MusicUnderstanding)
-        if #available(macOS 27, *) { return true }
-        #endif
-        return false
+        MusicUnderstandingAvailability.isSupported
     }
     static var limiterComponent: AudioComponentDescription {
         AudioComponentDescription(componentType:kAudioUnitType_Effect,componentSubType:kAudioUnitSubType_PeakLimiter,

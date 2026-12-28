@@ -89,12 +89,24 @@ public final class SpatialRenderer {
     /// Report graph connection failures to the settings UI on SDKs which
     /// expose the throwing graph API.
     private func link(_ from: AVAudioNode, _ to: AVAudioNode, _ format: AVAudioFormat) throws {
-        #if compiler(>=6.4)
         if #available(macOS 27, *) {
-            try engine.connectNode(from,to:to,format:format)
-            return
+            // `connectNode(_:to:format:)` was introduced in the macOS 27 SDK even though a
+            // Swift 6.4 compiler can build against SDK 26.5. Invoke the underlying Objective-C
+            // method via IMP so SDK 26.5 builds keep throwing-error reporting on macOS 27.
+            let selector = NSSelectorFromString("connect:to:format:error:")
+            if engine.responds(to: selector),
+               let method = class_getInstanceMethod(object_getClass(engine) ?? AVAudioEngine.self, selector) {
+                let implementation = method_getImplementation(method)
+                typealias ConnectIMP = @convention(c) (AnyObject, Selector, AVAudioNode, AVAudioNode, AVAudioFormat?, UnsafeMutablePointer<NSError?>) -> Bool
+                let call = unsafeBitCast(implementation, to: ConnectIMP.self)
+                var error: NSError?
+                let ok = withUnsafeMutablePointer(to: &error) { ptr in
+                    call(engine, selector, from, to, format, ptr)
+                }
+                if ok { return }
+                throw error ?? AudioPipelineError.conversionFailed("空间分支连接失败")
+            }
         }
-        #endif
         engine.connect(from,to:to,format:format)
     }
 
