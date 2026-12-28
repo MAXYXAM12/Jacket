@@ -325,7 +325,7 @@ struct SpatialSettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if draft.usesPhase {
-                Text("PHASE 使用系统默认输出与独立播放时钟。建议先降低音量。当前后端强制使用点声源，不使用 Apple Peak Limiter，也不遵循 Jacket 选择的输出设备、采样率和独占设置。").font(.caption).foregroundStyle(JacketTheme.accentWarm)
+                Text("PHASE 使用系统默认输出与独立播放时钟。建议先降低音量。当前后端强制使用点声源，不使用 Apple Peak Limiter。音频按当前系统默认输出的采样率准备，不改系统默认设备，也不申请独占。").font(.caption).foregroundStyle(JacketTheme.accentWarm)
             }
             DisclosureGroup("自定义 HRIR / BRIR / HpTF · 实验") {
                 if let name = player.referenceHRIRName {

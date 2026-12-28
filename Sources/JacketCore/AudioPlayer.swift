@@ -552,7 +552,8 @@ public final class AudioPlayer: ObservableObject {
             pauseTransport()
             isPlaying = false
         } else {
-            guard prepareOutputForPlayback(requestedSampleRate:playbackSampleRate) else { return }
+            guard prepareOutputForPlayback(requestedSampleRate: playbackSampleRate,
+                                           usePhaseOutput: !previewingExport && spatialSettings.enabled && spatialSettings.usesPhase) else { return }
             do {
                 if let audio = prepared, !engine.isRunning || currentTime >= duration - 0.05 {
                     let offset = currentTime >= duration - 0.05 ? 0 : currentTime
@@ -1038,8 +1039,9 @@ public final class AudioPlayer: ObservableObject {
     }
 
     @discardableResult
-    private func lockEngineToSelectedDevice(reportError: Bool) -> Bool {
-        guard let deviceID = selectedOutputDevice?.id else {
+    private func lockEngineToSelectedDevice(reportError: Bool, usePhaseOutput: Bool = false) -> Bool {
+        let phaseOutput = usePhaseOutput ? OutputDeviceManager.current() : nil
+        guard let deviceID = phaseOutput?.deviceID ?? selectedOutputDevice?.id, deviceID != 0 else {
             if reportError {
                 errorMessage = "没有可用的输出设备，请连接耳机后重试。"
             }
@@ -1051,7 +1053,7 @@ public final class AudioPlayer: ObservableObject {
             }
             return false
         }
-        OutputDeviceManager.setDefaultOutputDeviceIfNeeded(deviceID)
+        if !usePhaseOutput { OutputDeviceManager.setDefaultOutputDeviceIfNeeded(deviceID) }
         var mutableDeviceID = deviceID
         let status = AudioUnitSetProperty(
             audioUnit,
@@ -1072,7 +1074,21 @@ public final class AudioPlayer: ObservableObject {
 
     /// Keep explicit device and exclusive-mode choices across seek, resume,
     /// and reload. Do not reset volume or mute state when adopting an endpoint.
-    private func prepareOutputForPlayback(requestedSampleRate: Double) -> Bool {
+    private func prepareOutputForPlayback(requestedSampleRate: Double, usePhaseOutput: Bool = false) -> Bool {
+        if usePhaseOutput {
+            let systemOutput = OutputDeviceManager.current()
+            guard systemOutput.deviceID != 0, systemOutput.sampleRate > 0 else {
+                errorMessage = "PHASE 需要可用的系统默认输出。"
+                return false
+            }
+            if let error = OutputDeviceManager.releaseIfOwned(deviceID: selectedOutputDevice?.id) {
+                errorMessage = error
+                return false
+            }
+            if !engine.isRunning && !lockEngineToSelectedDevice(reportError: true, usePhaseOutput: true) { return false }
+            outputDevice = OutputDeviceManager.current()
+            return true
+        }
         refreshAvailableOutputDevices()
         if selectedOutputUID == nil { configureInitialOutputSelection() }
         guard let uid = selectedOutputUID,
@@ -1136,7 +1152,10 @@ public final class AudioPlayer: ObservableObject {
         errorMessage = nil
 
         let preview = previewID == track.id
-        let targetRate = preview ? track.sampleRate : targetOutputSampleRate(for:track)
+        let usePhaseOutput = !preview && spatialSettings.enabled && spatialSettings.usesPhase
+        let deviceRate = usePhaseOutput ? OutputDeviceManager.current().sampleRate : 0
+        let targetRate = preview ? track.sampleRate :
+            (usePhaseOutput ? (deviceRate > 0 ? deviceRate : track.sampleRate) : targetOutputSampleRate(for:track))
         playbackSampleRate = targetRate
         // Changing the device's nominal rate (e.g. 96k → 88.2k for a 44.1k
         // source) while AUHAL is rendering can leave a silent graph. Stop the
@@ -1144,7 +1163,7 @@ public final class AudioPlayer: ObservableObject {
         if engine.isRunning {
             engine.stop()
         }
-        guard prepareOutputForPlayback(requestedSampleRate:targetRate) else {
+        guard prepareOutputForPlayback(requestedSampleRate: targetRate, usePhaseOutput: usePhaseOutput) else {
             isLoading = false
             preparationStage = ""
             stopTrackers()
@@ -1155,7 +1174,7 @@ public final class AudioPlayer: ObservableObject {
         let ceiling = ceilingDb
         let normalization = normalizationEnabled
         let loudnessTarget = normalizationTargetLufs
-        let mode: SRCMode = upsamplingEnabled ? srcMode : .jacket
+        let mode: SRCMode = (upsamplingEnabled || usePhaseOutput) ? srcMode : .jacket
         let useApple = mode != .jacket && abs(targetRate - track.sampleRate) > 0.5
         // A failed Apple conversion must not activate a hidden comparison
         // interpolator or a two-phase preference when the device is at 4×.
@@ -1418,10 +1437,8 @@ public final class AudioPlayer: ObservableObject {
             // AUHAL can read back the shared hardware's main (speaker) ID on
             // startup. Point the system default at the chosen endpoint and
             // re-bind while the engine is stopped, immediately before start.
-            if let id = selectedOutputDevice?.id {
-                OutputDeviceManager.setDefaultOutputDeviceIfNeeded(id)
-            }
-            guard lockEngineToSelectedDevice(reportError:true) else {
+            let phaseOutput = useSpatial && spatialSettings.usesPhase
+            guard lockEngineToSelectedDevice(reportError: true, usePhaseOutput: phaseOutput) else {
                 throw AudioPipelineError.conversionFailed("输出设备绑定失败，已停止播放。")
             }
             playerNode.stop()
