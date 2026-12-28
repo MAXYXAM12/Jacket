@@ -23,3 +23,17 @@ jobs:
       - run: swift run -c release --skip-build JacketChecks --spatial-wav-export
       - name: Run hardware-independent spatial DSP checks
         run: swift run -c release --skip-build JacketChecks --spatial-dsp
+      - name: Package tested preview
+        if: startsWith(github.ref_name, 'fix/settings-preview')
+        run: |
+          swift run -c release --skip-build JacketChecks --stream-tests
+          zsh Scripts/package.sh --dmg
+          (cd dist && shasum -a 256 -c Jacket-0.15.2.dmg.sha256)
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref_name, 'fix/settings-preview')
+        with:
+          name: Jacket-settings-preview
+          if-no-files-found: error
+          path: |
+            dist/Jacket-0.15.2.dmg
+            dist/Jacket-0.15.2.dmg.sha256

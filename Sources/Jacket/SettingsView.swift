@@ -619,7 +619,7 @@ struct BasicSettingsView: View {
     private var levelSection: some View {
         Section {
             HStack {
-                Toggle("输出余量衰减", isOn: Binding(
+                Toggle("整曲峰值余量", isOn: Binding(
                     get: { player.peakProtection },
                     set: { player.peakProtection = $0 }
                 ))
@@ -628,7 +628,7 @@ struct BasicSettingsView: View {
             }
 
             HStack {
-                Text("估算峰值目标")
+                Text("空间化前估算峰值目标")
                 Spacer()
                 TextField(
                     "天花板",
@@ -646,7 +646,7 @@ struct BasicSettingsView: View {
                     .foregroundStyle(JacketTheme.secondaryText)
             }
 
-            Toggle("响度归一化", isOn: $player.normalizationEnabled)
+            Toggle("整曲响度衰减（不提升安静曲目）", isOn: $player.normalizationEnabled)
             HStack {
                 Text("目标响度（仅衰减）")
                 Spacer()

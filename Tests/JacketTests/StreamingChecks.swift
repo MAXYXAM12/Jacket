@@ -7,8 +7,16 @@ func checkWindowedPreparation() throws {
     s.streamingAnalysis = true
     try expect(s.change(from:reference) == .audio, "streaming requires fresh priors")
     try expect(PlaybackPlan(s,peakProtection:false).streaming,"windowed P/A")
-    try expect(!PlaybackPlan(s,peakProtection:true).canAppend,"full gain")
-    try expect(!PlaybackPlan(s,peakProtection:false,normalization:true).canAppend,"full LUFS")
+    let guarded = PlaybackPlan(s,peakProtection:true)
+    try expect(guarded.streaming && !guarded.canAppend && guarded.measuresWholeTrackFirst,
+               "static spatial headroom delays playback but must preserve windowed P/A")
+    let normalized = PlaybackPlan(s,peakProtection:false,normalization:true)
+    try expect(normalized.streaming && normalized.canAppend && normalized.measuresWholeTrackFirst,
+               "source loudness scan precedes windowed P/A and can still publish prefixes")
+    s.progressiveStart = false
+    try expect(PlaybackPlan(s,peakProtection:false).streaming && !PlaybackPlan(s,peakProtection:false).canAppend,
+               "batch start must not silently enable progressive playback")
+    s.progressiveStart = true
     s.next.backend = .phase
     try expect(!PlaybackPlan(s,peakProtection:false).streaming,"whole PHASE scheduling")
     s.next.backend = .hrtfHQ

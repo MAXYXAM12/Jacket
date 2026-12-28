@@ -56,7 +56,7 @@ public enum SpatialRoomProcessor {
             delays = SpatialRoomProcessor.earlyTapDelays(config: config, sampleRate: sampleRate, variant: channelVariant)
             driven = [Double](repeating: 0, count: (delays.max() ?? 1) + 1)
             earlyGain = pow(10.0, config.earlyLevelDb / 20.0)
-            lateGain = pow(10.0, config.lateLevelDb / 20.0)
+            lateGain = config.roomLateEnabled ? pow(10.0, config.lateLevelDb / 20.0) : 0
             let rt60 = max(0.05, config.lateRt60Seconds * scale)
             let damping = exp(-2.0 * Double.pi * min(config.lateDampingHz, sampleRate * 0.45) / sampleRate)
             combs = [1116, 1188, 1277, 1356].map { base in
@@ -95,7 +95,7 @@ public enum SpatialRoomProcessor {
                 early += driven[(index + driven.count - delays[tap]) % driven.count] * tapGains[tap]
             }
             index = (index + 1) % driven.count
-            return dry + early * earlyGain + lateSample(source)
+            return dry + early * earlyGain + (lateGain > 0 ? lateSample(source) : 0)
         }
 
         public mutating func process(input: UnsafePointer<Float>, output: UnsafeMutablePointer<Float>, count: Int) {
@@ -211,7 +211,7 @@ public enum SpatialRoomProcessor {
         let config = SpatialPrepConfig(settings: settings)
         let hasSend = config.separateTail || config.sideReverbBlend > 0 ||
             (config.layout == .msThree && config.centerReverbBlend > 0)
-        guard settings.enabled, (config.roomEnabled || config.separateTail), hasSend else { return nil }
+        guard settings.enabled, (config.roomEnabled || config.separateTail), config.roomLateEnabled, hasSend else { return nil }
 
         let sampleRate = 48_000.0
         let design = max(0.05, config.lateRt60Seconds * config.roomPreset.roomScale)

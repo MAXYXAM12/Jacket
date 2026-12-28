@@ -182,11 +182,47 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var sideHighGainDb: Double
 
     // 自然音箱 Crossfeed（离线）
+    private struct CrossfeedParameters: Codable, Equatable, Sendable {
+        var gain: Double
+        var delay: Double
+        var cutoff: Double
+    }
+    private var legacyNaturalCrossfeed: CrossfeedParameters?
+    private var currentCrossfeedParameters: CrossfeedParameters {
+        if layout == .speakerNatural, let legacyNaturalCrossfeed { return legacyNaturalCrossfeed }
+        return .init(gain: naturalCrossfeedDb, delay: naturalDelayMs, cutoff: naturalCutoffHz)
+    }
+    private mutating func changeCrossfeed(_ mutation: (inout CrossfeedParameters) -> Void) {
+        if legacyNaturalCrossfeed == nil {
+            legacyNaturalCrossfeed = .init(gain: naturalCrossfeedDb, delay: naturalDelayMs, cutoff: naturalCutoffHz)
+        }
+        var values = currentCrossfeedParameters
+        mutation(&values)
+        if layout == .speakerNatural { legacyNaturalCrossfeed = values }
+        else {
+            naturalCrossfeedDb = values.gain
+            naturalDelayMs = values.delay
+            naturalCutoffHz = values.cutoff
+        }
+    }
+    public var activeCrossfeedGain: Double {
+        get { currentCrossfeedParameters.gain }
+        set { changeCrossfeed { $0.gain = newValue } }
+    }
+    public var activeCrossfeedDelay: Double {
+        get { currentCrossfeedParameters.delay }
+        set { changeCrossfeed { $0.delay = newValue } }
+    }
+    public var activeCrossfeedCutoff: Double {
+        get { currentCrossfeedParameters.cutoff }
+        set { changeCrossfeed { $0.cutoff = newValue } }
+    }
     public var naturalCrossfeedDb: Double
     public var naturalDelayMs: Double
     public var naturalCutoffHz: Double
 
     // 自定义早期反射与晚混响（离线）。旧 erLevel / erTone 字段仅为迁移保留。
+    private var roomPreference: Bool? = nil
     public var erEnabled: Bool
     public var erPreset: SpatialReverbPreset
     public var erLevelDb: Double
@@ -293,8 +329,8 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         case centerGain, sideGain, hfSoftenEnabled, hfSoftenFcHz, hfSoftenDb
         case bassMonoEnabled, bassMonoHz, sideMidCrossoverHz, sideLowGainDb
         case sideMidGainDb, sideUpperMidGainDb, sideHighGainDb
-        case naturalCrossfeedDb, naturalDelayMs, naturalCutoffHz
-        case erEnabled, erPreset, erLevelDb, erToneEnabled, erToneFrequencyHz, erToneGainDb
+        case naturalCrossfeedDb, naturalDelayMs, naturalCutoffHz, legacyNaturalCrossfeed
+        case roomPreference, erEnabled, erPreset, erLevelDb, erToneEnabled, erToneFrequencyHz, erToneGainDb
         case centerReverbBlend, sideReverbBlend, earlyDelayMs, earlyLevelDb
         case lateRt60Seconds, lateLevelDb, lateDampingHz, transientProtection
         case distanceReferenceMeters, distanceRolloffFactor, trackerSource, trackingEnabled
@@ -343,6 +379,8 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         naturalCrossfeedDb = try c.decodeIfPresent(Double.self, forKey: .naturalCrossfeedDb) ?? naturalCrossfeedDb
         naturalDelayMs = try c.decodeIfPresent(Double.self, forKey: .naturalDelayMs) ?? naturalDelayMs
         naturalCutoffHz = try c.decodeIfPresent(Double.self, forKey: .naturalCutoffHz) ?? naturalCutoffHz
+        roomPreference = try c.decodeIfPresent(Bool.self, forKey: .roomPreference)
+        legacyNaturalCrossfeed = try c.decodeIfPresent(CrossfeedParameters.self, forKey: .legacyNaturalCrossfeed)
         erEnabled = try c.decodeIfPresent(Bool.self, forKey: .erEnabled) ?? erEnabled
         erPreset = try c.decodeIfPresent(SpatialReverbPreset.self, forKey: .erPreset) ?? erPreset
         erLevelDb = try c.decodeIfPresent(Double.self, forKey: .erLevelDb) ?? erLevelDb
@@ -378,12 +416,54 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         } else if !c.contains(.sideUpperMidGainDb) {
             sideHighGainDb += hfSoftenEnabled ? hfSoftenDb : 0
         }
-        if !c.contains(.lateDampingHz), c.contains(.erToneFrequencyHz) {
-            lateDampingHz = erToneFrequencyHz
-        }
+        // A legacy early-reflection EQ frequency is not a late-tail damping setting.
     }
 
-    public var effectiveRoomEnabled: Bool { layout == .adaptive ? next.adaptiveRoom : layout.supportsRoom && erEnabled }
+    // Old presets retain the sound of their stored layout. The first UI edit
+    // or mode change promotes that preference to a single persisted setting.
+    public var roomEnabledAcrossLayouts: Bool {
+        get { roomPreference ?? (layout == .adaptive ? next.adaptiveRoom : layout != .stereoMonitor && erEnabled) }
+        set {
+            roomPreference = newValue
+            erEnabled = newValue
+            next.adaptiveRoom = newValue
+        }
+    }
+    public mutating func selectLayout(_ value: SpatialLayout) {
+        let previousRoom = roomEnabledAcrossLayouts
+        if value != layout { roomEnabledAcrossLayouts = previousRoom }
+        layout = value
+    }
+    public var effectiveRoomEnabled: Bool { layout.supportsRoom && roomEnabledAcrossLayouts }
+    public var usesEarlyRoomStage: Bool {
+        hasRoomSend && (usesPhase || effectiveRoomEngine != .apple)
+    }
+    public var usesLateRoomStage: Bool {
+        effectiveRoomEnabled && next.lateEnabled && (usesCalibratedRoom || hasRoomSend)
+    }
+
+    /// The switch is a saved preference; a zero send can still make the room dry.
+    public var hasRoomSend: Bool {
+        effectiveRoomEnabled && (sideReverbBlend > 0 || (layout == .msThree && centerReverbBlend > 0))
+    }
+
+    /// Calibrated late reflections have their own send, independent of the early channel.
+    public var hasArtificialRoomWetSignal: Bool {
+        usesEarlyRoomStage || usesLateRoomStage
+    }
+
+    /// Preserve requested crossover values; constrain ordering only at the DSP boundary.
+    public var effectiveSideHighCrossoverHz: Double {
+        clamp(hfSoftenFcHz, max(1000, sideMidCrossoverHz + 500), 18000)
+    }
+
+    public var customBinauralBlockers: [String] {
+        var blockers: [String] = []
+        if !enabled || layout != .directStereo { blockers.append("需要开启虚拟双音箱") }
+        if effectiveRoomEnabled { blockers.append("房间已开启") }
+        if trackingEnabled || manualYawEnabled { blockers.append("需要固定正前方头位") }
+        return blockers
+    }
 
     /// Monitor and Room are the same L/R topology; preserve the exact dry
     /// path for old Monitor settings. Legacy Natural remains audible as-is.
@@ -392,8 +472,6 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
             layout = .directStereo
             erEnabled = false
         }
-        if !canUsePhase && next.backend == .phase { next.backend = .hrtfHQ }
-        if !canUsePhase && (next.room == .rays || next.room == .calibrated) { next.room = .apple }
         next.ambientAngle = clamp(next.ambientAngle, 90, 165)
         next.midSend = clamp(next.midSend, 0, 1)
         next.sideSend = clamp(next.sideSend, 0, 1)
@@ -414,11 +492,10 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         sideDistanceFactor = clamp(sideDistanceFactor, 0.3, 3)
         centerGain = clamp(centerGain, 0, 2.5)
         sideGain = clamp(sideGain, 0, 3.0)
-        hfSoftenFcHz = clamp(hfSoftenFcHz, 500, 18000)
+        hfSoftenFcHz = clamp(hfSoftenFcHz, 1000, 18000)
         hfSoftenDb = clamp(hfSoftenDb, -18, 0)
         bassMonoHz = clamp(bassMonoHz, 40, 300)
-        sideMidCrossoverHz = clamp(sideMidCrossoverHz, max(500, bassMonoHz + 100), 8000)
-        hfSoftenFcHz = clamp(hfSoftenFcHz, max(1000, sideMidCrossoverHz + 500), 18000)
+        sideMidCrossoverHz = clamp(sideMidCrossoverHz, 500, 8000)
         sideLowGainDb = clamp(sideLowGainDb, -18, 6)
         sideMidGainDb = clamp(sideMidGainDb, -18, 6)
         sideUpperMidGainDb = clamp(sideUpperMidGainDb, -18, 6)
@@ -426,6 +503,11 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         naturalCrossfeedDb = clamp(naturalCrossfeedDb, -30, 0)
         naturalDelayMs = clamp(naturalDelayMs, 0, 1.2)
         naturalCutoffHz = clamp(naturalCutoffHz, 500, 8000)
+        if let legacy = legacyNaturalCrossfeed {
+            legacyNaturalCrossfeed = .init(gain: clamp(legacy.gain, -30, 0),
+                                         delay: clamp(legacy.delay, 0, 1.2),
+                                         cutoff: clamp(legacy.cutoff, 500, 8000))
+        }
         erLevelDb = clamp(erLevelDb, -40, 40)
         erToneFrequencyHz = clamp(erToneFrequencyHz, 200, 16000)
         erToneGainDb = clamp(erToneGainDb, -18, 12)
@@ -454,10 +536,10 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public func requiresPreparation(comparedTo old: SpatialSettings) -> Bool {
         if !enabled && !old.enabled { return false }
         if usesPhase && effectiveRoomEnabled && (erPreset != old.erPreset || earlyLevelDb != old.earlyLevelDb ||
-            lateLevelDb != old.lateLevelDb || sideReverbBlend != old.sideReverbBlend) { return true }
-        if layout.usesHeadTracking && (next.backend != old.next.backend || (!usesPhase && outputLimiter != old.outputLimiter) ||
+            next.lateEnabled != old.next.lateEnabled || lateLevelDb != old.lateLevelDb || sideReverbBlend != old.sideReverbBlend) { return true }
+        if layout.usesHeadTracking && (effectiveBackend != old.effectiveBackend || (!usesPhase && outputLimiter != old.outputLimiter) ||
             (layout == .adaptive && effectiveAmbient != old.effectiveAmbient) ||
-            (effectiveRoomEnabled && next.room != old.next.room) ||
+            (effectiveRoomEnabled && effectiveRoomEngine != old.effectiveRoomEngine) ||
             effectiveRoomEnabled != old.effectiveRoomEnabled ||
             (usesCalibratedRoom && (next.extraReflections != old.next.extraReflections ||
               next.staggeredReflections != old.next.staggeredReflections)) ||
@@ -480,6 +562,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public var sideSend = 1.0
     public var streaming = false
     public var separateTail = false
+    public var roomLateEnabled = true
     public var lateSendBudgetEnabled = false
     public var multiResolution = false
     public var confidenceProtection = false
@@ -625,7 +708,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         let ms = settings.layout == .msThree
         let cf = settings.layout.usesCrossfeed
         let tail = settings.usesCalibratedRoom && settings.next.lateEnabled
-        let room = settings.effectiveRoomEnabled && !settings.usesPhase && settings.next.room == .jacket
+        let room = settings.effectiveRoomEnabled && !settings.usesPhase && settings.effectiveRoomEngine == .jacket
         let adaptive = settings.layout == .adaptive
         let decomposing = adaptive && settings.adaptiveAmbientBlend > 0
         let enhanced = decomposing && settings.primaryAmbientAlgorithm == .enhanced
@@ -644,7 +727,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             centerGain: ms ? settings.centerGain : defaults.centerGain,
             sideGain: ms ? settings.sideGain : defaults.sideGain,
             hfSoftenEnabled: defaults.hfSoftenEnabled,
-            hfSoftenFcHz: ms ? settings.hfSoftenFcHz : defaults.hfSoftenFcHz,
+            hfSoftenFcHz: ms ? settings.effectiveSideHighCrossoverHz : defaults.hfSoftenFcHz,
             hfSoftenDb: defaults.hfSoftenDb,
             bassMonoEnabled: ms ? settings.bassMonoEnabled : defaults.bassMonoEnabled,
             bassMonoHz: ms ? settings.bassMonoHz : defaults.bassMonoHz,
@@ -653,9 +736,9 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             sideMidGainDb: ms ? settings.sideMidGainDb : defaults.sideMidGainDb,
             sideUpperMidGainDb: ms ? settings.sideUpperMidGainDb : defaults.sideUpperMidGainDb,
             sideHighGainDb: ms ? settings.sideHighGainDb : defaults.sideHighGainDb,
-            naturalCrossfeedDb: cf ? settings.naturalCrossfeedDb : defaults.naturalCrossfeedDb,
-            naturalDelayMs: cf ? settings.naturalDelayMs : defaults.naturalDelayMs,
-            naturalCutoffHz: cf ? settings.naturalCutoffHz : defaults.naturalCutoffHz,
+            naturalCrossfeedDb: cf ? settings.activeCrossfeedGain : defaults.naturalCrossfeedDb,
+            naturalDelayMs: cf ? settings.activeCrossfeedDelay : defaults.naturalDelayMs,
+            naturalCutoffHz: cf ? settings.activeCrossfeedCutoff : defaults.naturalCutoffHz,
             roomEnabled: room,
             roomPreset: (room || tail) ? settings.erPreset.canonical : defaults.erPreset,
             earlyDelayMs: room ? settings.earlyDelayMs : defaults.earlyDelayMs,
@@ -668,6 +751,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             sideReverbBlend: room ? settings.sideReverbBlend : defaults.sideReverbBlend
         )
         separateTail = tail
+        roomLateEnabled = !room || settings.next.lateEnabled
         lateSendBudgetEnabled = tail && settings.next.lateSendBudgetEnabled
         fdnEnabled = tail && settings.next.fdnEnabled
         multiResolution = model && settings.next.multiResolution

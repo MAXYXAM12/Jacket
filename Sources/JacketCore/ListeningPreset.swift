@@ -48,9 +48,19 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
         return p
     }
     public func exported() throws -> Data {
-        let encoder=JSONEncoder()
-        encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
-        return try encoder.encode(validated())
+        // Remove obsolete transport keys only after importing and migrating
+        // legacy presets. Current authoritative DSP values remain in the file.
+        let encoded = try JSONEncoder().encode(validated())
+        guard var root = try JSONSerialization.jsonObject(with: encoded) as? [String: Any],
+              var spatial = root["spatial"] as? [String: Any] else { return encoded }
+        for key in ["yawSign", "erLevelDb", "erToneEnabled", "erToneFrequencyHz", "erToneGainDb",
+                    "hfSoftenEnabled", "hfSoftenDb"] { spatial.removeValue(forKey: key) }
+        if var next = spatial["next"] as? [String: Any] {
+            next.removeValue(forKey: "mastering")
+            spatial["next"] = next
+        }
+        root["spatial"] = spatial
+        return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
     }
     public static func imported(_ data:Data, existing:[Self]) throws -> Self {
         guard data.count<=fileLimit else { throw LiveInputError("预设文件不能超过 128 KB。") }

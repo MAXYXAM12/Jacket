@@ -15,11 +15,12 @@ extension PreparedAudio {
             if s.layout.hasPointSources {
                 parts.append(String(format:"±%.0f°",s.layout == .speakerNatural ? 32 : s.sideAzimuthDeg))
             }
-            parts.append(fallback ? "PHASE → HRTF HQ 回退" :
-                (s.next.backend == .phase && !s.usesPhase ? "HRTF HQ" : s.next.backend.rawValue))
+            parts.append(fallback ? "PHASE → HRTF HQ 回退" : s.effectiveBackend.rawValue)
             if s.layout == .adaptive { parts.append(s.effectiveAmbient.rawValue) }
             if s.effectiveRoomEnabled {
-                parts.append(s.usesPhase ? (fallback ? "Apple Reverb" : "PHASE 房间") : s.next.room.rawValue)
+                let wet = s.hasArtificialRoomWetSignal
+                parts.append(wet ? (s.usesPhase ? (fallback ? "Apple Reverb" : "PHASE 房间") :
+                    s.effectiveRoomEngine.rawValue) : "房间已开启 · 无湿声发送")
             }
             if s.layout == .msThree { parts.append(String(format:"S ×%.2f",s.sideGain)) }
         }

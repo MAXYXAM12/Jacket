@@ -1166,7 +1166,7 @@ public final class AudioPlayer: ObservableObject {
         if preview { referenceSettings.enabled = false }
         let plan = PlaybackPlan(referenceSettings,peakProtection:protection,normalization:normalization)
         let spatialConfig = plan.spatial
-        let gate = plan.streaming ? StreamingDecodeGate(leadSeconds:12) : nil
+        let gate = plan.streaming && plan.canAppend ? StreamingDecodeGate(leadSeconds:12) : nil
         gate?.orient(to:resumeAt)
         streamingGate = gate
         let requestedHRIR = referenceHRIR
@@ -1190,6 +1190,7 @@ public final class AudioPlayer: ObservableObject {
                 self.preparationStage = name
             }
         },prefix:publish,streamingGate:gate)
+        work.offlineWindows = plan.streaming
         analysisTask = wantsMusic ? Task.detached(priority:.userInitiated) {
             let music = await AppleWorker.guidance(track.url)
             work.supply(music)
@@ -1231,12 +1232,13 @@ public final class AudioPlayer: ObservableObject {
                             settings:referenceSettings, protect:protection, cancelled:{ cancellation.isCancelled })
                         if case .brir = dataset { note += " · 实测 BRIR · 未叠加人工房间" }
                         else { note += " · 自定义 HRIR · 静态预渲染" }
+                        if referenceSettings.outputLimiter { note += " · 双耳 PCM 联动限幅" }
                         if matching != nil { note += " · HpTF 校正" }
                         else if headphone != nil { note += " · HpTF 采样率不匹配，已旁路" }
                     } catch AudioPipelineError.cancelled { throw AudioPipelineError.cancelled }
                     catch { note += " · 自定义双耳未启用（\(error.localizedDescription)），使用所选 Apple 后端" }
                 } else if requestedHRIR != nil && referenceSettings.enabled {
-                    note += " · 自定义 HRIR 需要干声双音箱、固定头位且关闭后级限幅"
+                    note += " · 自定义 HRIR 需要干声双音箱和固定头位"
                 }
                 let finished = result, completedNote = note
                 DispatchQueue.main.async {
@@ -2351,9 +2353,9 @@ public final class AudioPlayer: ObservableObject {
             parts.append("无 HRTF")
         } else {
             if s.layout.hasPointSources { parts.append(String(format: "±%.0f°", s.layout == .speakerNatural ? 32 : s.sideAzimuthDeg)) }
-            parts.append(s.next.backend.rawValue)
+            parts.append(s.effectiveBackend.rawValue)
             if s.layout == .adaptive { parts.append(s.effectiveAmbient.rawValue) }
-            if s.effectiveRoomEnabled { parts.append(s.usesPhase ? "PHASE 房间" : s.next.room.rawValue) }
+            if s.effectiveRoomEnabled { parts.append(s.usesPhase ? "PHASE 房间" : s.effectiveRoomEngine.rawValue) }
             if s.layout == .msThree { parts.append(String(format: "S ×%.2f", s.sideGain)) }
         }
         return parts.joined(separator: " · ")

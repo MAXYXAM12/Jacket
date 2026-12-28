@@ -3,8 +3,7 @@ import Foundation
 
 enum OfflineHRIRPlayback {
     static func supports(_ settings: SpatialSettings) -> Bool {
-        settings.enabled && settings.layout == .directStereo && !settings.effectiveRoomEnabled
-            && !settings.trackingEnabled && !settings.manualYawEnabled && !settings.outputLimiter
+        settings.customBinauralBlockers.isEmpty
     }
 
     static func render(_ audio: PreparedAudio, dataset: ReferenceBinauralDataset,
@@ -38,6 +37,7 @@ enum OfflineHRIRPlayback {
         var l = Array(repeating: 0.0, count: n), r = l
         var out = Array(repeating: l, count: 4)
         var peak = 0.0
+        var limiter = CustomBinauralLimiter(sampleRate: format.sampleRate)
         for start in stride(from: 0, to: lengthWithTail, by: n) {
             guard !cancelled() else { throw AudioPipelineError.cancelled }
             let length = min(n, lengthWithTail - start)
@@ -53,11 +53,12 @@ enum OfflineHRIRPlayback {
                 guard abs(a) <= Double(Float.greatestFiniteMagnitude),
                       abs(b) <= Double(Float.greatestFiniteMagnitude) else { throw AudioPipelineError.invalidSource }
                 peak = max(peak, max(abs(a), abs(b)))
-                destination[0][start + j] = Float(a)
-                destination[1][start + j] = Float(b)
+                let gain = settings.outputLimiter ? limiter.gain(forPeak: max(abs(a), abs(b))) : 1
+                destination[0][start + j] = Float(a * gain)
+                destination[1][start + j] = Float(b * gain)
             }
         }
-        if protect && peak > 1 {
+        if protect && !settings.outputLimiter && peak > 1 {
             let gain = Float(1 / peak)
             for i in 0..<lengthWithTail {
                 if i % 4096 == 0 && cancelled() { throw AudioPipelineError.cancelled }

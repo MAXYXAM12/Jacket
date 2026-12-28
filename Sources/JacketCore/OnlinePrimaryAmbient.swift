@@ -56,6 +56,37 @@ public final class OnlinePrimaryAmbient {
                      crossReal:alpha*a.crossReal+w*b.crossReal,crossImag:alpha*a.crossImag+w*b.crossImag)
     }
 
+    /// PCA uses the covariance eigengap; robust Wiener debiases the eigengap
+    /// before allocation. The covariance is updated from current/past hops,
+    /// unlike the symmetric offline estimators.
+    private func project(_ c: StereoCovariance, input v: SIMD4<Double>,
+                         classic: Bool, keep: Double) -> SIMD4<Double> {
+        let trace = c.trace
+        let cross = hypot(c.crossReal,c.crossImag)
+        let delta = min(trace,hypot(c.ll-c.rr,2*cross))
+        guard trace > 1e-20, delta > trace*1e-8 else { return keep*v }
+        let lambda2 = max(0,(trace-delta)*0.5)
+        let gain: Double
+        if classic {
+            gain = delta/trace
+        } else {
+            let imbalance = abs(c.ll-c.rr)/trace
+            let coherence = c.coherence
+            let coherent = coherence*coherence
+            let evidence = coherent+(1-coherent)*pow(imbalance,6)
+            let diagonal = imbalance*(1-config.primaryImbalanceConstraint*(1-evidence))
+            let contrast = min(1,hypot(diagonal,2*cross/trace))
+            let bias = 0.18-0.16*coherent
+            let debiased = max(0,(contrast-bias)/(1-bias))
+            gain = min(1,2*debiased/(1+debiased))
+        }
+        let scale = (1-keep)*gain/delta
+        let p = keep+scale*(c.ll-lambda2), q = keep+scale*(c.rr-lambda2)
+        let r = scale*c.crossReal, i = scale*c.crossImag
+        return SIMD4(p*v[0]+r*v[2]-i*v[3], p*v[1]+r*v[3]+i*v[2],
+                     q*v[2]+r*v[0]+i*v[1], q*v[3]+r*v[1]-i*v[0])
+    }
+
     /// Input lengths must be a positive multiple of hopSize. Output arrays
     /// have exactly the input length, including the initial delayed silence.
     public func process(left: [Float], right: [Float]) -> [[Float]]? {
@@ -83,34 +114,48 @@ public final class OnlinePrimaryAmbient {
                 let previous = fast[k].trace
                 slow[k]=ema(slow[k],frame,slowAlpha)
                 fast[k]=ema(fast[k],frame,fastAlpha)
-                let long=slow[k].normalized(), short=fast[k].normalized()
-                let locality = 0.65*smooth((short.contrast-0.72)/0.25)*smooth((short.contrast-long.contrast-0.10)/0.35)
-                let mixture=long.mixed(with:short,amount:locality)
-                // Only slowly learn an ambient shape from low directional
-                // evidence; retain a regularized isotropic prior by default.
-                if frame.trace > 1e-18 && slow[k].contrast < 0.7 {
-                    let weight=(1-learnAlpha)*config.primaryAmbientLearning*smooth((0.7-slow[k].contrast)/0.5)
-                    shapes[k]=shapes[k].mixed(with:long.normalized(trace:2).regularizedAmbient(),amount:weight).regularizedAmbient()
-                }
-                let filter=PrimaryAmbientCovarianceFilter(mixture:mixture,ambient:shapes[k],imagePreservation:config.primaryImagePreservation)
-                let hz=Double(k)*rate/Double(n)
-                let bass=config.primaryBassProtection*(1-smooth((hz-80)/140))
-                let onset=frame.trace > 1e-20 ? smooth((1-sqrt(max(0,previous)/frame.trace)-0.15)/0.65) : 0
-                let attack=config.primaryTransientProtection*onset
-                let center=config.stabilizeCenter ? max(mixture.centerWeight, frame.normalized().centerWeight) : 0
-                let keep=1-(1-bass)*(1-attack)*(1-center)
-                let effective=min(Double(snapshots),max(1,(1+slowAlpha)/(1-slowAlpha)/3.2))
-                let confidence=filter.foregroundConfidence(effectiveSamples:effective,strength:config.primaryStatisticalShrinkage)
-                let q=mixture.allocateSpatially(filter:filter,input:SIMD4(x,y,u,v),keep:keep,
-                    confidence:confidence,hz:hz,attack:attack,focus:config.effectiveFocus,amount:config.covarianceStrength)
-                var protected = SIMD4(q.0,q.1,q.2,q.3)
-                if config.confidenceProtection && hz > 90 && hz < 1050 {
-                    // The lower bin is current; the upper bin is one hop old.
-                    let proposed = PrimaryAmbientConfidence.residualSend(hz:hz,long:slow[k],short:fast[k],
-                        lower:fast[max(0,k-1)],upper:fast[min(n/2,k+1)],onset:attack,
-                        foregroundConfidence:confidence)
-                    let send = PrimaryAmbientConfidence.incrementalSend(proposed,kept:keep)
-                    protected = PrimaryAmbientConfidence.preserve(input:SIMD4(x,y,u,v),primary:protected,send:send)
+                let long=slow[k].normalized()
+                let protected: SIMD4<Double>
+                if config.primaryAmbientAlgorithm == .covarianceModel {
+                    let short=fast[k].normalized()
+                    let locality = 0.65*smooth((short.contrast-0.72)/0.25)*smooth((short.contrast-long.contrast-0.10)/0.35)
+                    let mixture=long.mixed(with:short,amount:locality)
+                    // Only slowly learn an ambient shape from low directional
+                    // evidence; retain a regularized isotropic prior by default.
+                    if frame.trace > 1e-18 && slow[k].contrast < 0.7 {
+                        let weight=(1-learnAlpha)*config.primaryAmbientLearning*smooth((0.7-slow[k].contrast)/0.5)
+                        shapes[k]=shapes[k].mixed(with:long.normalized(trace:2).regularizedAmbient(),amount:weight).regularizedAmbient()
+                    }
+                    let filter=PrimaryAmbientCovarianceFilter(mixture:mixture,ambient:shapes[k],imagePreservation:config.primaryImagePreservation)
+                    let hz=Double(k)*rate/Double(n)
+                    let bass=config.primaryBassProtection*(1-smooth((hz-80)/140))
+                    let onset=frame.trace > 1e-20 ? smooth((1-sqrt(max(0,previous)/frame.trace)-0.15)/0.65) : 0
+                    let attack=config.primaryTransientProtection*onset
+                    let center=config.stabilizeCenter ? max(mixture.centerWeight, frame.normalized().centerWeight) : 0
+                    let keep=1-(1-bass)*(1-attack)*(1-center)
+                    let effective=min(Double(snapshots),max(1,(1+slowAlpha)/(1-slowAlpha)/3.2))
+                    let confidence=filter.foregroundConfidence(effectiveSamples:effective,strength:config.primaryStatisticalShrinkage)
+                    let q=mixture.allocateSpatially(filter:filter,input:SIMD4(x,y,u,v),keep:keep,
+                        confidence:confidence,hz:hz,attack:attack,focus:config.effectiveFocus,amount:config.covarianceStrength)
+                    var candidate = SIMD4(q.0,q.1,q.2,q.3)
+                    if config.confidenceProtection && hz > 90 && hz < 1050 {
+                        // The lower bin is current; the upper bin is one hop old.
+                        let proposed = PrimaryAmbientConfidence.residualSend(hz:hz,long:slow[k],short:fast[k],
+                            lower:fast[max(0,k-1)],upper:fast[min(n/2,k+1)],onset:attack,
+                            foregroundConfidence:confidence)
+                        let send = PrimaryAmbientConfidence.incrementalSend(proposed,kept:keep)
+                        candidate = PrimaryAmbientConfidence.preserve(input:SIMD4(x,y,u,v),primary:candidate,send:send)
+                    }
+                    protected = candidate
+                } else {
+                    let center = config.stabilizeCenter ? long.centerWeight : 0
+                    let hz = Double(k)*rate/Double(n)
+                    let bass = config.primaryBassProtection*(1-smooth((hz-80)/140))
+                    let flux = frame.trace > 1e-20 ? max(0, 1-sqrt(max(0,previous)/frame.trace)) : 0
+                    let attack = config.primaryTransientProtection*smooth((flux-0.15)/0.65)
+                    let classic = config.primaryAmbientAlgorithm == .classic
+                    let keep = classic ? center : 1-(1-center)*(1-bass)*(1-attack)
+                    protected = project(long, input: SIMD4(x,y,u,v), classic: classic, keep: keep)
                 }
                 lr[k]=protected[0]; li[k]=protected[1]; rr[k]=protected[2]; ri[k]=protected[3]
                 if k==0 || k==n/2 { li[k]=0; ri[k]=0 }

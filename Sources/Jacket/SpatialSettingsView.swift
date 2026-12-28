@@ -103,7 +103,7 @@ struct SpatialSettingsView: View {
                     Toggle("空间音频",isOn:binding(\.enabled)).toggleStyle(.switch)
                     Spacer()
                     if draft.enabled {
-                        Picker("方案",selection:binding(\.layout)) {
+                        Picker("方案",selection: Binding(get: { draft.layout }, set: { value in edit { $0.selectLayout(value) } })) {
                             ForEach(activeModes) { mode in Text(mode.title).tag(mode) }
                         }.labelsHidden().frame(maxWidth:230)
                     }
@@ -314,18 +314,26 @@ struct SpatialSettingsView: View {
 
     private var engineSection: some View {
         Section {
-            Picker("空间渲染器", selection: binding(\.next.backend)) {
+            Picker("空间渲染器", selection: Binding(get: { draft.effectiveBackend }, set: { value in edit { $0.next.backend = value } })) {
                 Text("HRTF HQ").tag(SpatialBackend.hrtfHQ)
                 Text("Apple Auto").tag(SpatialBackend.automatic)
                 if draft.canUsePhase { Text("PHASE · 实验").tag(SpatialBackend.phase) }
             }
             .pickerStyle(.segmented)
+            if draft.effectiveBackend != draft.next.backend {
+                Text("当前布局不支持 PHASE，使用 HRTF HQ；返回兼容布局会恢复保存的选择。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if draft.usesPhase {
-                Text("PHASE 使用系统默认输出与独立播放时钟。建议先降低音量。当前后端强制使用点声源，无法保证设备采样率和独占输出。").font(.caption).foregroundStyle(JacketTheme.accentWarm)
+                Text("PHASE 使用系统默认输出与独立播放时钟。建议先降低音量。当前后端强制使用点声源，不使用 Apple Peak Limiter，也不遵循 Jacket 选择的输出设备、采样率和独占设置。").font(.caption).foregroundStyle(JacketTheme.accentWarm)
             }
             DisclosureGroup("自定义 HRIR / BRIR / HpTF · 实验") {
                 if let name = player.referenceHRIRName {
                     LabeledContent("本次会话的双耳数据", value: name)
+                    if !draft.customBinauralBlockers.isEmpty {
+                        Text("自定义双耳渲染不会启用：" + draft.customBinauralBlockers.joined(separator: "；"))
+                            .font(.caption).foregroundStyle(JacketTheme.accentWarm)
+                    }
                     Button("清除并返回 Apple 后端") { player.clearReferenceHRIR() }
                 }
                 Button("导入 SOFA 桥接或双音箱 BRIR JSON…") {
@@ -435,11 +443,9 @@ struct SpatialSettingsView: View {
             }
             }
             if !draft.usesPhase {
-                Toggle("双耳渲染后使用 Apple Peak Limiter",isOn:binding(\.outputLimiter))
-                    .disabled(!AppleCapabilities.limiter && !draft.outputLimiter)
-                Text(AppleCapabilities.limiter
-                    ? "位于空间渲染器之后。可能改变大动态峰值，无法保证指定的真峰值上限。"
-                    : "当前环境没有可用的 Apple Peak Limiter。")
+                Toggle("双耳渲染后启用限幅", isOn: binding(\.outputLimiter))
+                    .disabled(!AppleCapabilities.limiter && player.referenceHRIRName == nil && !draft.outputLimiter)
+                Text("Apple 渲染使用 Apple Peak Limiter；自定义 HRIR / BRIR 使用左右联动采样峰值限幅。不保证真峰值上限。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Text("采样率转换器和升频倍率统一在「升频与滤波」中设置。").font(.caption).foregroundStyle(.secondary)
@@ -468,7 +474,7 @@ struct SpatialSettingsView: View {
                 numberRow("中低频扩散","120–500 Hz 优先，120 Hz 以下渐进保护",\.next.diffusionLowMid)
                 Slider(value:binding(\.next.diffusionLowMid),in:0...1)
                 if draft.next.diffusionAdaptive {
-                    numberRow("瞬态保护","在鼓点和拨弦的起音处减少扩散",\.next.diffusionTransient)
+                    numberRow("环境扩散瞬态保护","在鼓点和拨弦的起音处减少扩散",\.next.diffusionTransient)
                     Slider(value:binding(\.next.diffusionTransient),in:0...1)
                 }
                 Text("分频后按左右共享的能量与相关性调节侧后方向。关闭自适应可比较固定扩散，旧四向扩散仍可选择。").font(.caption).foregroundStyle(.secondary)
@@ -491,15 +497,21 @@ struct SpatialSettingsView: View {
 
     @ViewBuilder
     private var independentCenterControls: some View {
-        Toggle("五方向主声（实验）",isOn:binding(\.next.fiveDirections))
-            .disabled(draft.usesPhase && !draft.next.fiveDirections)
+        if draft.usesPhase {
+            LabeledContent("五方向主声", value: "未生效 · PHASE 使用前方双音箱")
+        } else {
+            Toggle("五方向主声（实验）",isOn:binding(\.next.fiveDirections))
+        }
         if draft.usesFiveDirections {
             Text("按前方声像连续分配至中央、半角和外侧音箱。替代独立中置，仅用于本地播放和导出。")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        let supported = draft.next.nmfEnabled && !draft.usesPhase && !draft.usesFiveDirections
-        Toggle("独立中置 L/C/R（实验）", isOn: binding(\.next.independentCenter))
-            .disabled(draft.usesFiveDirections || (!supported && !draft.next.independentCenter))
+        let supported = draft.next.nmfEnabled && !draft.usesPhase && !draft.usesFiveDirections && draft.adaptiveAmbientBlend > 0
+        if supported {
+            Toggle("独立中置 L/C/R（实验）", isOn: binding(\.next.independentCenter))
+        } else {
+            LabeledContent("独立中置 L/C/R", value: draft.usesFiveDirections ? "由五方向主声替代" : "未生效")
+        }
         if supported && draft.next.independentCenter {
             HStack {
                 Text("中置分配")
@@ -509,7 +521,7 @@ struct SpatialSettingsView: View {
             Text("把稳定的居中成分移至正前方。0% 恢复双音箱。中置可能包含多种乐器。")
                 .font(.caption).foregroundStyle(.secondary)
         } else if !supported && !draft.usesFiveDirections {
-            Text("独立中置需要 NMF / EM 和 HRTF HQ 或 Auto。当前使用前方双音箱。")
+            Text("独立中置需要启用 P/A 发送、NMF / EM 和兼容的渲染器。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -539,7 +551,12 @@ struct SpatialSettingsView: View {
                                isOn:binding(\.next.directionalSendCovarianceEnabled))
                             .help("将协方差约束移至实际四向发送，保留前方主声；不会叠加原始残余协方差处理。")
                     }
-                    numberRow("目标协方差","降低环境残余的声道相关性。0 关闭，声像保真为 1 时停用。",\.next.covarianceStrength)
+                    let effective = SpatialPrepConfig(settings: draft)
+                    let sendStage = draft.effectiveAmbient == .multiband && draft.next.directionalSendCovarianceEnabled
+                    numberRow("目标协方差", "仅在一个环节生效，不重复去相关。", \.next.covarianceStrength)
+                    LabeledContent(sendStage ? "分频发送级实际值" : "环境残余级实际值",
+                                   value: (sendStage ? effective.directionalSendCovariance : effective.covarianceStrength)
+                                       .formatted(.number.precision(.fractionLength(3))))
                     Slider(value:binding(\.next.covarianceStrength),in:0...1,step:0.05)
                         .disabled(draft.primaryImagePreservation >= 1)
                     Toggle("NMF / EM 空间精修", isOn: binding(\.next.nmfEnabled))
@@ -551,11 +568,12 @@ struct SpatialSettingsView: View {
                     }
                     Text("NMF 与 WPE 可独立启用。关闭两项保留基础 P/A。外部实时输入会跳过两项精修。")
                         .font(.caption).foregroundStyle(.secondary)
-                    Toggle("流式分块分析（实验）",isOn:binding(\.streamingAnalysis))
-                        .disabled(draft.usesPhase || player.peakProtection || player.normalizationEnabled)
-                    if draft.usesPhase || player.peakProtection || player.normalizationEnabled {
-                        Text("流式分析需要 HRTF HQ 或 Auto，并关闭整曲静态余量和响度归一化。").font(.caption).foregroundStyle(.secondary)
-                    } else if draft.streamingAnalysis {
+                    if let reason = plan.streamingBlockReason {
+                        LabeledContent("流式分块分析", value: "不可用 · " + reason)
+                    } else {
+                        Toggle("流式分块分析（实验）",isOn:binding(\.streamingAnalysis))
+                    }
+                    if plan.streaming {
                         Text("边解码边分解，保留完整播放缓冲。局部统计会影响声场。乐器辅助开启时首批等待活动曲线确定。").font(.caption).foregroundStyle(.secondary)
                     }
                     if draft.next.refine && !plan.streaming {
@@ -582,6 +600,8 @@ struct SpatialSettingsView: View {
                     Slider(value: binding(\.primaryAmbientLearning), in: 0...1)
                     numberRow("声像保真", "0 = 完整矩阵 Wiener；1 = 左右使用共同掩膜，保持每个时频单元的声道比例与相位差。", \.primaryImagePreservation, digits: 2)
                     Slider(value: binding(\.primaryImagePreservation), in: 0...1)
+                    LabeledContent("方向聚焦实际值", value: SpatialPrepConfig(settings: draft).effectiveFocus
+                        .formatted(.number.precision(.fractionLength(3))))
                     numberRow("方向聚焦", "0 关闭。将主方向以外的部分声音送入环境声，起音和深低频受保护。声像保真为 1 时停用。", \.directionalFocus, digits: 2)
                     Slider(value: binding(\.directionalFocus), in: 0...1)
                         .disabled(draft.primaryImagePreservation >= 1)
@@ -589,7 +609,7 @@ struct SpatialSettingsView: View {
                     Slider(value: binding(\.primaryStatisticalShrinkage), in: 0...1)
                 }
                 if draft.primaryAmbientAlgorithm != .classic {
-                    numberRow("瞬态保留", "保护检测到的起音，减少鼓点和辅音被误分到环境床。", \.primaryTransientProtection, digits: 2)
+                    numberRow("主声瞬态保留", "保护检测到的起音，减少鼓点和辅音被误分到环境床。", \.primaryTransientProtection, digits: 2)
                     Slider(value: binding(\.primaryTransientProtection), in: 0...1)
                     numberRow("低频保留", "将 80 Hz 以下部分估计残余保留在前方，至 220 Hz 平滑退出；不强制单声道。", \.primaryBassProtection, digits: 2)
                     Slider(value: binding(\.primaryBassProtection), in: 0...1)
@@ -602,9 +622,9 @@ struct SpatialSettingsView: View {
 
     private var crossfeedSection: some View {
         Section {
-            numberRow("交叉馈送电平", "较低电平意味着更轻微的处理，推荐先从 −12 dB 试听。", \.naturalCrossfeedDb, unit: "dB", digits: 1)
-            numberRow("对侧延迟", "模拟额外传播时间", \.naturalDelayMs, unit: "ms", digits: 2)
-            numberRow("低通截止频率", "控制参与交叉馈送的频率范围", \.naturalCutoffHz, unit: "Hz", digits: 0)
+            numberRow("交叉馈送电平", "较低电平意味着更轻微的处理，推荐先从 −12 dB 试听。", \.activeCrossfeedGain, unit: "dB", digits: 1)
+            numberRow("对侧延迟", "模拟额外传播时间", \.activeCrossfeedDelay, unit: "ms", digits: 2)
+            numberRow("低通截止频率", "控制参与交叉馈送的频率范围", \.activeCrossfeedCutoff, unit: "Hz", digits: 0)
         } header: {
             Label("Crossfeed", systemImage: "hifispeaker.2")
         } footer: {
@@ -621,6 +641,10 @@ struct SpatialSettingsView: View {
             } else {
                 numberRow("单侧方位角", "从正前方量起；30° 表示左右音箱夹角 60°", \.sideAzimuthDeg, unit: "°", digits: 0, live: true)
                 Slider(value: binding(\.sideAzimuthDeg, live: true), in: 0...90, step: 1)
+            }
+            if player.referenceHRIRName != nil && draft.customBinauralBlockers.isEmpty {
+                Text("自定义 HRIR / BRIR 生效时只使用方位角；半径、仰角和距离衰减仍保留给 Apple 渲染。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             numberRow("声源基准半径", "几何距离与衰减相互关联", \.speakerRadiusMeters, unit: "m", live: true)
             if draft.layout == .msThree {
@@ -656,7 +680,11 @@ struct SpatialSettingsView: View {
             numberRow("高频 Side 增益", "仅应用一次，默认 −8 dB", \.sideHighGainDb, unit: "dB", digits: 1)
             DisclosureGroup("调整其余分频点", isExpanded: $showBands) {
                 numberRow("低中频 / 高中频分界", nil, \.sideMidCrossoverHz, unit: "Hz", digits: 0)
-                numberRow("高中频 / 高频分界", nil, \.hfSoftenFcHz, unit: "Hz", digits: 0)
+                numberRow("高中频 / 高频分界", "至少比上一级高 500 Hz；临时限制不会改写保存值。", \.hfSoftenFcHz, unit: "Hz", digits: 0)
+                if draft.effectiveSideHighCrossoverHz != draft.hfSoftenFcHz {
+                    LabeledContent("高中频 / 高频实际分界",
+                                   value: draft.effectiveSideHighCrossoverHz.formatted(.number.precision(.fractionLength(0))) + " Hz")
+                }
             }
         } header: {
             Label("M/S 频段控制", systemImage: "slider.horizontal.3")
@@ -679,7 +707,7 @@ struct SpatialSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         EarlyReflectionPreview(settings:draft)
-        Toggle("独立晚混响",isOn:binding(\.next.lateEnabled))
+        
         if draft.next.lateEnabled {
             Toggle("八向 FDN 晚混响",isOn:binding(\.next.fdnEnabled))
             Toggle("中低频晚混响避让（实验）",isOn:binding(\.next.lateSendBudgetEnabled))
@@ -697,17 +725,13 @@ struct SpatialSettingsView: View {
 
     private var roomSection: some View {
         Section {
-            if draft.layout == .adaptive {
-                Toggle("为前方声源添加房间", isOn: binding(\.next.adaptiveRoom))
-            } else {
-                Toggle("添加房间反射与混响", isOn: binding(\.erEnabled))
-            }
+            Toggle("启用房间声学", isOn: binding(\.roomEnabledAcrossLayouts))
             if draft.layout == .directStereo {
-                LabeledContent("虚拟音箱场景", value: draft.erEnabled ? "Room · 含房间" : "Monitor · 干声")
+                LabeledContent("虚拟音箱场景", value: draft.effectiveRoomEnabled ? "Room · 含房间" : "Monitor · 干声")
             }
             if draft.effectiveRoomEnabled {
                 if !draft.usesPhase {
-                    Picker("房间引擎",selection:binding(\.next.room)) {
+                    Picker("房间引擎",selection: Binding(get: { draft.effectiveRoomEngine }, set: { value in edit { $0.next.room = value } })) {
                         Text("Jacket · 早期反射与晚混响").tag(RoomEngine.jacket)
                         Text("Apple Reverb").tag(RoomEngine.apple)
                         if draft.canUsePhase {
@@ -717,39 +741,52 @@ struct SpatialSettingsView: View {
                     }
                 }
 
+                if !draft.usesPhase && draft.effectiveRoomEngine != draft.next.room {
+                    Text("当前布局不支持所选镜像房间，使用 Apple Reverb；返回兼容布局会恢复保存的选择。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if draft.usesPhase {
                     Text("PHASE 使用自己的房间。要选 Jacket，请在「渲染」切换至 Apple Auto 或 HRTF HQ。").font(.callout).foregroundStyle(.secondary)
                 } else if draft.layout == .adaptive {
                     Text("仅处理前方主声。分解出的环境声仍按「声场」中的设置独立发送。").font(.callout).foregroundStyle(.secondary)
                 }
-                Picker("房间尺度", selection: binding(\.erPreset)) {
+                Picker(draft.usesPhase || draft.effectiveRoomEngine == .apple || draft.effectiveRoomEngine == .rays ? "房间预设" : "房间尺度", selection: binding(\.erPreset)) {
                     ForEach(SpatialReverbPreset.selectableScales) { preset in
                         Text(preset.title).tag(preset)
                     }
                 }
                 .pickerStyle(.menu)
                 if draft.layout == .msThree {
-                    numberRow("Mid 房间发送量", "0 = 只有干声", \.centerReverbBlend)
+                    numberRow("Mid 房间发送量", "0 = Mid 不发送湿声；不影响 Side", \.centerReverbBlend)
                 }
+                Toggle("启用晚混响", isOn: binding(\.next.lateEnabled))
                 if draft.usesCalibratedRoom {
                     calibratedControls
                 } else {
-                numberRow(draft.layout == .msThree ? "Side 房间发送量" : "房间发送量", "0 = 无附加房间声；1 = 最大输入发送", \.sideReverbBlend)
-                if draft.usesPhase || draft.next.room != .apple {
+                numberRow(draft.layout == .msThree ? "Side 房间发送量" : "房间发送量", draft.layout == .msThree ? "0 = Side 不发送湿声；不影响 Mid" : "0 = 无房间湿声；1 = 最大发送", \.sideReverbBlend)
+                if draft.usesPhase || draft.effectiveRoomEngine != .apple {
                     numberRow("早期反射电平", nil, \.earlyLevelDb, unit: "dB", digits: 1)
                 }
-                numberRow("混响电平", nil, \.lateLevelDb, unit: "dB", digits: 1)
+                if !draft.hasRoomSend {
+                    Text("房间已启用，但当前输入发送量为 0，实际没有湿声。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if draft.next.lateEnabled { numberRow("晚混响电平", nil, \.lateLevelDb, unit: "dB", digits: 1) }
                 if SpatialPrepConfig(settings: draft).roomEnabled {
-                    numberRow("基础 RT60", "房间尺度会乘到此参数上", \.lateRt60Seconds, unit: "s", digits: 2)
-                    LabeledContent("尺度换算后 RT60（设计值）",
-                                   value: (draft.lateRt60Seconds * draft.erPreset.roomScale).formatted(.number.precision(.fractionLength(2))) + " s")
+                    if draft.usesLateRoomStage {
+                        numberRow("基础 RT60", "房间尺度会乘到此参数上", \.lateRt60Seconds, unit: "s", digits: 2)
+                        LabeledContent("尺度换算后 RT60（设计值）",
+                                       value: (draft.lateRt60Seconds * draft.erPreset.roomScale).formatted(.number.precision(.fractionLength(2))) + " s")
+                    }
                     DisclosureGroup("高级反射与混响", isExpanded: $showRoomDetails) {
                         numberRow("基础首组反射延迟", "实际延迟随房间尺度改变", \.earlyDelayMs, unit: "ms", digits: 1)
-                        numberRow("晚混响高频阻尼", nil, \.lateDampingHz, unit: "Hz", digits: 0)
-                        numberRow("瞬态保护", "0 = 关闭；1 = 最大抑制起音时的湿声发送", \.transientProtection)
+                        if draft.usesLateRoomStage {
+                            numberRow("晚混响高频阻尼", nil, \.lateDampingHz, unit: "Hz", digits: 0)
+                        }
+                        numberRow("房间发送瞬态保护", "0 = 关闭；1 = 最大抑制起音时的湿声发送", \.transientProtection)
                     }
                     EarlyReflectionPreview(settings: draft)
-                    RoomDecayPreview(settings: draft)
+                    if draft.usesLateRoomStage { RoomDecayPreview(settings: draft) }
                 } else {
                     if draft.usesRays {
                         EarlyReflectionPreview(settings: draft)
@@ -853,7 +890,7 @@ struct SpatialSettingsView: View {
                 numberRow("偏航灵敏度", nil, \.sensitivity, unit: "×", live: true)
                 DisclosureGroup("高级追踪参数", isExpanded: $showTrackingDetails) {
                     numberRow("最大偏航角", nil, \.maxYawDeg, unit: "°", digits: 0, live: true)
-                    numberRow("Listener 响应系数", "60 Hz 等效：0 = 冻结，1 = 不额外平滑", \.smoothing, live: true)
+                    numberRow("渲染器跟随速度", "60 Hz 等效：0 冻结；1 不额外平滑。传感器滤波仍保留。", \.smoothing, live: true)
                     Picker("Yaw 方向覆盖",selection:Binding<Double>(
                         get:{ draft.next.yawOverride(for:draft.trackerSource) ?? 0 },
                         set:{ value in edit(live:true) { settings in

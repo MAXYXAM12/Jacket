@@ -1040,7 +1040,7 @@ if CommandLine.arguments.contains("--benchmark-14") {
     do { try benchmarkSpatial14(); exit(0) } catch { print("FAIL",error); exit(1) }
 }
 if CommandLine.arguments.contains("--pa-ablation") {
-    do { try checkSpatialQuickControls(); try checkPrimaryAmbientAblation(); exit(0) } catch { print("FAIL", error); exit(1) }
+    do { try checkSpatialQuickControls(); try checkRoomPreferenceMigration(); try checkPrimaryAmbientAblation(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
 if CommandLine.arguments.contains("--spatial-14") {
     do { try checkSpatial14(); exit(0) } catch { print("FAIL",error); exit(1) }
