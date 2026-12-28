@@ -633,7 +633,9 @@ struct BasicSettingsView: View {
             }
 
             HStack {
-                Text("峰值目标（估算）")
+                let customLimiter = player.customRendererLabel(for:player.spatialSettings) != nil && player.spatialSettings.outputLimiter
+                let staticProtection = player.peakProtection || player.normalizationEnabled
+                Text(staticProtection ? "峰值目标（估算真峰值）" : "峰值目标（采样峰值）")
                 Spacer()
                 TextField(
                     "天花板",
@@ -645,8 +647,8 @@ struct BasicSettingsView: View {
                 )
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 62)
-                .disabled(!player.peakProtection && !player.normalizationEnabled && !(player.referenceHRIRName != nil && player.spatialSettings.outputLimiter))
-                Text("dBTP")
+                .disabled(!staticProtection && !customLimiter)
+                Text(staticProtection ? "dBTP" : "dBFS")
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
             }
@@ -670,7 +672,7 @@ struct BasicSettingsView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(JacketTheme.secondaryText)
             }
-            Text("「峰值目标」用于整曲峰值余量和整曲响度衰减的干声测量，合并为一次向下静态衰减。分块分析仍可使用；开启整曲峰值余量时等待整曲空间峰值检查，只有响度衰减时可先测量再渐进起播。Apple 渲染后的峰值仍可能超过目标，其 Peak Limiter 使用自身默认阈值。自定义 HRIR / BRIR 使用此目标进行卷积后估算真峰值保护及可选联动采样峰值限幅。参数随下次载入或点击应用生效。")
+            Text("普通路径的「峰值目标」用于干声及空间声源余量；自定义双耳路径的峰值上限只在实际卷积后检查，前级仅保留所选响度衰减。分块分析仍可使用；开启整曲峰值余量时等待整曲空间峰值检查，只有响度衰减时可先测量再渐进起播。Apple 渲染后的峰值仍可能超过目标，其 Peak Limiter 使用自身默认阈值。自定义 HRIR / BRIR 使用此目标进行卷积后估算真峰值保护及可选联动采样峰值限幅。参数随下次载入或点击应用生效。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

@@ -781,7 +781,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         understand = decomposing && settings.next.understand
         ambient = adaptive ? settings.effectiveAmbient : .bed
         if ambient == .multiband {
-            if model && settings.next.directionalSendCovarianceEnabled && settings.next.diffusionAmount > 0 {
+            if settings.usesDirectionalSendCovariance {
                 directionalSendCovariance = covarianceStrength
                 covarianceStrength = 0 // Do not decorrelate twice in this experiment.
             }

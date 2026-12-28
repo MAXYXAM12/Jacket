@@ -11,6 +11,12 @@ public enum FrontLayout: String, CaseIterable, Sendable {
 public extension SpatialSettings {
     var hasPA: Bool { enabled && layout == .adaptive && adaptiveAmbientBlend > 0 }
     var hasModel: Bool { hasPA && primaryAmbientAlgorithm == .covarianceModel }
+    var canUseDirectionalSendCovariance: Bool {
+        hasModel && effectiveAmbient == .multiband && next.diffusionAmount > 0 && primaryImagePreservation < 1
+    }
+    var usesDirectionalSendCovariance: Bool {
+        canUseDirectionalSendCovariance && next.directionalSendCovarianceEnabled
+    }
     var frontLayout: FrontLayout {
         usesFiveDirections ? .five : usesIndependentCenter ? .center : .pair
     }
@@ -31,14 +37,18 @@ public extension SpatialSettings {
         if layout == .msThree || usesIndependentCenter { return [-a,a,0] }
         return [-a,a]
     }
+    /// Index order of the actual mono ambient routes; independent of UI activity.
+    func ambientPointAzimuth(_ index: Int) -> Double {
+        (index % 2 == 0 ? -1 : 1) * (index < 2 ? next.ambientAngle : 65)
+    }
     var ambientAzimuths: [Double] {
         guard hasPA && (next.midSend > 0 || next.sideSend > 0) else { return [] }
-        let pair = [-next.ambientAngle,next.ambientAngle]
+        let pair = (0..<2).map(ambientPointAzimuth)
         switch effectiveAmbient {
         case .bed,.quad: return []
         case .points: return pair
-        case .diffuse: return pair + [-65,65]
-        case .multiband: return next.diffusionAmount > 0 ? pair + [-65,65] : pair
+        case .diffuse: return (0..<4).map(ambientPointAzimuth)
+        case .multiband: return next.diffusionAmount > 0 ? (0..<4).map(ambientPointAzimuth) : pair
         }
     }
     var roomLabel: String {

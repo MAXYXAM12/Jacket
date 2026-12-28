@@ -79,6 +79,26 @@ import Foundation
         try expect(protected.usedCustomRenderer && protected.frames == hot.frames &&
             protected.samplePeak <= Float(pow(10,db/20)) + 0.00001,"custom BRIR static protection respects ceiling")
     }
+    // A quiet convolution of a hot dry source must not receive an unnecessary
+    // dry peak cut. Use a stringent ceiling below the source's peak.
+    let attenuated = try ReferenceBinauralDataset.read(Data(#"{"format":"jacket-stereo-brir-1","sampleRate":48000,"license":"synthetic","leftSpeakerToLeft":[0.1,0],"leftSpeakerToRight":[0.05,0],"rightSpeakerToLeft":[0.05,0],"rightSpeakerToRight":[0.1,0]}"#.utf8))
+    // Use a floating-point source above the configurable ceiling.
+    let hotSource = directory.appendingPathComponent("hot-source.caf")
+    let hotBuffer = try require(AVAudioPCMBuffer(pcmFormat:format,frameCapacity:count),"hot source")
+    hotBuffer.frameLength = count
+    let h = try require(hotBuffer.floatChannelData,"hot source planes")
+    h[0].update(repeating:0,count:Int(count)); h[1].update(repeating:0,count:Int(count)); h[0][512] = 1.5
+    do {
+        let hotFile = try AVAudioFile(forWriting:hotSource,settings:format.settings,commonFormat:.pcmFormatFloat32,interleaved:false)
+        try hotFile.write(from:hotBuffer)
+    }
+    let unprotected = try await SpatialWAVExport.prepare(hotSource,settings:.init(spatial:s,reference:attenuated))
+    let protectedQuiet = try await SpatialWAVExport.prepare(hotSource,settings:.init(spatial:s,protection:true,ceilingDb:-6,reference:attenuated))
+    try expect(abs(unprotected.binauralPostProcessing!.analysis.samplePeakDb - protectedQuiet.binauralPostProcessing!.analysis.samplePeakDb) < 0.001 &&
+        abs(protectedQuiet.analysis.gainAppliedDb) < 0.001 &&
+        abs(protectedQuiet.binauralPostProcessing!.staticGainDb) < 0.001,
+        "quiet BRIR must not receive dry peak attenuation or be boosted")
+    print("PASS quiet custom BRIR avoids duplicate dry peak attenuation")
     s.outputLimiter = true
     let both = try await SpatialWAVExport.write(source:source,to:directory.appendingPathComponent("both.wav"),
         settings:.init(spatial:s,protection:true,ceilingDb:-4,reference:elevated))

@@ -148,9 +148,9 @@ struct EarlyReflectionPreview: View {
         let floor = min(-65, (taps.map(\.gainDb).min() ?? -65) - 5)
         VStack(alignment: .leading, spacing: 6) {
             Picker("反射声源", selection: Binding(get: { side }, set: { channel = $0 })) {
-                Text(settings.layout == .msThree ? "Mid" : "左声源").tag(0)
+                Text(settings.layout == .msThree && !settings.usesRays ? "Mid · 中置" : "左声源").tag(0)
                 if hasCenter { Text("中置").tag(2) }
-                Text(settings.layout == .msThree ? "Side" : "右声源").tag(1)
+                Text(settings.layout == .msThree && !settings.usesRays ? "Side · 两侧" : "右声源").tag(1)
             }.pickerStyle(.segmented)
             if taps.isEmpty {
                 Text("该声源发送量为零，无早期反射。").font(.caption).foregroundStyle(.secondary)

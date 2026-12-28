@@ -144,6 +144,7 @@ public enum AudioPipeline {
         ceilingDb: Double,
         normalizationEnabled: Bool = false,
         targetLufs: Double = -14,
+        deferPeakCeiling: Bool = false,
         spatial: SpatialPrepConfig? = nil,
         appleMastering: Bool = false,
         converter: SRCMode? = nil,
@@ -226,7 +227,7 @@ public enum AudioPipeline {
             }
             if normalizationEnabled, analysis.loudnessLufs.isFinite {
                 let loudnessGain = targetLufs - analysis.loudnessLufs
-                let ceilingHeadroom = ceilingDb - analysis.truePeakDb
+                let ceilingHeadroom = deferPeakCeiling ? 0 : ceilingDb - analysis.truePeakDb
                 gainDb = min(gainDb, loudnessGain, ceilingHeadroom)
             }
             if abs(gainDb) < 0.0001 { gainDb = 0 }

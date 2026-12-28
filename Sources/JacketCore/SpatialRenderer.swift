@@ -295,9 +295,8 @@ public final class SpatialRenderer {
             node.position=AVAudio3DPoint(x:sin(angle)*r*sqrt(1-h*h),y:h*r,z:-cos(angle)*r*sqrt(1-h*h))
         }
         for (i,node) in ambientNodes.enumerated() {
-            let degrees = i < 2 ? s.next.ambientAngle : 65.0
-            let angle = Float(degrees) * .pi/180
-            node.position = AVAudio3DPoint(x:(i%2 == 0 ? -1:1)*sin(angle)*sR,y:sY,z:-cos(angle)*sR)
+            let angle = Float(s.ambientPointAzimuth(i)) * .pi/180
+            node.position = AVAudio3DPoint(x:sin(angle)*sR,y:sY,z:-cos(angle)*sR)
         }
         for ray in rays {
             let v = ray.path.direction * (ray.mixer == nil ? s.distanceReferenceMeters : DirectionalRoom.directRadius(s))

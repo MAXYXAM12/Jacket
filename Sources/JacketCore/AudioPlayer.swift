@@ -315,6 +315,12 @@ public final class AudioPlayer: ObservableObject {
     private var lastPosePitch: Double = 0
     private var lastPoseRoll: Double = 0
     private var trackerRequestToken = 0
+    private struct TrackerRequest: Equatable {
+        let configuration: HeadTrackingConfiguration
+        let trackReady: Bool
+        let cameraAuthorization: AVAuthorizationStatus?
+    }
+    private var lastTrackerRequest: TrackerRequest?
     private var cameraPermissionRequestInFlight = false
     private let volumeMonitor = HardwareVolumeMonitor()
     /// True while `volume` is being driven by the device itself (or by a
@@ -1216,10 +1222,13 @@ public final class AudioPlayer: ObservableObject {
         streamingGate = gate
         let requestedHRIR = referenceHRIR
         let headphone = referenceHeadphone
-        let customHRIR = OfflineHRIRPlayback.supports(referenceSettings) ? requestedHRIR : nil
+        let customHRIR = requestedHRIR.flatMap { dataset in
+            OfflineHRIRPlayback.blockers(settings:referenceSettings,outputSampleRate:targetRate,
+                datasetSampleRate:dataset.sampleRate).isEmpty && track.duration <= 600 ? dataset : nil
+        }
         // 空间模式必须走带空间预处理的 prepare；直通快路径只留给纯立体声。
         let direct = preview || (usesDirectFloatPath && spatialConfig == nil && abs(targetRate - track.sampleRate) < 1)
-        configureTrackers()
+        configureTrackers(force:true)
         rendererNote = ""
         guidanceStatus = spatialConfig?.understand == true ? "正在分析乐器活动与响度…" : ""
         let wantsMusic = spatialConfig?.understand == true
@@ -1244,7 +1253,7 @@ public final class AudioPlayer: ObservableObject {
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             guard !cancellation.isCancelled else { return }
             do {
-                func prepare(_ spatialConfig: SpatialPrepConfig?, converter: SRCMode) throws -> PreparedAudio {
+                func prepare(_ spatialConfig: SpatialPrepConfig?, converter: SRCMode, custom: Bool) throws -> PreparedAudio {
                     direct
                     ? try AudioPipeline.prepareDirect(url: track.url, isCancelled: { cancellation.isCancelled })
                     : try AudioPipeline.prepare(
@@ -1252,24 +1261,27 @@ public final class AudioPlayer: ObservableObject {
                         targetSampleRate: targetRate,
                         filter: filter,
                         designSpec: spec,
-                        peakProtection: protection,
+                        peakProtection: protection && !custom,
                         ceilingDb: ceiling,
                         normalizationEnabled: normalization,
                         targetLufs: loudnessTarget,
-                        spatial: spatialConfig, converter: converter, work: work,
+                        deferPeakCeiling: custom,
+                        spatial: custom ? nil : spatialConfig, converter: converter, work: work,
                         isCancelled: { cancellation.isCancelled }
                     )
                 }
                 var result: PreparedAudio
                 var note: String
+                var completedConverter = mode
                 do {
-                    result = try prepare(spatialConfig, converter:mode)
+                    result = try prepare(spatialConfig, converter:mode, custom:customHRIR != nil)
                     note = useApple && abs(targetRate - result.sourceSampleRate) > 0.5 ? mode.title : ""
                 } catch {
                     guard useApple, !cancellation.isCancelled,
                           !work.startedSpatial else { throw error }
                     work.stage("Apple SRC 失败 · 使用 Jacket 后备转换器")
-                    result = try prepare(spatialConfig, converter:.jacket)
+                    completedConverter = .jacket
+                    result = try prepare(spatialConfig, converter:.jacket, custom:customHRIR != nil)
                     note = "Apple SRC 不可用，已回退 Jacket Kaiser 18 kHz 线性相位"
                 }
                 if let dataset = customHRIR {
@@ -1277,18 +1289,24 @@ public final class AudioPlayer: ObservableObject {
                         work.stage("自定义双耳卷积")
                         let matching = headphone.flatMap { abs($0.sampleRate-dataset.sampleRate) < 0.01 ? $0 : nil }
                         result = try OfflineHRIRPlayback.render(result, dataset:dataset, headphone:matching,
-                            settings:referenceSettings, protect:protection, ceilingDb:ceiling, cancelled:{ cancellation.isCancelled })
+                            settings:referenceSettings, protect:protection || normalization, ceilingDb:ceiling, cancelled:{ cancellation.isCancelled })
                         if case .brir = dataset { note += " · 实测 BRIR · 未叠加人工房间" }
                         else { note += " · 自定义 HRIR · 静态预渲染" }
                         if referenceSettings.outputLimiter { note += " · 双耳 PCM 联动限幅" }
                         if matching != nil { note += " · HpTF 校正" }
                         else if headphone != nil { note += " · HpTF 采样率不匹配，已旁路" }
                     } catch AudioPipelineError.cancelled { throw AudioPipelineError.cancelled }
-                    catch { note += " · 自定义双耳未启用（\(error.localizedDescription)），使用所选 Apple 后端" }
+                    catch {
+                        // The Apple graph needs its own spatial buffers and dry/reserve protection.
+                        // Never reuse the unprotected custom-renderer input on fallback.
+                        note += " · 自定义双耳未启用（\(error.localizedDescription)），使用所选 Apple 后端"
+                        result = try prepare(spatialConfig, converter:completedConverter, custom:false)
+                    }
                 } else if requestedHRIR != nil {
-                    let reasons = OfflineHRIRPlayback.blockers(settings: referenceSettings,
+                    var reasons = OfflineHRIRPlayback.blockers(settings: referenceSettings,
                         outputSampleRate: result.buffer.format.sampleRate,
                         datasetSampleRate: requestedHRIR?.sampleRate)
+                    if track.duration > 600 { reasons.append("超过 10 分钟上限") }
                     note += " · 自定义 HRIR 未启用（\(reasons.joined(separator: "；"))），已回退所选 Apple 后端"
                 }
                 let finished = result, completedNote = note
@@ -2246,6 +2264,7 @@ public final class AudioPlayer: ObservableObject {
         spatialRenderer.resetListener()
         faceTracker.resetCalibration()
         headphoneTracker.stop()
+        lastTrackerRequest = nil
         lastPoseYaw = 0
         lastPosePitch = 0
         lastPoseRoll = 0
@@ -2286,18 +2305,28 @@ public final class AudioPlayer: ObservableObject {
         return true
     }
 
-    private func configureTrackers() {
+    private func configureTrackers(force: Bool = false) {
         let s = spatialSettings
-        guard !previewingExport, s.enabled, s.layout.usesHeadTracking, s.trackingEnabled, !s.manualYawEnabled else {
-            stopTrackers()
+        let config = HeadTrackingConfiguration(settings:s, previewing:previewingExport)
+        let request = TrackerRequest(configuration:config,trackReady:config.source != nil && currentTrack != nil,
+            cameraAuthorization:config.source == .visionCamera ? AVCaptureDevice.authorizationStatus(for:.video) : nil)
+        guard force || request != lastTrackerRequest else { return }
+        let previousSource = lastTrackerRequest?.configuration.source
+        lastTrackerRequest = request
+        // Invalidate pending starts only for a lifecycle transition. Filter
+        // changes update the active tracker without resetting its baseline.
+        if previousSource != config.source { trackerRequestToken += 1 }
+        guard let source = config.source else {
+            faceTracker.stop()
+            headphoneTracker.stop()
             updateSpatialStatusText()
             return
         }
-        switch s.trackerSource {
+        switch source {
         case .system:
             stopTrackers()
         case .visionCamera:
-            headphoneTracker.stop()
+            if previousSource != source { headphoneTracker.stop() }
             faceTracker.configure(
                 sensitivity: s.sensitivity,
                 maxYawDeg: s.maxYawDeg,
@@ -2314,11 +2343,13 @@ public final class AudioPlayer: ObservableObject {
                 return
             }
             guard status == .authorized else {
+                trackerRequestToken += 1
                 faceTracker.stop()
                 updateSpatialStatusText()
                 return
             }
             guard currentTrack != nil else {
+                trackerRequestToken += 1
                 faceTracker.stop()
                 updateSpatialStatusText()
                 return
@@ -2337,8 +2368,7 @@ public final class AudioPlayer: ObservableObject {
                 }
             }
         case .airPodsMotion:
-            faceTracker.stop()
-            trackerRequestToken += 1
+            if previousSource != source { faceTracker.stop() }
             guard currentTrack != nil else {
                 headphoneTracker.stop()
                 updateSpatialStatusText()
@@ -2357,6 +2387,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func stopTrackers() {
+        lastTrackerRequest = nil
         trackerRequestToken += 1
         faceTracker.stop()
         headphoneTracker.stop()

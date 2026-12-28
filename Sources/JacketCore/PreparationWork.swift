@@ -59,6 +59,7 @@ public struct PlaybackPlan: Equatable, Sendable {
     public let reason: String
     public let streaming: Bool
     public let streamingBlockReason: String?
+    public let progressiveBlockReason: String?
     public let measuresWholeTrackFirst: Bool
     public var summary: String {
         if streaming {
@@ -71,14 +72,18 @@ public struct PlaybackPlan: Equatable, Sendable {
         let cfg = s.enabled ? SpatialPrepConfig(settings:s) : nil
         spatial = cfg
         let phase = s.enabled && s.usesPhase
-        streamingBlockReason = phase ? "PHASE 使用整曲调度" : nil
+        streamingBlockReason = phase ? "PHASE 使用整曲调度" :
+            !s.hasModel ? "需要在 P/A 分解页启用协方差模型及非零分解强度" : nil
         measuresWholeTrackFirst = peakProtection || normalization
         streaming = cfg?.streaming == true && !phase
-        if phase { reason = "PHASE 使用整曲调度" }
-        else if peakProtection { reason = "待整曲空间峰值检查完成后播放" }
+        if phase { progressiveBlockReason = "PHASE 使用整曲调度" }
+        else if !s.hasModel { progressiveBlockReason = "需要启用 P/A 协方差模型" }
+        else if peakProtection { progressiveBlockReason = "需要关闭电平页的整曲峰值余量" }
+        else if !streaming && cfg?.refine != true { progressiveBlockReason = "需要分块分析或 P/A 精修" }
+        else { progressiveBlockReason = nil }
+        if let block = progressiveBlockReason { reason = phase || peakProtection ? block : "整曲准备" }
         else if !s.progressiveStart { reason = "已选择完整准备后播放" }
-        else if streaming || cfg?.refine == true { reason = "" }
-        else { reason = "整曲准备" }
+        else { reason = "" }
         canAppend = reason.isEmpty
     }
 }

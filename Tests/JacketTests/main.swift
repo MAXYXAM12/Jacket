@@ -1011,6 +1011,13 @@ if CommandLine.arguments.contains("--cache-profile") {
     do { try profileCache(seconds:Int(CommandLine.arguments.last ?? "") ?? 0); exit(0) }
     catch { print("FAIL",error); exit(1) }
 }
+if let index = CommandLine.arguments.firstIndex(of:"--canonicalize-presets") {
+    do { try canonicalizePresets(arguments:Array(CommandLine.arguments.dropFirst(index+1))); exit(0) }
+    catch { print("FAIL",error); exit(1) }
+}
+if CommandLine.arguments.contains("--review-154") {
+    do { try checkReview154(); exit(0) } catch { print("FAIL",error); exit(1) }
+}
 if CommandLine.arguments.contains("--review-153") {
     do { try checkReview153(); exit(0) } catch { print("FAIL", error); exit(1) }
 }

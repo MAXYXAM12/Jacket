@@ -49,7 +49,6 @@ jobs:
           for suite in --render-14 --diffusion --directional-room --lcr --refinement --separation --adaptive-dsp --stream-tests; do
             "$bin/JacketChecks" "$suite" Jacket-F-Focus.json
           done
-          zip -qj "dist/Jacket-$VERSION-Presets.zip" Experiments/014/Presets/M[0-7].json Experiments/015b/Presets/N[67].json Experiments/015/Presets/*.json Experiments/015/README.md
           unzip -t "dist/Jacket-$VERSION-Presets.zip"
           (cd dist && shasum -a 256 -c "Jacket-$VERSION.dmg.sha256")
           cp "Docs/Release-$VERSION.md" dist/release-notes.md

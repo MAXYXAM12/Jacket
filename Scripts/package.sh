@@ -1,6 +1,7 @@
 #!/bin/zsh
 set -eo pipefail
 cd "$(dirname "$0")/.."
+export COPYFILE_DISABLE=1
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/local-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
 # Preserve the deployment target but link against the active SDK. Some SwiftPM
@@ -31,6 +32,7 @@ print "Jacket SDK: $linked_sdk (active: $sdk_version)"
 "$bin/JacketChecks" --spatial-wav-export
 "$bin/JacketChecks" --pipeline-trace
 "$bin/JacketChecks" --review-153
+"$bin/JacketChecks" --review-154
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")
@@ -51,9 +53,11 @@ sign=(--force --sign "$identity")
 if [[ "$identity" != "-" ]]; then
     sign+=(--options runtime)
 fi
+xattr -cr "$app"
 codesign "${sign[@]}" "$contents/MacOS/JacketAnalyzer"
 if [[ -n "$JACKET_PROFILE" && "$identity" != "-" ]]; then
     cp "$JACKET_PROFILE" "$contents/embedded.provisionprofile"
+    xattr -c "$contents/embedded.provisionprofile"
     sign+=(--entitlements Resources/Spatial.entitlements)
 fi
 codesign "${sign[@]}" "$app"
@@ -67,13 +71,47 @@ print "ZIP   $zip"
 if [[ "$1" == "--dmg" ]]; then
     image="$stage/image"
     mkdir "$image"
-    ditto "$app" "$image/$name.app"
+    ditto --norsrc --noextattr --noqtn "$app" "$image/$name.app"
+    codesign --verify --deep --strict "$image/$name.app"
     ln -s /Applications "$image/Applications"
-    # Build a read-only HFS+ image without attaching a virtual disk.
+    # makehybrid adds synthetic FinderInfo despite xattr cleanup.
+    # Remove only that catalog metadata from the signed app subtree.
     hdiutil makehybrid -quiet -hfs -hfs-volume-name Jacket -o "$stage/source.dmg" "$image"
+    python3 Scripts/clean-hfs-finderinfo.py "$stage/source.dmg" "$name.app"
+    python3 Scripts/clean-hfs-finderinfo.py "$stage/source.dmg" "$name.app" --verify
     hdiutil convert -quiet "$stage/source.dmg" -format UDZO -o "$stage/release.dmg"
     hdiutil verify "$stage/release.dmg"
+    mountdir="$stage/verify-mount"
+    mkdir "$mountdir"
+    if hdiutil attach -readonly -nobrowse -mountpoint "$mountdir" "$stage/release.dmg"; then
+        trap 'hdiutil detach "$mountdir" >/dev/null 2>&1 || true' EXIT
+        codesign --verify --deep --strict --verbose=2 "$mountdir/$name.app"
+        hdiutil detach "$mountdir"
+        trap - EXIT
+        print "PASS mounted DMG strict signature"
+    elif [[ "${JACKET_ALLOW_UNMOUNTED_DMG:-0}" == 1 && "${CI:-}" != true ]]; then
+        # Restricted local builders cannot use DiskArbitration. Validate
+        # the compressed image's HFS metadata and extracted code signatures.
+        # CI never takes this exception.
+        command -v 7zz >/dev/null
+        7zz x -tDmg -so "$stage/release.dmg" 2.hfs > "$stage/verify.hfs"
+        python3 Scripts/clean-hfs-finderinfo.py "$stage/verify.hfs" "$name.app" --verify
+        7zz x -y "-o$stage/verify-extract" "$stage/release.dmg" >/dev/null
+        extracted="$(find "$stage/verify-extract" -type d -name "$name.app" -print)"
+        [[ -d "$extracted" ]]
+        codesign --verify --deep --strict --verbose=2 "$extracted"
+        print "PASS extracted DMG strict signature + raw HFS metadata (mount unavailable)"
+    else
+        print -u2 "Cannot mount DMG for strict signature verification"
+        exit 1
+    fi
     mv "$stage/release.dmg" "$PWD/dist/Jacket-$version.dmg"
     (cd dist && shasum -a 256 "Jacket-$version.dmg" > "Jacket-$version.dmg.sha256")
+    presetdir="$stage/presets"
+    "$bin/JacketChecks" --canonicalize-presets "$presetdir" Experiments/014/Presets/M[0-7].json Experiments/015b/Presets/N[67].json Experiments/015/Presets/*.json
+    cp Experiments/015/README.md "$presetdir/"
+    zip -qj "$stage/presets.zip" "$presetdir"/*
+    unzip -t "$stage/presets.zip"
+    mv "$stage/presets.zip" "$PWD/dist/Jacket-$version-Presets.zip"
     print "DMG   $PWD/dist/Jacket-$version.dmg"
 fi

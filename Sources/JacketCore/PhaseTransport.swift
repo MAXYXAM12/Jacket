@@ -89,9 +89,10 @@ final class PhaseTransport {
         sourceGain = s.distanceReferenceMeters / (s.distanceReferenceMeters +
                     s.distanceRolloffFactor * max(0,distance-s.distanceReferenceMeters))
         for (i, source) in sources.enumerated() {
-            let angle = (i<2 ? s.sideAzimuthDeg : s.next.ambientAngle) * .pi/180
+            let degrees = i < 2 ? (i == 0 ? -s.frontAngle : s.frontAngle) : s.ambientPointAzimuth(i-2)
+            let angle = degrees * .pi/180
             var transform = matrix_identity_float4x4
-            transform.columns.3 = SIMD4(Float(sin(angle)*radius)*(i%2==0 ? -1:1),
+            transform.columns.3 = SIMD4(Float(sin(angle)*radius),
                 Float(s.sideElevationMeters),Float(-cos(angle)*radius),1)
             source.transform = transform
         }

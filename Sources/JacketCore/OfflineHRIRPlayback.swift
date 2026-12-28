@@ -101,6 +101,11 @@ public enum OfflineHRIRPlayback {
         let post = BinauralPostProcessing(analysis:finalAnalysis,staticGainDb:staticDb,
             minimumLimiterGainDb:20*log10(max(1e-30,minLimiterGain)),ceilingDb:ceilingDb)
         var trace = audio.trace
+        trace?.scene = "虚拟双音箱 · 自定义双耳卷积"
+        if protect {
+            let dryGain = trace?.staticGain ?? "关闭"
+            trace?.staticGain = (dryGain == "关闭" ? "" : dryGain + " · ") + "双耳 PCM 估算真峰值检查"
+        }
         if case .brir = dataset { trace?.customBinaural = "实测 BRIR" } else { trace?.customBinaural = "自定义 HRIR" }
         if headphone != nil { trace?.customBinaural? += " + HpTF" }
         if settings.outputLimiter { trace?.customBinaural? += String(format:" + 联动 PCM 限幅 %.1f dBFS",ceilingDb) }

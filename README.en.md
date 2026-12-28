@@ -44,7 +44,7 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings �
 
 **Room acoustics** adds reflections to the front sources while keeping extracted ambience separate. With virtual speakers or P/A, choose Apple Auto or HRTF HQ to use frequency-dependent image sources and a separate Jacket late tail. Choose a stereo tail or an eight-direction FDN and preview decay by frequency. Inspect timing and band levels per source, or measure the binaural response offline when the system mixer is available. PHASE uses its own room. [Listening presets](Experiments/013c/Presets) · [Comparison guide in Chinese](Docs/DirectionalRoom.md)
 
-**Binaural rendering** turns virtual sources into left and right ear signals. Choose Apple Auto or HRTF HQ. Virtual Speakers and Adaptive Enhancement also support PHASE, which uses the system default output.
+**Binaural rendering** turns virtual sources into left and right ear signals. Choose Apple Auto or HRTF HQ. Virtual Speakers and Adaptive Enhancement also support PHASE, which uses the system default output and forces two point sources for extracted ambience.
 
 **Head tracking** uses a camera or motion sensors in compatible headphones. For camera tracking, face the screen and calibrate. Turn your head slowly and check whether the front speakers seem to stay in place. Calibrate yaw direction per tracking source and optionally enable short-term yaw prediction.
 
@@ -77,7 +77,7 @@ flowchart TD
 
 Compare confidence protection, send-domain covariance and late-field masking independently. Diagnostics use synthetic signals and can export a JSON report. [Listening matrix](Experiments/015/README.md) · [Measurement scope](Docs/Validation.md)
 
-Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates, with tracking and artificial room disabled, on local tracks up to ten minutes. Optional linked PCM limiting uses the configured peak target. Whole-track peak protection measures estimated true peak after convolution. A measured BRIR supplies its own room.
+Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates, with tracking and artificial room disabled, on local tracks up to ten minutes. Optional linked PCM limiting uses the configured peak target. Whole-track peak protection and downward loudness adjustment enforce the peak ceiling only on rendered PCM, avoiding redundant dry peak cuts. A measured BRIR supplies its own room.
 
 ### Signal-path inspection
 

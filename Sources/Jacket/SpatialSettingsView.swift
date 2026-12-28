@@ -127,15 +127,15 @@ struct SpatialSettingsView: View {
                         if draft.layout.hasPointSources { quickSection }
                     }
                     if draft.enabled && draft.layout.usesCrossfeed { crossfeedSection }
+                    startupSection
                     statusSection
                     resetSection
                 case .analysis:
                     analysisSection
-                    if draft.hasModel { startupSection }
                 case .scene:
                     stageSection
                     geometrySection
-                    if draft.hasPA { routingSection; sendSection }
+                    if draft.layout == .adaptive { routingSection; sendSection }
                 case .bands: bandsSection
                 case .room: roomSection
                 case .renderer: engineSection
@@ -510,13 +510,16 @@ struct SpatialSettingsView: View {
 
     private var routingSection: some View {
         Section {
-            if draft.usesPhase {
-                LabeledContent("环境路径",value:"独立侧后方声源（PHASE 强制覆盖）")
-            } else {
+            if !draft.hasPA {
+                Text("需要在「P/A 分解」页启用非零环境分解强度；已保存的声场偏好保留。").font(.caption).foregroundStyle(.secondary)
+            }
+            Group {
                 Picker("环境路径",selection:binding(\.next.ambient)) {
                     ForEach(AmbientRoute.allCases,id:\.self) { item in Text(item.rawValue).tag(item) }
+                }.disabled(draft.usesPhase)
+                if draft.usesPhase {
+                    LabeledContent("实际环境路径",value:"独立侧后方声源（PHASE）")
                 }
-            }
             if draft.effectiveAmbient == .points || draft.effectiveAmbient == .diffuse || draft.effectiveAmbient == .multiband {
                 numberRow("侧后方方位角","从正前方量起，允许 90° 到 165°",\.next.ambientAngle,unit:"°",digits:0,live:true)
                 Slider(value:binding(\.next.ambientAngle,live:true),in:90...165,step:1)
@@ -524,22 +527,24 @@ struct SpatialSettingsView: View {
             if draft.effectiveAmbient == .multiband {
                 numberRow("总体扩散量","0 保留原环境声的两个侧后方向",\.next.diffusionAmount)
                 Slider(value:binding(\.next.diffusionAmount),in:0...1)
-                if draft.next.diffusionAmount > 0 {
-                Toggle("自适应扩散",isOn:binding(\.next.diffusionAdaptive))
-                numberRow("中低频扩散","120–500 Hz 优先，120 Hz 以下渐进保护",\.next.diffusionLowMid)
-                Slider(value:binding(\.next.diffusionLowMid),in:0...1)
-                if draft.next.diffusionAdaptive {
-                    numberRow("环境扩散瞬态保护","在鼓点和拨弦的起音处减少扩散",\.next.diffusionTransient)
-                    Slider(value:binding(\.next.diffusionTransient),in:0...1)
-                }
-                }
+                Group {
+                    Toggle("自适应扩散",isOn:binding(\.next.diffusionAdaptive))
+                    numberRow("中低频扩散","120–500 Hz 优先，120 Hz 以下渐进保护",\.next.diffusionLowMid)
+                    Slider(value:binding(\.next.diffusionLowMid),in:0...1)
+                    Group {
+                        numberRow("环境扩散瞬态保护","在鼓点和拨弦的起音处减少扩散",\.next.diffusionTransient)
+                        Slider(value:binding(\.next.diffusionTransient),in:0...1)
+                    }.disabled(!draft.next.diffusionAdaptive)
+                }.disabled(draft.next.diffusionAmount == 0)
                 Text("分频后按左右共享的能量与相关性调节侧后方向。关闭自适应可比较固定扩散，旧四向扩散仍可选择。").font(.caption).foregroundStyle(.secondary)
             }
+            }.disabled(!draft.hasPA)
         } header: { Label("环境声源",systemImage:"point.3.connected.trianglepath.dotted") }
     }
 
     private var sendSection: some View {
         Section {
+            Group {
                 numberRow("Mid 发送比例","未发送的估计环境声保留在前方",\.next.midSend)
                 Slider(value:binding(\.next.midSend),in:0...1)
                 numberRow("Side 发送比例",nil,\.next.sideSend)
@@ -557,6 +562,7 @@ struct SpatialSettingsView: View {
                     }
                 }
             }
+            }.disabled(!draft.hasPA)
         } header: { Label("M/S 环境分配",systemImage:"arrow.triangle.branch") }
         footer: { Text("仅作用于估计的环境声。未发送的分量保留在前方，系数不表示整首歌的能量占比。") }
     }
@@ -605,17 +611,17 @@ struct SpatialSettingsView: View {
     private var startupSection: some View {
         Section {
             LabeledContent("实际策略",value:plan.summary)
-            let blocked = plan.streamingBlockReason != nil
             Toggle("流式分块分析",isOn:binding(\.streamingAnalysis))
-                .disabled(blocked && !draft.streamingAnalysis)
-            if blocked {
-                Text("PHASE 使用整曲分析与调度；切回 HRTF HQ 或 Auto 可恢复保存的分块设置。")
-                    .font(.caption).foregroundStyle(.secondary)
+                .disabled(plan.streamingBlockReason != nil)
+            if let reason = plan.streamingBlockReason {
+                Text(reason + "；保留已保存偏好。").font(.caption).foregroundStyle(.secondary)
             } else if plan.streaming {
-                Text("边解码边分析。局部统计可能改变声场；静态电平测量可先执行，开启空间峰值检查时等待整曲。长曲需要磁盘暂存。").font(.caption).foregroundStyle(.secondary)
+                Text("边解码边分析。局部统计可能改变声场；长曲需要磁盘暂存。").font(.caption).foregroundStyle(.secondary)
             }
-            if (draft.next.refine || plan.streaming) && !draft.usesPhase && !player.peakProtection {
-                Toggle("首批完成后开始播放",isOn:binding(\.progressiveStart))
+            Toggle("首批完成后开始播放",isOn:binding(\.progressiveStart))
+                .disabled(plan.progressiveBlockReason != nil)
+            if let reason = plan.progressiveBlockReason {
+                Text(reason + "；保留已保存偏好。").font(.caption).foregroundStyle(.secondary)
             }
         } header: { Label("起播方式",systemImage:"play.circle") }
     }
@@ -652,14 +658,17 @@ struct SpatialSettingsView: View {
                     Toggle("主声置信保护（实验）",isOn:binding(\.next.confidenceProtectionEnabled))
                     Text("在约 120–800 Hz 优先保留稳定方向、中央、硬声像和起音；低置信时减少环境发送。")
                         .font(.caption).foregroundStyle(.secondary)
-                    if draft.effectiveAmbient == .multiband && draft.next.diffusionAmount > 0 && draft.primaryImagePreservation < 1 {
-                        Toggle("在分频环境发送级应用目标协方差（实验）",
-                               isOn:binding(\.next.directionalSendCovarianceEnabled))
-                            .help("将下方「目标协方差」数值（含声像保真折算）移至实际四向发送，并把原位置残余协方差置 0，避免重复去相关。")
+                    Toggle("在分频环境发送级应用目标协方差（实验）",
+                           isOn:binding(\.next.directionalSendCovarianceEnabled))
+                        .disabled(!draft.canUseDirectionalSendCovariance)
+                        .help("将目标协方差移至实际四向发送，避免重复去相关。")
+                    if !draft.canUseDirectionalSendCovariance {
+                        Text("需要「声场 → 环境路径：多频扩散」且总体扩散量大于 0，声像保真小于 1；当前偏好保留。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Group {
                     let effective = SpatialPrepConfig(settings: draft)
-                    let sendStage = draft.effectiveAmbient == .multiband && draft.next.directionalSendCovarianceEnabled
+                    let sendStage = draft.usesDirectionalSendCovariance
                     numberRow("目标协方差", "仅在一个环节生效，不重复去相关。", \.next.covarianceStrength)
                     LabeledContent(sendStage ? "分频发送级实际值" : "环境残余级实际值",
                                    value: (sendStage ? effective.directionalSendCovariance : effective.covarianceStrength)

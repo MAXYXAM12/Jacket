@@ -38,9 +38,9 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
     public let src: String
     public let precision: String
     public let scheduling: String
-    public let staticGain: String
+    public var staticGain: String
     public let analysis: String
-    public let scene: String
+    public var scene: String
     public let room: String
     public var observations: [PCMObservation]
     public var customBinaural: String?

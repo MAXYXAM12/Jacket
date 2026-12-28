@@ -223,8 +223,8 @@ public enum SpatialWAVExport {
         let mode = s.upsample ? s.converter : .jacket
         func run(_ mode: SRCMode) throws -> PreparedAudio {
             try AudioPipeline.prepare(url:source,targetSampleRate:rate,filter:spec.resolvedFilter,
-             designSpec:spec,peakProtection:s.protection,ceilingDb:s.ceilingDb,normalizationEnabled:s.normalization,
-             targetLufs:s.targetLufs,spatial:spatial,converter:mode,music:music,work:work,spatialExportTailSeconds:tail,
+             designSpec:spec,peakProtection:s.protection && s.reference == nil,ceilingDb:s.ceilingDb,normalizationEnabled:s.normalization,
+             targetLufs:s.targetLufs,deferPeakCeiling:s.reference != nil,spatial:s.reference == nil ? spatial : nil,converter:mode,music:music,work:work,spatialExportTailSeconds:tail,
              isCancelled:{ Task.isCancelled })
         }
         let audio: PreparedAudio
@@ -240,7 +240,7 @@ public enum SpatialWAVExport {
             // sound when its dataset and the requested file rate disagree.
             let headphone = s.headphone.flatMap { abs($0.sampleRate-reference.sampleRate) < 0.01 ? $0 : nil }
             return try OfflineHRIRPlayback.render(audio,dataset:reference,headphone:headphone,
-                                                  settings:config,protect:s.protection,ceilingDb:s.ceilingDb,cancelled:{Task.isCancelled})
+                                                  settings:config,protect:s.protection || s.normalization,ceilingDb:s.ceilingDb,cancelled:{Task.isCancelled})
         }
         return audio
     }
