@@ -122,5 +122,9 @@ func checkSpatialQuickControls() throws {
     separate.activeCrossfeedGain = -8
     separate.selectLayout(.crossfeed)
     try expect(separate.activeCrossfeedGain == -21, "legacy edits must not change standalone mode")
+    // Names and activation conditions match the advanced panels and DSP.
+    try expect(SpatialQuickControl.primary.title == "声像保真" &&
+               SpatialQuickControl.transient.title == "主声瞬态保留",
+               "shortcut titles must not diverge from advanced parameter names")
     print("PASS  spatial shortcut activation, bounded mapping, scoped undo and effective settings")
 }

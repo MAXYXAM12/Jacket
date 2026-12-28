@@ -1,9 +1,22 @@
 import AVFAudio
 import Foundation
 
-enum OfflineHRIRPlayback {
-    static func supports(_ settings: SpatialSettings) -> Bool {
-        settings.customBinauralBlockers.isEmpty
+public enum OfflineHRIRPlayback {
+    public static func supports(_ settings: SpatialSettings) -> Bool {
+        blockers(settings: settings).isEmpty
+    }
+
+    /// Exact settings reasons preventing custom HRIR/BRIR playback from
+    /// replacing the selected Apple backend. Shared by playback diagnostics
+    /// and the settings UI so a fallback is never silent.
+    public static func blockers(settings s: SpatialSettings,
+                         outputSampleRate: Double? = nil,
+                         datasetSampleRate: Double? = nil) -> [String] {
+        var reasons = s.customBinauralBlockers
+        if let outputSampleRate, let datasetSampleRate, abs(outputSampleRate - datasetSampleRate) >= 0.5 {
+            reasons.append(String(format: "HRIR 采样率与输出不匹配（HRIR %.0f Hz，输出 %.0f Hz）", datasetSampleRate, outputSampleRate))
+        }
+        return reasons
     }
 
     static func render(_ audio: PreparedAudio, dataset: ReferenceBinauralDataset,

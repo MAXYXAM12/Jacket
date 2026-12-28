@@ -114,7 +114,7 @@ private func checkSpatialBandsAndNatural() throws {
         right: { i in -0.4 * Float(sin(2 * .pi * 40 * Double(i) / rate)) })
     var settings = SpatialSettings()
     settings.layout = .msThree; settings.centerGain = 1; settings.sideGain = 1
-    settings.hfSoftenEnabled = false; settings.sideMidGainDb = 0; settings.sideHighGainDb = 0; settings.erEnabled = false
+    settings.sideMidGainDb = 0; settings.sideHighGainDb = 0; settings.erEnabled = false
     guard let bass = SpatialPreprocessor.process(stereo: sideBass, config: SpatialPrepConfig(settings: settings)) else {
         throw CheckError(message: "低频稳定预处理返回 nil")
     }
@@ -321,15 +321,66 @@ private func checkSpatialRendererHeadTurn() throws { try MainActor.assumeIsolate
 
 private func checkSpatialSettingsCodable() throws {
     var s = SpatialSettings()
-    s.sideAzimuthDeg = 999; s.sideGain = -5; s.hfSoftenDb = 3; s.yawSign = -0.2; s.smoothing = 7; s.normalize()
+    s.sideAzimuthDeg = 999; s.sideGain = -5; s.smoothing = 7; s.normalize()
     try expect(s.sideAzimuthDeg == 90, "sideAzimuthDeg 应钳到 90")
     try expect(s.sideGain == 0, "sideGain 应钳到 0")
-    try expect(s.hfSoftenDb == 0, "hfSoftenDb 应钳到 0")
-    try expect(s.yawSign == -1, "yawSign 应规整为 ±1")
     try expect(s.smoothing == 1, "smoothing 应钳到 1")
     let data = try JSONEncoder().encode(s)
     let decoded = try JSONDecoder().decode(SpatialSettings.self, from: data)
     try expect(decoded == s, "SpatialSettings 编解码应保持一致")
+
+    // Legacy dead fields must neither corrupt active settings nor re-serialize.
+    let legacyJSON = Data(#"{"erToneFrequencyHz":3100,"erLevelDb":-33,"erToneEnabled":false,"erToneGainDb":9,"yawSign":1,"hfSoftenEnabled":false,"hfSoftenDb":-5,"next":{"mastering":true}}"#.utf8)
+    var legacyS = try JSONDecoder().decode(SpatialSettings.self, from: legacyJSON)
+    try expect(legacyS.lateDampingHz == SpatialSettings().lateDampingHz, "erToneFrequencyHz must not override lateDampingHz")
+    try expect(legacyS.sideHighGainDb == 0, "legacy hfSoften migration to sideHighGainDb still applies once")
+    try expect(legacyS.effectiveYawSign == HeadYawCalibration.defaultSign, "legacy yawSign must not flip yaw")
+    legacyS.next.mastering = true
+    legacyS.normalize()
+    let cleanedData = try JSONEncoder().encode(legacyS)
+    let cleanedObj = try JSONSerialization.jsonObject(with: cleanedData) as! [String: Any]
+    for key in ["erLevelDb", "erToneEnabled", "erToneFrequencyHz", "erToneGainDb", "yawSign", "hfSoftenEnabled", "hfSoftenDb"] {
+        try expect(cleanedObj[key] == nil, "dead field \(key) must not be encoded")
+    }
+    let cleanedNext = try require(cleanedObj["next"] as? [String: Any], "next dictionary")
+    try expect(cleanedNext["mastering"] == nil, "legacy mastering bridge must not be encoded")
+    let partialNext = try JSONDecoder().decode(SpatialSettings.self, from: Data(#"{"next":{"fiveFront":true}}"#.utf8))
+    try expect(partialNext.next.fiveDirections && partialNext.next.room == .jacket && partialNext.next.midSend == 1,
+               "partial next JSON must decode with per-field defaults")
+
+    // Crossover normalize() must be non-destructive (no upward ratchet on neighbours).
+    var cross = SpatialSettings()
+    let originalHFCross = cross.hfSoftenFcHz
+    cross.sideMidCrossoverHz = 7800
+    cross.normalize()
+    try expect(cross.hfSoftenFcHz == originalHFCross, "moving sideMidCrossoverHz must not rewrite hfSoftenFcHz draft")
+    cross.bassMonoHz = 300
+    cross.normalize()
+    try expect(cross.sideMidCrossoverHz == 7800, "moving bassMonoHz must not rewrite sideMidCrossoverHz draft")
+    let orderedCfg = SpatialPrepConfig(settings: cross)
+    try expect(orderedCfg.sideMidCrossoverHz >= orderedCfg.bassMonoHz + 100 &&
+               orderedCfg.hfSoftenFcHz >= orderedCfg.sideMidCrossoverHz + 500,
+               "SpatialPrepConfig enforces non-overlapping crossovers non-destructively")
+
+    // Custom HRIR blockers must exactly match supports().
+    var hrirS = SpatialSettings()
+    hrirS.enabled = true; hrirS.layout = .directStereo; hrirS.erEnabled = false
+    hrirS.next.adaptiveRoom = false; hrirS.outputLimiter = false
+    hrirS.trackingEnabled = false; hrirS.manualYawEnabled = false
+    try expect(OfflineHRIRPlayback.supports(hrirS) &&
+               OfflineHRIRPlayback.blockers(settings: hrirS, outputSampleRate: 48000, datasetSampleRate: 48000).isEmpty,
+               "clean directStereo settings must support custom HRIR")
+    var badHrir = hrirS; badHrir.outputLimiter = true
+    try expect(OfflineHRIRPlayback.supports(badHrir),
+               "custom output uses linked PCM limiter, retaining backend")
+    badHrir = hrirS; badHrir.erEnabled = true
+    try expect(!OfflineHRIRPlayback.supports(badHrir) && !OfflineHRIRPlayback.blockers(settings: badHrir).isEmpty,
+               "room must block custom HRIR with explicit reason")
+    badHrir = hrirS; badHrir.trackingEnabled = true
+    try expect(!OfflineHRIRPlayback.supports(badHrir) && !OfflineHRIRPlayback.blockers(settings: badHrir).isEmpty,
+               "tracking must block custom HRIR with explicit reason")
+    try expect(!OfflineHRIRPlayback.blockers(settings: hrirS, outputSampleRate: 48000, datasetSampleRate: 44100).isEmpty,
+               "sample-rate mismatch must be reported by blockers")
     var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
     for key in ["bassMonoEnabled", "bassMonoHz", "sideMidCrossoverHz", "sideLowGainDb",
         "sideMidGainDb", "sideUpperMidGainDb", "sideHighGainDb", "naturalCrossfeedDb",
@@ -371,7 +422,7 @@ private func runSpatialLiveProbeOnMain() throws {
     let player = AudioPlayer(); player.upsamplingEnabled = true; player.upsamplingFactor = 2; player.normalizationEnabled = false
     player.updateSpatialSettings { s in s.enabled = true; s.layout = .msThree; s.trackingEnabled = false
         s.manualYawEnabled = true; s.manualYawDeg = 35; s.erEnabled = true; s.erPreset = .mediumRoom
-        s.hfSoftenEnabled = true; s.sideAzimuthDeg = 55 }
+        s.sideAzimuthDeg = 55 }
     player.play(track, queue: [track])
     try expect(waitUntil(20) { player.isPlaying && !player.isLoading }, "空间模式播放未启动：\(player.errorMessage ?? "-")")
     pump(1); try expect(player.currentTime > 0.4, "空间模式播放进度未推进")

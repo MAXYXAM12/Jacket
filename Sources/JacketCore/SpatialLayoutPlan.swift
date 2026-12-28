@@ -44,7 +44,7 @@ public extension SpatialSettings {
     var roomLabel: String {
         guard enabled && effectiveRoomEnabled else { return "关闭" }
         if usesPhase { return "PHASE" }
-        switch next.room {
+        switch effectiveRoomEngine {
         case .calibrated:
             if sideReverbBlend == 0 { return next.lateEnabled ? "仅晚场" : "无发送" }
             if !next.lateEnabled { return "仅早反射" }
@@ -68,7 +68,7 @@ public extension SpatialSettings {
             return 1 / (1 + pow(f / tan(.pi * cutoff / rate), 4))
         }
         func gain(_ db: Double) -> Double { pow(10, db / 20) }
-        let a = low(bassMonoHz), b = low(sideMidCrossoverHz), c = low(hfSoftenFcHz)
+        let a = low(bassMonoHz), b = low(sideMidCrossoverHz), c = low(effectiveSideHighCrossoverHz)
         let upper = c * gain(sideUpperMidGainDb) + (1 - c) * gain(sideHighGainDb)
         let lower = b * gain(sideMidGainDb) + (1 - b) * upper
         let total = a * (bassMonoEnabled ? 0 : gain(sideLowGainDb)) + (1 - a) * lower

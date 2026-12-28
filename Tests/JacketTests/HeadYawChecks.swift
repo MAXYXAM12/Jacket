@@ -39,8 +39,7 @@ func checkHeadYawCalibration() throws {
     try expect(HeadYawCalibration.signForRightTurn(rawYaw:8)==nil,"small head turn rejected")
     try expect(HeadYawCalibration.signForRightTurn(rawYaw:-25)==(-1),"guided negative")
     try expect(HeadYawCalibration.signForRightTurn(rawYaw:25)==1,"guided positive")
-    var s=SpatialSettings()
-    s.yawSign=1
+    var s=try JSONDecoder().decode(SpatialSettings.self,from:Data(#"{"yawSign":1}"#.utf8))
     s.trackerSource = .visionCamera
     try expect(s.effectiveYawSign == HeadYawCalibration.defaultSign,"old music preset does not flip yaw")
     s.next.setYawOverride(1,for:.visionCamera)

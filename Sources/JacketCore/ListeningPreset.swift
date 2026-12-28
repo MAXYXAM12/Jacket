@@ -47,14 +47,6 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
         // Decode has already migrated legacy HF shaping to Side gain. Make
         // obsolete values canonical in portable presets, so exported JSON
         // can omit them without changing the decoded settings on re-import.
-        let defaults = SpatialSettings()
-        p.spatial.yawSign = defaults.yawSign
-        p.spatial.erLevelDb = defaults.erLevelDb
-        p.spatial.erToneEnabled = defaults.erToneEnabled
-        p.spatial.erToneFrequencyHz = defaults.erToneFrequencyHz
-        p.spatial.erToneGainDb = defaults.erToneGainDb
-        p.spatial.hfSoftenEnabled = defaults.hfSoftenEnabled
-        p.spatial.hfSoftenDb = defaults.hfSoftenDb
         p.spatial.next.mastering = nil
         p.filter.normalize()
         return p

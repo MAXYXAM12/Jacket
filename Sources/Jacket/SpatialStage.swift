@@ -102,7 +102,7 @@ struct SideResponsePreview: View {
     var body: some View {
         let start = log10(20.0)
         let xs = (0...240).map { start + Double($0) / 80 }
-        let cuts = [settings.bassMonoHz, settings.sideMidCrossoverHz, settings.hfSoftenFcHz]
+        let cuts = [settings.bassMonoHz, settings.sideMidCrossoverHz, settings.effectiveSideHighCrossoverHz]
         ResponsePlot(title: "Side 合成增益（dB）", caption: "整曲处理参考 · 48 kHz · 含 Side 总电平 · 房间与双耳渲染前", spec: PlotSpec(
             xs: xs, ys: xs.map { max(-60, settings.sideResponseDb(at: pow(10, $0))) },
             xRange: start...(start + 3), yRange: -60...18,
