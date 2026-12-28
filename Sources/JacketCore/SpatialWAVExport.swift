@@ -1,5 +1,6 @@
 import AVFoundation
 import Darwin
+import CryptoKit
 import Foundation
 
 /// Applied parameters captured once, independent of subsequent playback changes.
@@ -9,13 +10,15 @@ public struct SpatialExportSettings: Codable, Sendable {
         case ceilingDb, normalization, targetLufs, plannedRate
     }
     let plannedRate: Double?
+    var plan: PlaybackPlan { PlaybackPlan(spatial,peakProtection:protection,normalization:normalization) }
     public var summary: String {
-        let backend = spatial.layout == .crossfeed ? "Crossfeed" : reference == nil ? spatial.next.backend.rawValue : "HRIR / BRIR"
+        let apple = spatial.next.backend == .phase && !spatial.usesPhase ? "HRTF HQ" : spatial.next.backend.rawValue
+        let backend = spatial.layout == .crossfeed ? "Crossfeed" : reference == nil ? apple : "HRIR / BRIR"
         let room = spatial.effectiveRoomEnabled ? spatial.next.room.rawValue : "无人工房间"
-        let yaw = spatial.manualYawEnabled ? spatial.manualYawDeg : 0
+        let yaw = spatial.layout.usesHeadTracking && spatial.manualYawEnabled ? spatial.manualYawDeg : 0
         let rate = plannedRate.map { String(format:"%.4g kHz", $0 / 1000) } ?? "按源文件"
         let gain = (protection ? "静态余量" : "无静态余量") + (normalization ? " · 向下归一化" : "")
-        return "\(backend) · \(room) · \(audition.title)混音 · 固定 \(Int(yaw))°\n\(rate) · \(upsample ? converter.title : "原采样率") · \(gain)\n整曲分析 · 32 位浮点 WAV · 不含播放音量或动态头追"
+        return "\(backend) · \(room) · \(audition.title)混音 · 固定 \(Int(yaw))°\n\(rate) · \(upsample ? converter.title : "原采样率") · \(gain)\n\(plan.streaming ? "与播放相同的分块分析" : "整曲分析") · 32 位浮点 WAV · 不含播放音量或动态头追"
     }
 
     let spatial: SpatialSettings
@@ -56,6 +59,7 @@ public enum SpatialWAVExport {
         public let frames: Int64
         public let sampleRate: Double
         public let samplePeak: Float
+        public let signalPath: String
         public let usedCustomRenderer: Bool
     }
 
@@ -188,7 +192,7 @@ public enum SpatialWAVExport {
         }
     }
 
-    private static func prepare(_ source:URL, settings s:SpatialExportSettings) async throws -> PreparedAudio {
+    @_spi(Validation) public static func prepare(_ source:URL, settings s:SpatialExportSettings) async throws -> PreparedAudio {
         guard s.spatial.enabled, !s.spatial.usesPhase else { throw failure("请启用兼容的空间渲染后端。") }
         let file = try AVAudioFile(forReading:source)
         let sourceRate = file.processingFormat.sampleRate
@@ -196,28 +200,37 @@ public enum SpatialWAVExport {
         let rate = s.plannedRate ?? (!s.upsample ? sourceRate : (s.fixed96 && AudioPipeline.canUseFixed96(sourceRate)
             ? 96_000 : AudioPipeline.targetSampleRate(forSourceRate:sourceRate,factor:s.factor)))
         let frames = Double(file.length) * rate / sourceRate
-        guard rate.isFinite, (8_000...384_000).contains(rate), frames <= 64_000_000 else {
-            throw failure("曲目在当前采样率下过长，或采样率不受支持。请降低导出采样率后重试。")
+        // Offline windows use preallocated disk planes. Reserve at least
+        // eight seconds for the tail and stay below the RIFF 32-bit size.
+        let limit: Double = s.plan.streaming ? 520_000_000 : 64_000_000
+        guard rate.isFinite, (8_000...384_000).contains(rate), frames <= limit else {
+            throw failure("超过当前分析模式的导出上限，或采样率不受支持。请降低采样率或使用分块分析。")
+        }
+        if s.reference != nil && frames > rate*600 {
+            throw failure("自定义 HRIR / BRIR 导出限 10 分钟以内。")
         }
 
-        let spatial = SpatialPrepConfig(settings:s.spatial)
+        guard let spatial = s.plan.spatial else { throw AudioPipelineError.invalidSource }
+        let work = PreparationWork(expectsMusic:spatial.understand)
+        work.offlineWindows = s.plan.streaming
         let config = s.spatial
         let tail = config.effectiveRoomEnabled && config.layout != .crossfeed
             ? min(8,max(2, 2 * config.erPreset.roomScale * config.lateRt60Seconds + 0.4)) : 0
         let music = spatial.understand ? await AppleWorker.guidance(source) : MusicGuidance()
+        work.supply(music)
         try Task.checkCancellation()
         let spec = (s.converter == .jacket ? s.design : .standard).compatibleWithConversion(inputRate:sourceRate,outputRate:rate)
         let mode = s.upsample ? s.converter : .jacket
         func run(_ mode: SRCMode) throws -> PreparedAudio {
             try AudioPipeline.prepare(url:source,targetSampleRate:rate,filter:spec.resolvedFilter,
              designSpec:spec,peakProtection:s.protection,ceilingDb:s.ceilingDb,normalizationEnabled:s.normalization,
-             targetLufs:s.targetLufs,spatial:spatial,converter:mode,music:music,spatialExportTailSeconds:tail,
+             targetLufs:s.targetLufs,spatial:spatial,converter:mode,music:music,work:work,spatialExportTailSeconds:tail,
              isCancelled:{ Task.isCancelled })
         }
         let audio: PreparedAudio
         do { audio = try run(mode) }
         catch {
-            guard mode != .jacket, abs(rate-sourceRate) > 0.5, !Task.isCancelled else { throw error }
+            guard mode != .jacket, !work.startedSpatial, abs(rate-sourceRate) > 0.5, !Task.isCancelled else { throw error }
             audio = try run(.jacket)
         }
         guard audio.truncatedFrames == 0 else { throw failure("源文件未完整解码，已停止导出，以免生成不完整的 WAV。") }
@@ -236,6 +249,10 @@ public enum SpatialWAVExport {
                                           to url:URL, progress:(Progress)->Void) async throws -> Result {
         let format = audio.buffer.format
         let total = Int(audio.buffer.frameLength)
+        if let space = try? FileManager.default.attributesOfFileSystem(forPath:url.deletingLastPathComponent().path),
+           let free = space[.systemFreeSize] as? NSNumber, free.int64Value < Int64(total)*8 + 1_048_576 {
+            throw failure("目标磁盘空间不足，无法写入完整的双声道浮点 WAV。")
+        }
         let block: AVAudioFrameCount = 4096
         guard total > 0, format.channelCount == 2, !format.isInterleaved,
               let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:block)
@@ -268,6 +285,7 @@ public enum SpatialWAVExport {
             renderer.play()
         }
 
+        var expected = SHA256()
         var peak: Float = 0
         // This scope releases AVAudioFile to finalize the header before rename.
         do {
@@ -312,6 +330,9 @@ public enum SpatialWAVExport {
                         peak = max(peak,abs(sample))
                     }
                 }
+                for c in 0..<2 {
+                    expected.update(bufferPointer:UnsafeRawBufferPointer(start:data[c],count:Int(count)*4))
+                }
                 try file.write(from:out)
                 offset += Int(count)
                 if offset == total || (offset/Int(block)) % 12 == 0 {
@@ -327,7 +348,25 @@ public enum SpatialWAVExport {
               abs(check.fileFormat.sampleRate-format.sampleRate) < 0.01,
               check.fileFormat.commonFormat == .pcmFormatFloat32
         else { throw failure("导出的 WAV 格式或帧数校验失败。") }
-        return Result(frames:Int64(total),sampleRate:format.sampleRate,samplePeak:peak,
+        // Re-read the staged file in identical planar blocks before replacing
+        // the destination. A valid header alone cannot detect swapped channels.
+        var received = SHA256()
+        for offset in stride(from:0,to:total,by:Int(block)) {
+            try Task.checkCancellation()
+            if offset % (Int(block)*64) == 0 { await Task.yield() }
+            let n = min(Int(block), total-offset)
+            try check.read(into:buffer,frameCount:AVAudioFrameCount(n))
+            guard buffer.frameLength == n, let planes = buffer.floatChannelData else { throw failure("WAV 回读不完整") }
+            for c in 0..<2 {
+                received.update(bufferPointer:UnsafeRawBufferPointer(start:planes[c],count:n*4))
+            }
+        }
+        guard expected.finalize() == received.finalize() else { throw failure("WAV 回读与渲染 PCM 不一致") }
+        var path = audio.effectivePath(settings:s.spatial, converter:s.converter)
+        if let reference = s.reference, let hp = s.headphone {
+            path += abs(hp.sampleRate-reference.sampleRate) < 0.01 ? " · HpTF" : " · HpTF 采样率不符，已旁路"
+        }
+        return Result(frames:Int64(total),sampleRate:format.sampleRate,samplePeak:peak,signalPath:path,
                       usedCustomRenderer:audio.usesPreparedBinauralBuffer)
     }
 

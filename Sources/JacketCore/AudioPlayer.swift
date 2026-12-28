@@ -109,6 +109,9 @@ public final class AudioPlayer: ObservableObject {
     private var prepareStart = 0.0
     private var prefixEnd: Int?
     private var pendingPCM: BoundedPrefetchQueue<Int>?
+    private var nextPreparation: PrepareCancellation?
+    private var queuedDirect: (index:Int, id:UUID, audio:PreparedAudio)?
+    private var attemptedNext: Int?
     private var rollingTransport = false
     private var waitFrame: Int?
     private var elapsedPreparation: Double { (ProcessInfo.processInfo.systemUptime-prepareStart)*1000 }
@@ -229,6 +232,7 @@ public final class AudioPlayer: ObservableObject {
     @Published public var playbackMode: PlaybackMode {
         didSet {
             UserDefaults.standard.set(playbackMode.rawValue, forKey: "playback.mode")
+            if oldValue != playbackMode { invalidateDirectQueue() }
         }
     }
 
@@ -529,6 +533,7 @@ public final class AudioPlayer: ObservableObject {
         if currentTrack?.id == track.id, prepared != nil || isLoading {
             playlist = resolvedQueue
             playlistIndex = resolvedIndex
+            invalidateDirectQueue()
             togglePlay()
             return
         }
@@ -880,7 +885,7 @@ public final class AudioPlayer: ObservableObject {
             ))
         } else if sourceSampleRate > 0, abs(sourceSampleRate - playbackSampleRate) > 0.5 {
             items.append(OutputVerificationItem(id: "filter", label: "采样率转换",
-                detail: "系统转换器 · " + String(format: "%.1f → %.1f kHz", sourceSampleRate/1000, playbackSampleRate/1000),
+                detail: srcMode.title + " · " + String(format: "%.1f → %.1f kHz", sourceSampleRate/1000, playbackSampleRate/1000),
                 passed: !isLoading))
         } else if upsamplingEnabled {
             items.append(OutputVerificationItem(
@@ -898,6 +903,14 @@ public final class AudioPlayer: ObservableObject {
             ))
         }
 
+        if let prepared {
+            let clean = (previewingExport || !spatialSettings.enabled && !peakProtection && !normalizationEnabled)
+                && prepared.truncatedFrames == 0 && abs(prepared.sourceSampleRate - prepared.buffer.format.sampleRate) < 0.5
+                && currentNodeGain == 1 && currentTrack?.channels == 2
+            items.append(OutputVerificationItem(id:"pcm",label:"应用内 PCM",
+                detail:(clean ? "同率、无增益或空间处理" : "存在处理、增益或截断") + " · 未验证 DAC 逐位输出",
+                passed:true))
+        }
         outputVerification = OutputVerificationReport(
             deviceName: device.name,
             items: items
@@ -1319,6 +1332,7 @@ public final class AudioPlayer: ObservableObject {
                     self.isPlaying = false
                     self.stopTransport()
                 } else {
+                    if self.adoptQueuedDirect() { return }
                     self.isPlaying = false
                     self.currentTime = self.duration
                     self.advanceTrack(direction:1,automatic:true)
@@ -1362,6 +1376,10 @@ public final class AudioPlayer: ObservableObject {
 
     private func schedule(_ audio: PreparedAudio, offset: Double, autoplay: Bool) throws {
         scheduleToken += 1
+        nextPreparation?.cancel()
+        nextPreparation = nil
+        attemptedNext = nil
+        queuedDirect = nil
         let token = scheduleToken
         let format = audio.buffer.format
         let at = min(max(0,offset),Double(max(0,Int(audio.buffer.frameLength)-1))/format.sampleRate)
@@ -1389,7 +1407,8 @@ public final class AudioPlayer: ObservableObject {
             && connectedFormat?.isEqual(to: format) == true
             && connectedSpatial == useSpatial
             && (!useSpatial || (spatialRenderer.connectedLayout_ == spatialSettings.layout
-                && spatialRenderer.hasIndependentCenter == spatialSettings.usesIndependentCenter))
+                && spatialRenderer.hasIndependentCenter == (spatialSettings.usesIndependentCenter || spatialSettings.usesFiveDirections)
+                && spatialRenderer.hasFiveDirections == spatialSettings.usesFiveDirections))
         if !reusableGraph {
             // Rebuilding the node connection while the engine is running
             // leaves the render graph in a broken, silent state. Stop first.
@@ -1590,8 +1609,9 @@ public final class AudioPlayer: ObservableObject {
         let src = !converted ? "同率旁路" : (audio.filterInfo == nil ? srcMode.title : "Jacket FIR")
         let mirror = connectedSpatial ? spatialRenderer.mirrorAttenuationDb : 0
         let node = Double(currentNodeGain)
-        let backend = audio.usesPreparedBinauralBuffer ? "静态 HRIR / BRIR" :
-            (connectedSpatial ? spatialSettings.signalPath : "双声道")
+        let backend = connectedSpatial || audio.usesPreparedBinauralBuffer
+            ? audio.effectivePath(settings:spatialSettings,converter:srcMode,phaseActive:spatialRenderer.phaseActive)
+            : (queuedDirect == nil ? "双声道" : "双声道 · 下一首已连续排程")
         let levels = String(format:"前级 %.2f · 空间余量 %.2f · 镜像 %.2f · 播放 %.2f dB",
             audio.analysis.gainAppliedDb,20 * log10(max(1e-12,Double(audio.spatialHeadroomGain))),
             mirror,20 * log10(max(1e-12,node)))
@@ -1850,10 +1870,76 @@ public final class AudioPlayer: ObservableObject {
         ))
     }
 
+    // Same-clock native stereo only. Append to the running node so there is
+    // no player or device restart at the boundary. Never decode on the RT thread.
+    private func prefetchDirect() {
+        guard isPlaying, duration-currentTime <= 15, duration-currentTime > 0.25,
+              !connectedSpatial, !previewingExport, usesDirectFloatPath,
+              playbackMode == .sequential || playbackMode == .loopList,
+              queuedDirect == nil, nextPreparation == nil, attemptedNext != playlistIndex,
+              playlist.count > 1, let audio = prepared, audio.truncatedFrames == 0,
+              audio.sourceSampleRate == playbackSampleRate else { return }
+        let idx = playlistIndex + 1 == playlist.count && playbackMode == .loopList ? 0 : playlistIndex+1
+        guard playlist.indices.contains(idx) else { return }
+        attemptedNext = playlistIndex
+        let track = playlist[idx], rate = playbackSampleRate, token = scheduleToken
+        guard track.sampleRate == rate, track.channels == 2, targetOutputSampleRate(for:track) == rate else { return }
+        let cancel = PrepareCancellation()
+        nextPreparation = cancel
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            guard let file = try? AVAudioFile(forReading:track.url),
+                  file.processingFormat.sampleRate == rate, file.processingFormat.channelCount == 2,
+                  file.length > 0, file.length <= 16_777_216,
+                  let result = try? AudioPipeline.prepareDirect(url:track.url,isCancelled:{ cancel.isCancelled }),
+                  result.truncatedFrames == 0 else { return }
+            DispatchQueue.main.async {
+                guard let self, !cancel.isCancelled, self.scheduleToken == token,
+                      self.nextPreparation === cancel, self.usesDirectFloatPath,
+                      self.playlist.indices.contains(idx), self.playlist[idx].id == track.id,
+                      self.duration-self.currentTime > 0.12, self.engine.isRunning,
+                      result.buffer.format == self.prepared?.buffer.format else { return }
+                self.nextPreparation = nil
+                self.queuedDirect = (idx,track.id,result)
+                let advance = self.completion(for:token,end:nil)
+                self.playerNode.scheduleBuffer(result.buffer,at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in advance() }
+            }
+        }
+    }
+
+    private func adoptQueuedDirect() -> Bool {
+        guard let next = queuedDirect, playlist.indices.contains(next.index),
+              playlist[next.index].id == next.id, usesDirectFloatPath else { return false }
+        queuedDirect = nil
+        attemptedNext = nil
+        flushListening(pausing:true)
+        listeningEvent = nil
+        playlistIndex = next.index
+        currentTrack = playlist[next.index]
+        prepared = next.audio
+        analysis = next.audio.analysis
+        lastDSPStats = next.audio.dspStats
+        lastPreparationMs = next.audio.preparationMs
+        firstReadyMs = nil
+        playbackOffset -= duration
+        currentTime = 0
+        duration = next.audio.duration
+        if isPlaying { beginListening() }
+        return true
+    }
+
+    private func invalidateDirectQueue() {
+        nextPreparation?.cancel()
+        nextPreparation = nil
+        attemptedNext = nil
+        guard queuedDirect != nil else { return }
+        queuedDirect = nil
+        seek(to:currentTime)
+    }
+
     private func tick() {
         spatialRenderer.expireTrackedPoseIfNeeded()
         updateTime()
-        if isPlaying { streamingGate?.orient(to:currentTime) }
+        if isPlaying { streamingGate?.orient(to:currentTime); prefetchDirect() }
         if isPlaying && ProcessInfo.processInfo.systemUptime - lastListeningFlush >= 30 { flushListening(pausing: false) }
         tickCount += 1
         if tickCount % 5 == 0 {
@@ -1885,6 +1971,10 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func stopTransport() {
+        nextPreparation?.cancel()
+        nextPreparation = nil
+        attemptedNext = nil
+        queuedDirect = nil
         playerNode.stop()
         spatialRenderer.stop()
     }
@@ -2251,7 +2341,10 @@ public final class AudioPlayer: ObservableObject {
     public var spatialRenderSummary: String {
         if previewingExport { return "双耳 WAV · 直通试听" }
         let s = spatialSettings
-        guard s.enabled else { return "空间音频关闭 · 立体声直出" }
+        guard s.enabled else { return "空间音频关闭 · 立体声输出" }
+        if let prepared, !isLoading {
+            return prepared.effectivePath(settings:s,converter:srcMode,phaseActive:connectedSpatial ? spatialRenderer.phaseActive : nil)
+        }
         let state = isLoading ? "正在准备" : (connectedSpatial ? "空间图已连接" : "待播放")
         var parts = [s.layout.title, state, String(format: "%.1f kHz", playbackSampleRate / 1000)]
         if s.layout == .crossfeed {
@@ -2270,13 +2363,13 @@ public final class AudioPlayer: ObservableObject {
         guard isPlaying, prepared != nil else { return }
         if connectedSpatial {
             guard let elapsed = spatialRenderer.currentElapsedSeconds() else { return }
-            currentTime = min(duration, playbackOffset + elapsed)
+            currentTime = min(duration, max(0, playbackOffset + elapsed))
             return
         }
         guard let nodeTime = playerNode.lastRenderTime,
               let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
               playerTime.sampleRate > 0 else { return }
         let elapsed = Double(playerTime.sampleTime) / playbackSampleRate
-        currentTime = min(duration, playbackOffset + elapsed)
+        currentTime = min(duration, max(0, playbackOffset + elapsed))
     }
 }

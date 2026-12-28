@@ -39,6 +39,13 @@ public enum PrimaryAmbientConfidence {
         return max(0, min(1, 1 - band * max(primary, ambiguity)))
     }
 
+    /// Use the stricter of two residual ceilings. Applying both unchanged
+    /// would suppress the same onset or centre twice.
+    public static func incrementalSend(_ proposed: Double, kept: Double) -> Double {
+        let remaining = 1 - min(1,max(0,kept))
+        return remaining > 1e-12 ? min(1,max(0,proposed)/remaining) : 1
+    }
+
     public static func preserve(input: SIMD4<Double>, primary: SIMD4<Double>, send: Double) -> SIMD4<Double> {
         send == 1 ? primary : input - (input - primary) * send
     }

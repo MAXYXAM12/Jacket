@@ -56,15 +56,17 @@ final class WindowedPreparation {
     private let work: PreparationWork
     private let rate: Double
     private let diskBacked: Bool
-    private let length, step, overlap, lanes: Int
+    private let length, step, overlap, lanes, tailFrames: Int
+    private var panner: FrontPanner
     private var sender: ResidualRouting.Sender
     private var start = 0, sent = 0
     private var frozenMusic: MusicGuidance?
     private let cancelled: @Sendable () -> Bool
-    init(stereo:AVAudioPCMBuffer, config:SpatialPrepConfig, work:PreparationWork,
+    init(stereo:AVAudioPCMBuffer, config:SpatialPrepConfig, work:PreparationWork, tailFrames:Int = 0,
          diskBacked:Bool = false, cancelled:@escaping @Sendable () -> Bool) throws {
         let rate = stereo.format.sampleRate
-        let frames = stereo.frameLength
+        self.tailFrames = tailFrames
+        let frames = stereo.frameLength + AVAudioFrameCount(tailFrames)
         guard let mono = AVAudioFormat(standardFormatWithSampleRate:rate,channels:1),
               let l = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked),
               let r = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked),
@@ -87,7 +89,17 @@ final class WindowedPreparation {
         late = .init(rate:rate,config:config)
         frontRoom = .init(rate:rate,config:config)
         ambient = bed
+        panner = FrontPanner(rate:rate)
         var fronts = [l,r]
+        if config.fiveDirections {
+            for _ in 0..<3 {
+                guard let plane = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked) else {
+                    throw AudioPipelineError.trackTooLong
+                }
+                plane.frameLength = frames
+                fronts.append(plane)
+            }
+        }
         if config.centerAllocation > 0 {
             guard let c = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked) else {
                 throw AudioPipelineError.trackTooLong
@@ -121,7 +133,7 @@ final class WindowedPreparation {
             // The trailing overlap is still withheld. Publish one safe prefix
             // at a time during startup instead of waiting for three windows.
             // Begin wider parallel batches only after a two-window lead.
-            let steadyLanes = work.streamingGate == nil ? lanes : min(lanes,3)
+            let steadyLanes = work.streamingGate == nil && !work.offlineWindows ? lanes : min(lanes,3)
             // Start with shorter hop-aligned priors, growing gradually so the
             // second batch fits inside the first published playback interval.
             let hops = start == 0 ? 192 : start < step ? 224 : start < 2*step ? 288 : 384
@@ -181,6 +193,7 @@ final class WindowedPreparation {
                   frontRoom?.apply(l,r,span,cancelled:cancelled) != false,
                   late?.fill(l,r,output.lateBed,span,cancelled:cancelled) != false,
                   ResidualRouting.allocate(l,r,center,span,config.centerAllocation,cancelled),
+                  panner.apply(output.buffers,span,cancelled:cancelled),
                   scene.fill(span,cancelled:cancelled), !cancelled() else { throw AudioPipelineError.cancelled }
             if diskBacked {
                 // Hint only for immutable file-backed pages behind the lead.
@@ -201,9 +214,23 @@ final class WindowedPreparation {
         }
         if final {
             guard sent == decoded, sent > 0 else { throw AudioPipelineError.invalidSource }
-            if decoded != Int(ambient.frameLength) {
-                output.lateBed?.frameLength = AVAudioFrameCount(decoded)
-                for b in output.buffers + [ambient] + output.routed { b.frameLength = AVAudioFrameCount(decoded) }
+            let total = decoded + tailFrames
+            guard total <= Int(ambient.frameLength) else { throw AudioPipelineError.trackTooLong }
+            if total != Int(ambient.frameLength) {
+                output.lateBed?.frameLength = AVAudioFrameCount(total)
+                for b in output.buffers + [ambient] + output.routed { b.frameLength = AVAudioFrameCount(total) }
+            }
+            // Keep the last analysis window identical to playback. Only the
+            // causal room and routing filters see the zero excitation.
+            if tailFrames > 0 {
+                for p in [l,r,y[0],y[1]] { (p + decoded).update(repeating:0,count:tailFrames) }
+                center?.advanced(by:decoded).update(repeating:0,count:tailFrames)
+                let span = decoded..<total
+                guard frontRoom?.apply(l,r,span,cancelled:cancelled) != false,
+                      late?.fill(l,r,output.lateBed,span,cancelled:cancelled) != false,
+                      ResidualRouting.allocate(l,r,center,span,config.centerAllocation,cancelled),
+                  panner.apply(output.buffers,span,cancelled:cancelled),
+                      scene.fill(span,cancelled:cancelled) else { throw AudioPipelineError.cancelled }
             }
         }
     }

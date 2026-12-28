@@ -22,6 +22,7 @@ public final class SpatialRenderer {
     private var latePlayer: AVAudioPlayerNode?
     private var latePoints = [AVAudioPlayerNode]()
     private var rays: [(player: AVAudioPlayerNode, mixer: AVAudioMixerNode?, side: Int, path: ImageSourceRoom.Reflection)] = []
+    var phaseActive: Bool { phase != nil }
     private var phase: PhaseTransport?
     private var limiter: AVAudioUnitEffect?
     private var transportWantsPlay = false
@@ -31,7 +32,9 @@ public final class SpatialRenderer {
     public var onNote: ((String) -> Void)?
     private var connectedLayout: SpatialLayout?
     private(set) var hasIndependentCenter = false
-    private var frontCount: Int { hasIndependentCenter ? 3 : 2 }
+    var hasFiveDirections: Bool { inner.count == 2 }
+    private var inner: [AVAudioPlayerNode] = []
+    private var frontCount: Int { hasIndependentCenter ? 3 + inner.count : 2 }
     private var activeClockNode: AVAudioPlayerNode?
     private var currentSettings = SpatialSettings()
     private var volume: Float = 1
@@ -132,7 +135,7 @@ public final class SpatialRenderer {
         }
 
         let s = currentSettings
-        hasIndependentCenter = layout == .adaptive && s.usesIndependentCenter
+        hasIndependentCenter = layout == .adaptive && (s.usesIndependentCenter || s.usesFiveDirections)
         route = layout == .adaptive ? s.effectiveAmbient : .bed
         let algorithm: AVAudio3DMixingRenderingAlgorithm = s.next.backend == .automatic ? .auto : .HRTFHQ
         environment.renderingAlgorithm = algorithm
@@ -153,6 +156,7 @@ public final class SpatialRenderer {
         if layout.hasPointSources {
             if layout == .msThree || hasIndependentCenter { try point(centerPlayer) }
             try point(leftPlayer); try point(rightPlayer)
+            if layout == .adaptive && s.usesFiveDirections { inner = [try extra(),try extra()] }
         }
         if layout == .ambienceBed || layout == .adaptive {
             if route == .points || route == .diffuse || route == .multiband {
@@ -215,6 +219,7 @@ public final class SpatialRenderer {
             engine.disconnectNodeOutput(node)
             engine.detach(node)
         }
+        inner.removeAll()
         extraNodes.removeAll()
         latePlayer = nil
         latePoints.removeAll()
@@ -280,6 +285,9 @@ public final class SpatialRenderer {
             : AVAudio3DPoint(x:0,y:cY,z:-cR)
         leftPlayer.position = AVAudio3DPoint(x: -sin(az) * sR, y: sY, z: -cos(az) * sR)
         rightPlayer.position = AVAudio3DPoint(x: sin(az) * sR, y: sY, z: -cos(az) * sR)
+        for (i,node) in inner.enumerated() {
+            node.position = AVAudio3DPoint(x:(i == 0 ? -1 : 1)*sin(az/2)*sR,y:sY,z:-cos(az/2)*sR)
+        }
         for (i,node) in latePoints.enumerated() {
             let angle=Float(DiffuseFDN.Multiband.angles[i])*Float.pi/180
             let r=Float(s.distanceReferenceMeters)
@@ -322,6 +330,7 @@ public final class SpatialRenderer {
         if enabled { reverb.level = Float(s.lateLevelDb) }
         let send = enabled ? Float(s.sideReverbBlend) : 0
         centerPlayer.reverbBlend = hasIndependentCenter ? send : (enabled ? Float(s.centerReverbBlend) : 0)
+        for node in inner { node.reverbBlend = send }
         leftPlayer.reverbBlend = send
         rightPlayer.reverbBlend = send
         bedPlayer.reverbBlend = connectedLayout == .ambienceBed ? send : 0
@@ -342,7 +351,8 @@ public final class SpatialRenderer {
         // second full reserve just for enabling another set of mirror paths.
         let stereoRays = rays.reduce(0.0) { $0 + ($1.side < 2 ? $1.path.gain * rayGain : 0) }
         let centerRays = rays.reduce(0.0) { $0 + ($1.side == 2 ? $1.path.gain * rayGain : 0) }
-        let extra = max(stereoRays, sqrt(2.0) * centerRays)
+        let innerRays = rays.reduce(0.0) { $0 + ($1.side > 2 ? $1.path.gain * rayGain : 0) }
+        let extra = max(stereoRays, sqrt(2.0) * centerRays, innerRays)
         mirrorAttenuationDb = -20 * log10(1 + extra)
         let gain = volume * headroomGain / Float(1 + extra)
         environment?.outputVolume = gain
@@ -352,6 +362,7 @@ public final class SpatialRenderer {
         let foreground: Float = adaptive ? frontMix : 1
         latePlayer?.volume = foreground
         for point in latePoints { point.volume=foreground }
+        for node in inner { node.volume = foreground }
         leftPlayer.volume = foreground
         rightPlayer.volume = foreground
         for ray in rays {
@@ -459,6 +470,7 @@ public final class SpatialRenderer {
             leftPlayer.scheduleBuffer(front[0],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
             rightPlayer.scheduleBuffer(front[1])
             if hasIndependentCenter { centerPlayer.scheduleBuffer(front[2]) }
+            for (i,node) in inner.enumerated() { node.scheduleBuffer(front[i+3]) }
             activeClockNode = leftPlayer
             for ray in rays {
                 let delay = AVAudioFramePosition((ray.path.relativeDelaySeconds * rate).rounded())
@@ -518,6 +530,7 @@ public final class SpatialRenderer {
         for ray in rays { ray.player.scheduleBuffer(windows[ray.side]) }
         rightPlayer.scheduleBuffer(windows[1])
         if hasIndependentCenter { centerPlayer.scheduleBuffer(windows[2]) }
+        for (i,node) in inner.enumerated() { node.scheduleBuffer(windows[i+3]) }
         leftPlayer.scheduleBuffer(windows[0],at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
     }
 
@@ -596,7 +609,8 @@ public final class SpatialRenderer {
         case .adaptive:
             let front = hasIndependentCenter ? [leftPlayer,rightPlayer,centerPlayer] : [leftPlayer,rightPlayer]
             let rear = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
-            return front + rear + rays.map { $0.player } + (latePlayer.map { [$0] } ?? []) + latePoints
+            let direct = front + inner
+            return direct + rear + rays.map { $0.player } + (latePlayer.map { [$0] } ?? []) + latePoints
         case .ambienceBed, .crossfeed: return [bedPlayer]
         case nil: return []
         }

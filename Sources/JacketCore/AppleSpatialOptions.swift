@@ -74,6 +74,11 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
         set { protectSustains = newValue ? true : nil }
     }
     // Absent fields keep legacy presets bit-for-bit on the original LR path.
+    private var fiveFront: Bool?
+    public var fiveDirections: Bool {
+        get { fiveFront ?? false }
+        set { fiveFront = newValue ? true : nil }
+    }
     private var lcrEnabled: Bool?
     private var lcrAmount: Double?
     public var independentCenter: Bool {
@@ -88,6 +93,11 @@ public struct AppleSpatialOptions: Codable, Equatable, Sendable {
     private var secondOrder: Bool?
     private var timingOffset: Bool?
     private var noTail: Bool?
+    private var linkedWet: Bool?
+    public var jointRoomBudget: Bool {
+        get { linkedWet ?? false }
+        set { linkedWet = newValue ? true : nil }
+    }
     private var lateSendBudget: Bool?
     public var lateSendBudgetEnabled: Bool {
         get { lateSendBudget ?? false }
@@ -208,9 +218,13 @@ public extension SpatialSettings {
         result.yawSign=HeadYawCalibration.defaultSign
         return result
     }
+    var usesFiveDirections: Bool {
+        enabled && layout == .adaptive && adaptiveAmbientBlend > 0 &&
+        primaryAmbientAlgorithm == .covarianceModel && next.fiveDirections && !usesPhase
+    }
     var usesIndependentCenter: Bool {
         layout == .adaptive && adaptiveAmbientBlend > 0 && primaryAmbientAlgorithm == .covarianceModel &&
-        next.nmfEnabled && next.independentCenter && next.centerAllocation > 0 && !usesPhase
+        !usesFiveDirections && next.nmfEnabled && next.independentCenter && next.centerAllocation > 0 && !usesPhase
     }
     var canUsePhase: Bool { layout == .directStereo || layout == .adaptive }
     var usesPhase: Bool { canUsePhase && next.backend == .phase }

@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-import JacketCore
+@_spi(Validation) import JacketCore
 
 @MainActor func checkSpatialWAVExport() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("jacket-wav-\(UUID())")
@@ -20,6 +20,7 @@ import JacketCore
         let file = try AVAudioFile(forWriting:source,settings:format.settings,commonFormat:.pcmFormatFloat32,interleaved:false)
         try file.write(from:input)
     }
+    try await check151(directory)
     let original = try Data(contentsOf:source)
     var s = SpatialSettings()
     s.enabled = true; s.layout = .crossfeed; s.erEnabled = false
@@ -115,4 +116,105 @@ import JacketCore
     catch { rejected = true }
     try expect(rejected && !FileManager.default.fileExists(atPath:forbidden.path),"PHASE export rejects rather than substitutes")
     print("PASS spatial WAV: fixed-pose Crossfeed, frame counts, cancellation and PHASE guard")
+}
+
+@MainActor private func check151(_ directory:URL) async throws {
+    // Float32 exactly represents signed 16/24-bit PCM. Use asymmetric planes
+    // and an odd remainder so a swap or short final block fails.
+    let rate = 48_000.0
+    let fmt = AudioPipeline.makeOutputFormat(targetSampleRate:rate)
+    for bits in [16,24,32] {
+        let url = directory.appendingPathComponent("direct-\(bits).wav")
+        let n = 32771
+        let b = try require(AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:AVAudioFrameCount(n)),"fixture")
+        b.frameLength = b.frameCapacity
+        let x = b.floatChannelData!
+        let scale = Float(1 << (bits == 16 ? 15 : 23))
+        for i in 0..<n {
+            x[0][i] = Float((i*3571)%Int(scale)-Int(scale/2))/scale
+            x[1][i] = bits == 32 ? Float(sin(Double(i)*0.05)*0.7) : (x[0][i] == 0 ? 0 : -x[0][i])
+        }
+        // Build bytes directly: system Float→integer writers may add dither.
+        var bytes = Data("RIFF".utf8)
+        func put(_ v:UInt32, _ count:Int = 4) {
+            for k in 0..<count { bytes.append(UInt8(truncatingIfNeeded:v >> (k*8))) }
+        }
+        let stride = bits/4
+        put(UInt32(36+n*stride)); bytes.append(Data("WAVEfmt ".utf8))
+        put(16); put(bits == 32 ? 3 : 1,2); put(2,2); put(48000); put(UInt32(48000*stride))
+        put(UInt32(stride),2); put(UInt32(bits),2); bytes.append(Data("data".utf8)); put(UInt32(n*stride))
+        for i in 0..<n {
+            for c in 0..<2 {
+                put(bits == 32 ? x[c][i].bitPattern : UInt32(bitPattern:Int32(x[c][i]*scale)),bits/8)
+            }
+        }
+        try bytes.write(to:url)
+        let direct = try AudioPipeline.prepareDirect(url:url)
+        try expect(direct.truncatedFrames == 0 && direct.buffer.frameLength == n,"direct frame count")
+        for c in 0..<2 {
+            try expect(memcmp(x[c],direct.buffer.floatChannelData![c],n*4)==0,"exact Float32 decode \(bits)")
+        }
+        print("PASS native PCM",bits,"→ Float32")
+    }
+    let url = try makeTestFile(rate:rate,seconds:5.138)
+    defer { try? FileManager.default.removeItem(at:url) }
+    var s = SpatialSettings.adaptiveReference
+    s.enabled = true; s.streamingAnalysis = true; s.next.understand = false
+    s.next.backend = .hrtfHQ; s.trackingEnabled = false; s.outputLimiter = false
+    s.next.adaptiveRoom = true; s.erEnabled = true; s.next.room = .calibrated
+    s.next.lateEnabled = true; s.next.jointRoomBudget = true
+    s.earlyLevelDb = -2; s.lateLevelDb = -5; s.sideReverbBlend = 0.7
+    s.next.independentCenter = true; s.next.fiveDirections = true
+    s.next.confidenceProtectionEnabled = true; s.next.multiResolution = true
+    try expect(s.usesFiveDirections && !s.usesIndependentCenter && DirectionalRoom.wetTrimDB(s) < 0,"five-way topology / wet budget")
+    let audit = try SpatialAudit.run(s)
+    try expect(audit.foldError < 1e-6 && audit.fiveDirectionEnergy.allSatisfy { $0 > 0 },"five-way fold")
+    let plan = SpatialExportSettings(spatial:s)
+    let work = PreparationWork(expectsMusic:false,prefix:{ _,_ in })
+    let ref = try AudioPipeline.prepare(url:url,targetSampleRate:rate,peakProtection:false,ceilingDb:-1,
+        spatial:.init(settings:s),work:work)
+    let out = try await SpatialWAVExport.prepare(url,settings:plan)
+    let n = Int(ref.buffer.frameLength)
+    func buses(_ a:PreparedAudio) -> [AVAudioPCMBuffer] {
+        guard let c = a.spatial else { return [] }
+        return c.buffers + c.routed + [c.stereoBuffer,c.lateBed].compactMap { $0 }
+    }
+    try expect(ref.spatial?.buffers.count == 5 && buses(ref).count == buses(out).count && out.buffer.frameLength > n,"streaming topology")
+    for (a,b) in zip(buses(ref),buses(out)) {
+        for c in 0..<Int(a.format.channelCount) {
+            try expect(memcmp(a.floatChannelData![c],b.floatChannelData![c],n*4)==0,"windowed program null")
+        }
+    }
+    print("PASS windowed 5-way PCM, fold",audit.foldError,"wet trim",DirectionalRoom.wetTrimDB(s))
+    guard AppleCapabilities.spatialMixer else { return }
+    let path = directory.appendingPathComponent("five.wav")
+    _ = try await SpatialWAVExport.write(source:url,to:path,settings:plan)
+    let wav = try AVAudioFile(forReading:path)
+    let engine = AVAudioEngine()
+    try engine.enableManualRenderingMode(.offline,format:fmt,maximumFrameCount:4096)
+    let renderer = SpatialRenderer(engine:engine)
+    defer { renderer.stop(); engine.stop(); renderer.disconnect() }
+    renderer.apply(s)
+    try renderer.connect(layout:s.layout,outputFormat:fmt)
+    renderer.setHeadroomGain(ref.spatialHeadroomGain)
+    engine.prepare(); try engine.start()
+    try renderer.schedule(channels:ref.spatial,stereoBuffer:ref.buffer,layout:s.layout,offset:0,completion:{})
+    renderer.restoreListener(); renderer.play()
+    let a = try require(AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:4096),"reference mixer")
+    let b = try require(AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:4096),"readback")
+    var power = 0.0, difference = 0.0, peak = 0.0
+    for offset in stride(from:0,to:n,by:4096) {
+        let len = AVAudioFrameCount(min(4096,n-offset))
+        guard try engine.renderOffline(len,to:a) == .success else { throw CheckError(message:"manual playback") }
+        try wav.read(into:b,frameCount:len)
+        try expect(a.frameLength == len && b.frameLength == len,"aligned mixer blocks")
+        for c in 0..<2 {
+            for i in 0..<Int(len) {
+                let x = Double(a.floatChannelData![c][i]), d = x-Double(b.floatChannelData![c][i])
+                power += x*x; difference += d*d; peak = max(peak,abs(d))
+            }
+        }
+    }
+    print("Apple mixer vs WAV · peak",peak,"relative RMS",sqrt(difference/max(1e-20,power)))
+    try expect(power > 1e-9 && difference < power*1e-6,"independent mixer vs WAV below -60 dB")
 }

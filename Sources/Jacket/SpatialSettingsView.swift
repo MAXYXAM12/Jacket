@@ -368,6 +368,7 @@ struct SpatialSettingsView: View {
                         measuring = true
                         Task {
                             let report = await Task.detached(priority:.utility) { try? SpatialAudit.run(snapshot) }.value
+                            guard draft == snapshot else { measuring = false; audit = nil; return }
                             audit = report
                             measuring = false
                             if report == nil { actionMessage = "分析未完成" }
@@ -389,8 +390,12 @@ struct SpatialSettingsView: View {
                     }
                 }
                 Text("使用合成信号和当前草稿，记录双耳渲染前的各级能量，不读取曲库。").font(.caption).foregroundStyle(.secondary)
+                    .onChange(of:draft) { _,_ in audit = nil }
                 if let audit {
                     Text(audit.path).font(.caption)
+                    if draft.usesFiveDirections {
+                        FiveDirectionChart(energy:audit.fiveDirectionEnergy)
+                    }
                     if audit.residualRetention.contains(where:{ $0 != nil }) {
                         Text("置信保护后保留的候选环境能量").font(.caption)
                         ForEach(0..<3,id:\.self) { i in
@@ -486,9 +491,15 @@ struct SpatialSettingsView: View {
 
     @ViewBuilder
     private var independentCenterControls: some View {
-        let supported = draft.next.nmfEnabled && !draft.usesPhase
+        Toggle("五方向主声（实验）",isOn:binding(\.next.fiveDirections))
+            .disabled(draft.usesPhase && !draft.next.fiveDirections)
+        if draft.usesFiveDirections {
+            Text("按前方声像连续分配至中央、半角和外侧音箱。替代独立中置，仅用于本地播放和导出。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        let supported = draft.next.nmfEnabled && !draft.usesPhase && !draft.usesFiveDirections
         Toggle("独立中置 L/C/R（实验）", isOn: binding(\.next.independentCenter))
-            .disabled(!supported && !draft.next.independentCenter)
+            .disabled(draft.usesFiveDirections || (!supported && !draft.next.independentCenter))
         if supported && draft.next.independentCenter {
             HStack {
                 Text("中置分配")
@@ -497,7 +508,7 @@ struct SpatialSettingsView: View {
             }
             Text("把稳定的居中成分移至正前方。0% 恢复双音箱。中置可能包含多种乐器。")
                 .font(.caption).foregroundStyle(.secondary)
-        } else if !supported {
+        } else if !supported && !draft.usesFiveDirections {
             Text("独立中置需要 NMF / EM 和 HRTF HQ 或 Auto。当前使用前方双音箱。")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -662,6 +673,11 @@ struct SpatialSettingsView: View {
         Toggle("增加二阶反射",isOn:binding(\.next.extraReflections))
         Toggle("微调左右到达时间",isOn:binding(\.next.staggeredReflections))
         Text("侧墙时间偏移最多 0.37 ms。中置保持左右对称。").font(.caption).foregroundStyle(.secondary)
+        Toggle("联动早反射和晚混响（实验）",isOn:binding(\.next.jointRoomBudget))
+        if draft.next.jointRoomBudget {
+            Text(String(format:"发送端联合修正 %+.2f dB · 按最强声源的中频路径功率估算，超过 −9 dB 时等比降低 ER 和 LR。",DirectionalRoom.wetTrimDB(draft)))
+                .font(.caption).foregroundStyle(.secondary)
+        }
         EarlyReflectionPreview(settings:draft)
         Toggle("独立晚混响",isOn:binding(\.next.lateEnabled))
         if draft.next.lateEnabled {
@@ -908,5 +924,22 @@ struct SpatialSettingsView: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+private struct FiveDirectionChart: View {
+    let energy: [Double]
+    var body: some View {
+        let sum = max(1e-20,energy.reduce(0,+))
+        VStack(alignment:.leading) {
+            Text("前方五路相对能量 · 双耳渲染前").font(.caption)
+            ForEach(0..<min(5,energy.count), id:\.self) { index in
+                HStack {
+                    Text(["左","左中","中","右中","右"][index]).frame(width:34)
+                    ProgressView(value:energy[index]/sum)
+                    Text(energy[index]/sum,format:.percent.precision(.fractionLength(1))).monospacedDigit()
+                }.font(.caption)
+            }
+        }
     }
 }

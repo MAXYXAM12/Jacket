@@ -186,7 +186,7 @@ public enum SpatialRoomProcessor {
               sampleRate.isFinite, sampleRate >= 8_000, sampleRate <= 384_000 else { return [] }
         let send = s.layout == .msThree && side == 0 ? s.centerReverbBlend : s.sideReverbBlend
         guard send > 0 else { return [] }
-        let offset = s.earlyLevelDb + 20 * log10(send)
+        let offset = s.earlyLevelDb + DirectionalRoom.wetTrimDB(s) + 20 * log10(send)
         if s.usesRays {
             return SpatialScene.reflections(s, side: side).filter { $0.gain > 0 }.map {
                 EarlyTap(milliseconds: 1000 * ($0.relativeDelaySeconds * sampleRate).rounded() / sampleRate,

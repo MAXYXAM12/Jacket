@@ -77,7 +77,7 @@ import UniformTypeIdentifiers
                 }
                 let info = String(format:"%.4g kHz · 双耳立体声 · 32-bit Float WAV",result.sampleRate/1000)
                 let peak = result.samplePeak > 1 ? "\n样本峰值超过 0 dBFS；浮点文件保留超量程数据，转整数或播放前建议衰减。" : ""
-                self.outcome = Outcome(message:destination.lastPathComponent+"\n"+info+peak+"\n试听时请关闭 Jacket 和系统空间化。",url:destination)
+                self.outcome = Outcome(message:destination.lastPathComponent+"\n"+info+"\n"+result.signalPath+"\nPCM 回读校验通过"+peak+"\n试听时请关闭 Jacket 和系统空间化。",url:destination)
             } catch {
                 if !Task.isCancelled {
                     self.outcome = Outcome(message:error.localizedDescription,url:nil)

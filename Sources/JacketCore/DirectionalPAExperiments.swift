@@ -74,8 +74,7 @@ public struct DirectionalSendCovariance {
     }
 }
 
-/// Laboratory-only five-angle allocation with a fixed complementary stereo
-/// fold. Not a source separator or a wired five-node binaural renderer.
+/// Complementary stereo fold. Runtime scales the nominal angles to the selected aperture.
 public enum FiveDirectionPrimary {
     public static let angles: [Double] = [-60,-30,0,30,60]
 

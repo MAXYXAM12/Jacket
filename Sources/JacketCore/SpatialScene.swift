@@ -10,8 +10,8 @@ public enum SpatialScene {
         let center = SIMD3(max(2.4*scale,radius+0.5),max(1.5,1.5*scale),max(3.2*scale,radius+0.5))
         // Adaptive buffers use L,R,C order. The centre shares the same
         // listener distance, elevation and room dimensions as the side pair.
-        let sourceAngle = side == 2 ? 0 : angle
-        let location = center + SIMD3((side==0 ? -1:1)*radius*sin(sourceAngle),s.sideElevationMeters,-radius*cos(sourceAngle))
+        let sourceAngle = side == 2 ? 0 : (side >= 3 ? angle/2 : angle)
+        let location = center + SIMD3((side==0 || side==3 ? -1:1)*radius*sin(sourceAngle),s.sideElevationMeters,-radius*cos(sourceAngle))
         return ImageSourceRoom.firstOrder(dimensions:center*2,source:location,listener:center,
             reflection:[0.64,0.64,0.32,0.45,0.56,0.52])
     }

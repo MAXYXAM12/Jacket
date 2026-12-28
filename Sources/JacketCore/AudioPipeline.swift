@@ -106,6 +106,7 @@ public enum AudioPipeline {
         blockFrames: Int = 65_536
     ) -> Bool {
         let ns = error as NSError
+        guard remainingFrames >= 0 && remainingFrames <= blockFrames else { return false }
         if ns.domain == NSOSStatusErrorDomain, ns.code == -39 {
             return true
         }
@@ -171,7 +172,7 @@ public enum AudioPipeline {
             ? Int((min(8, max(0, spatialExportTailSeconds)) * targetSampleRate).rounded(.up)) : 0
         guard totalFrames <= Int(AVAudioFrameCount.max) - tailFrames else { throw AudioPipelineError.trackTooLong }
         let format = makeOutputFormat(targetSampleRate: targetSampleRate)
-        let usesWindowedPath = spatial?.streaming == true && work?.prefix != nil &&
+        let usesWindowedPath = spatial?.streaming == true && (work?.prefix != nil || work?.offlineWindows == true) &&
             !peakProtection && !normalizationEnabled
         // Keep very long rolling PCM on disk rather than in heap buffers.
         // Short tracks retain the ordinary memory path.
@@ -219,7 +220,7 @@ public enum AudioPipeline {
         let rolling: WindowedPreparation?
         if let spatial, let work, usesWindowedPath {
             do {
-                rolling = try WindowedPreparation(stereo:buffer,config:spatial,work:work,
+                rolling = try WindowedPreparation(stereo:buffer,config:spatial,work:work,tailFrames:tailFrames,
                                                   diskBacked:diskBacked,cancelled:isCancelled)
             } catch {
                 if diskBacked {
@@ -333,10 +334,12 @@ public enum AudioPipeline {
             throw AudioPipelineError.trackTooLong
         }
         var converter: AVAudioConverter?
-        if file.processingFormat != format {
-            converter = AVAudioConverter(from: file.processingFormat, to: format)
-            converter?.downmix = true
-            converter?.dither = false
+        let input = file.processingFormat
+        if input.channelCount != 2 || input.commonFormat != .pcmFormatFloat32 || input.isInterleaved {
+            guard let mix = AVAudioConverter(from:input,to:format) else { throw AudioPipelineError.invalidSource }
+            mix.downmix = true
+            mix.dither = false
+            converter = mix
         }
         let source = AVAudioPCMBuffer(
             pcmFormat: file.processingFormat,
@@ -392,7 +395,9 @@ public enum AudioPipeline {
                 rendered = source
             }
             let count2 = Int(rendered.frameLength)
-            guard count2 > 0, let data = rendered.floatChannelData else { continue }
+            guard count2 > 0, let data = rendered.floatChannelData else {
+                throw AudioPipelineError.conversionFailed("解码器在文件结束前停止输出")
+            }
             let room = frames - written
             let take = min(count2, room)
             guard take > 0 else { break }
@@ -423,6 +428,8 @@ public enum AudioPipeline {
             ])
             written += take
         }
+        guard written > 0 else { throw AudioPipelineError.invalidSource }
+        truncated = max(truncated, frames - written)
         output.frameLength = AVAudioFrameCount(written)
         if truncated > 0 { applyTailFade(output, sampleRate: sourceRate) }
         return PreparedAudio(
@@ -494,7 +501,7 @@ public enum AudioPipeline {
         let gain = gainDb < -0.0001 ? pow(10.0, gainDb / 20.0) : 1.0
         var written = 0
         let destinationData = destination?.floatChannelData
-        let capacity = destination.map { Int($0.frameCapacity) } ?? 0
+        let capacity = destination.map { min(totalFrames,Int($0.frameCapacity)) } ?? 0
         var renderSeconds = 0.0
         var analysisSeconds = 0.0
         var writeSeconds = 0.0
@@ -668,6 +675,9 @@ final class ChunkDecoder {
         }
         guard inputBuffer.frameLength > 0 else {
             reachedEnd = true
+            guard remaining <= AVAudioFramePosition(ChunkDecoder.blockFrames) else {
+                throw AudioPipelineError.conversionFailed("音频文件在预计结束前停止解码")
+            }
             truncatedFrames = Int(remaining)
             return nil
         }
@@ -691,7 +701,7 @@ final class ChunkDecoder {
                 throw AudioPipelineError.conversionFailed("解码 status \(status.rawValue)")
             }
             guard outputBuffer.frameLength > 0, let data = outputBuffer.floatChannelData else {
-                return []
+                throw AudioPipelineError.conversionFailed("声道转换未生成 PCM")
             }
             let count = Int(outputBuffer.frameLength)
             return (0..<2).map { channel in

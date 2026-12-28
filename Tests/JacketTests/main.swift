@@ -337,8 +337,9 @@ func checkPolyphaseFilters() throws {
 func checkDecoderEOFHandling() throws {
     let eof = NSError(domain: NSOSStatusErrorDomain, code: -39)
     try expect(
-        AudioPipeline.isEndOfStreamRead(eof, remainingFrames: 5_000_000),
-        "文件尾错误应被识别为流结束"
+        !AudioPipeline.isEndOfStreamRead(eof, remainingFrames: 5_000_000)
+            && AudioPipeline.isEndOfStreamRead(eof, remainingFrames: 1_336),
+        "只允许在末块内将 EOF 视为流结束"
     )
     let generic = NSError(domain: "Foundation._GenericObjCError", code: 0)
     try expect(

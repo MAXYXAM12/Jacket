@@ -331,9 +331,10 @@ public final class ModelPrimaryAmbientProcessor {
                     func neighbor(_ j: Int) -> StereoCovariance {
                         StereoCovariance(ll:sa[j],rr:sb[j],crossReal:sc[j],crossImag:sd[j])
                     }
-                    let send = PrimaryAmbientConfidence.residualSend(hz:frequency,long:long,short:short,
+                    let proposed = PrimaryAmbientConfidence.residualSend(hz:frequency,long:long,short:short,
                         lower:neighbor(max(0,k-1)),upper:neighbor(min(bins-1,k+1)),onset:attack,
                         foregroundConfidence:confidence)
+                    let send = PrimaryAmbientConfidence.incrementalSend(proposed,kept:keep)
                     auditEvidence?.add(frequency,SIMD4(frame.lr[k],frame.li[k],frame.rr[k],frame.ri[k])-protected,send)
                     protected = PrimaryAmbientConfidence.preserve(
                         input:SIMD4(frame.lr[k],frame.li[k],frame.rr[k],frame.ri[k]),primary:protected,send:send)

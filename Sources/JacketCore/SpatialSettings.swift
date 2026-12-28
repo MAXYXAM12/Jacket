@@ -32,7 +32,7 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
         case .directStereo: return "左右 HRTF 点声源；关闭房间为 Monitor，打开房间为 Room"
         case .stereoMonitor: return "双点声源 HRTF，不添加房间混响或额外 Crossfeed"
         case .crossfeed: return "仅低通延迟交叉混入与中央声像增益补偿，不经过 HRTF"
-        case .adaptive: return "P/A 将主声分配至前方双音箱或实验性 L/C/R，环境声可分配至侧后方或环境床"
+        case .adaptive: return "P/A 将主声分配至前方双音箱、独立中置或五方向声源，环境声可分配至侧后方或环境床"
         case .speakerNatural: return "±32° 虚拟音箱，加入延迟、低通 Crossfeed，空间化更温和"
         case .ambienceBed: return "原立体声整体作为环境床渲染并随头旋转"
         }
@@ -486,6 +486,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     public var covarianceStrength = 0.0
     public var directionalSendCovariance = 0.0
     public var fdnEnabled = false
+    public var fiveDirections = false
     public var centerAllocation = 0.0
     public var protectSustains = false
     public var refinement = RefinementMode.off
@@ -660,7 +661,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             earlyDelayMs: room ? settings.earlyDelayMs : defaults.earlyDelayMs,
             earlyLevelDb: room ? settings.earlyLevelDb : defaults.earlyLevelDb,
             lateRt60Seconds: (room || tail) ? settings.lateRt60Seconds : defaults.lateRt60Seconds,
-            lateLevelDb: (room || tail) ? settings.lateLevelDb : defaults.lateLevelDb,
+            lateLevelDb: (room || tail) ? settings.lateLevelDb + DirectionalRoom.wetTrimDB(settings) : defaults.lateLevelDb,
             lateDampingHz: (room || tail) ? settings.lateDampingHz : defaults.lateDampingHz,
             transientProtection: room ? settings.transientProtection : defaults.transientProtection,
             centerReverbBlend: room && ms ? settings.centerReverbBlend : defaults.centerReverbBlend,
@@ -677,6 +678,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         midSend = decomposing ? settings.next.midSend : 1
         sideSend = decomposing ? settings.next.sideSend : 1
         streaming = model && settings.streamingAnalysis && !settings.usesPhase
+        fiveDirections = settings.usesFiveDirections
         centerAllocation = settings.usesIndependentCenter ? settings.next.centerAllocation : 0
         refinement = model ? settings.next.refinement : .off
         protectSustains = model && settings.next.wpeEnabled && settings.next.sustainProtectionEnabled

@@ -141,14 +141,15 @@ struct EarlyReflectionPreview: View {
     @ViewState private var channel = 0
 
     var body: some View {
-        let side = channel == 2 && !settings.usesIndependentCenter ? 0 : channel
+        let hasCenter = settings.usesIndependentCenter || settings.usesFiveDirections
+        let side = channel == 2 && !hasCenter ? 0 : channel
         let taps = SpatialRoomProcessor.earlyTaps(settings: settings, side: side)
         let end = max(5.0, (taps.map(\.milliseconds).max() ?? 0) * 1.16)
         let floor = min(-65, (taps.map(\.gainDb).min() ?? -65) - 5)
         VStack(alignment: .leading, spacing: 6) {
             Picker("反射声源", selection: $channel) {
                 Text(settings.layout == .msThree ? "Mid" : "左声源").tag(0)
-                if settings.usesIndependentCenter && settings.usesRays { Text("中置").tag(2) }
+                if hasCenter && settings.usesRays { Text("中置").tag(2) }
                 Text(settings.layout == .msThree ? "Side" : "右声源").tag(1)
             }.pickerStyle(.segmented)
             if taps.isEmpty {
@@ -171,7 +172,7 @@ struct EarlyReflectionPreview: View {
             }
             if settings.usesCalibratedRoom { PathDetails(settings:settings,side:side) }
         }
-        .onChange(of:settings.usesIndependentCenter) { _, active in
+        .onChange(of:hasCenter) { _, active in
             if !active && channel == 2 { channel = 0 }
         }
     }
@@ -180,6 +181,7 @@ struct EarlyReflectionPreview: View {
 private struct PathDetails: View {
     let settings: SpatialSettings
     let side: Int
+    @ViewState private var etc: [Double] = []
     @ViewState private var reading = ""
     @ViewState private var probing = false
     @ViewState private var task: Task<Void,Never>?
@@ -211,9 +213,20 @@ private struct PathDetails: View {
                 task=Task {
                     let result = await AppleWorker.measureRoom(s,side:i)
                     guard !Task.isCancelled else { return }
-                    reading=result; probing=false
+                    let lines = result.components(separatedBy:"\n")
+                    etc = lines.first(where: { $0.hasPrefix("ETC=") })?.dropFirst(4)
+                        .split(separator:",").compactMap { Double($0) } ?? []
+                    reading=lines.filter { !$0.hasPrefix("ETC=") }.joined(separator:"\n")
+                    probing=false
                 }
             }.disabled(probing)
+            if !reading.isEmpty && !etc.isEmpty {
+                ResponsePlot(title:"双耳能量时间曲线 · ETC",caption:"双耳功率相加 · 每 2 ms 一点 · 相对最大分箱",
+                    spec:PlotSpec(xs:etc.indices.map { Double($0)*2 },ys:etc,
+                        xRange:0...250,yRange:-90...0,xTicks:[0,50,100,150,200,250],yTicks:[-90,-60,-30,0],
+                        vMarks:[(80,JacketTheme.accentWarm)],hMarks:[],shading:[],color:JacketTheme.accent,
+                        xLabel:{String(format:"%.0f ms",$0)},yLabel:{String(format:"%.0f",$0)}))
+            }
             if !reading.isEmpty { Text(reading).font(.caption).textSelection(.enabled) }
             DisclosureGroup("路径与分频增益") {
                 Grid(alignment:.leading,horizontalSpacing:9,verticalSpacing:5) {

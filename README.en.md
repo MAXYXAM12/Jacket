@@ -71,15 +71,19 @@ flowchart TD
     D --> J
 ```
 
+**Five front sources** use a continuous pan estimate to share foreground sound across the centre, half angles and outer pair. This option replaces L/C/R in the adaptive covariance model for local playback and export. It does not recover discrete multichannel stems. Live input and PHASE keep their existing layouts.
+
+**Calibrated rooms** can link early and late sends. The binaural impulse probe displays an energy-time curve, interaural correlation by band and relative direct, early and late energies.
+
 Compare confidence protection, send-domain covariance and late-field masking independently. Diagnostics use synthetic signals and can export a JSON report. [Listening matrix](Experiments/015/README.md) · [Measurement scope](Docs/Validation.md)
 
 Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates with tracking and the output limiter off. A measured BRIR supplies its own room.
 
 ## Export and audition
 
-Export a local track as stereo Float32 WAV. The full mix is the default. When soloing, you can explicitly choose that stem. Export uses whole-track analysis and fixed orientation, including manual yaw. Dynamic tracking and listening volume are excluded. PHASE is playback only.
+Export a local track as stereo Float32 WAV. The full mix is the default. When soloing, you can explicitly choose that stem. Export follows the effective windowed or whole-track playback plan and uses a fixed orientation, including manual yaw. Dynamic tracking and listening volume are excluded. PHASE is playback only.
 
-Direct audition replaces the current queue and bypasses spatial processing for the exported file. Disable extra spatial processing in other players too. Windowed playback and whole-track analysis can differ.
+Direct audition replaces the current queue and bypasses spatial processing for the exported file. Disable extra spatial processing in other players too. Jacket reads back and verifies the rendered PCM before saving. This check ends before the system volume and physical output.
 
 ## External input
 

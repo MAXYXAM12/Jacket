@@ -7,11 +7,11 @@ import simd
 /// the same listener-centred sphere, including when elevation is nonzero.
 public enum DirectionalRoom {
     public static func paths(_ s:SpatialSettings, side:Int) -> [ImageSourceRoom.Reflection] {
-        guard (0...2).contains(side) else { return [] }
+        guard (0...4).contains(side), side <= 2 || s.usesFiveDirections else { return [] }
         let scale = s.erPreset.roomScale
         let r = s.speakerRadiusMeters * s.sideDistanceFactor
-        let theta = side == 2 ? 0 : s.sideAzimuthDeg * .pi/180
-        let p = SIMD3<Double>((side == 0 ? -1 : 1)*r*sin(theta),s.sideElevationMeters,-r*cos(theta))
+        let theta = side == 2 ? 0 : s.sideAzimuthDeg * .pi / (side >= 3 ? 360 : 180)
+        let p = SIMD3<Double>((side == 0 || side == 3 ? -1 : 1)*r*sin(theta),s.sideElevationMeters,-r*cos(theta))
         let direct = simd_length(p)
         let half = SIMD3<Double>(max(2.4*scale,r+0.65),max(1.5,1.5*scale),max(3.2*scale,r+0.65))
         // Surface pressure coefficient, low/high shelf offsets in dB.
@@ -59,8 +59,20 @@ public enum DirectionalRoom {
         return result
     }
 
+    /// Midband, incoherent path estimate at the sends, before HRTF and
+    /// feedback. Keep the stronger source within a -9 dB wet power budget.
+    public static func wetTrimDB(_ s:SpatialSettings) -> Double {
+        guard s.usesCalibratedRoom, s.next.jointRoomBudget else { return 0 }
+        let er = s.sideReverbBlend * pow(10,s.earlyLevelDb/20)
+        let lr = s.next.lateEnabled ? pow(10,s.lateLevelDb/20) : 0
+        let count = s.usesFiveDirections ? 5 : s.usesIndependentCenter ? 3 : 2
+        let worst = (0..<count).map { side in
+            paths(s,side:side).reduce(0.0) { $0 + $1.gain * $1.gain }
+        }.max() ?? 0
+        return min(0,-9 - 10*log10(max(1e-15,worst*er*er+lr*lr)))
+    }
     public static func earlySend(_ s:SpatialSettings) -> Double {
-        s.sideReverbBlend * pow(10,s.earlyLevelDb/20)
+        s.sideReverbBlend * pow(10,(s.earlyLevelDb + wetTrimDB(s))/20)
     }
     public static func directRadius(_ s:SpatialSettings) -> Double {
         hypot(s.speakerRadiusMeters*s.sideDistanceFactor,s.sideElevationMeters)

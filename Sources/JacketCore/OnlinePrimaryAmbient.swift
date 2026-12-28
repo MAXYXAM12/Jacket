@@ -106,9 +106,10 @@ public final class OnlinePrimaryAmbient {
                 var protected = SIMD4(q.0,q.1,q.2,q.3)
                 if config.confidenceProtection && hz > 90 && hz < 1050 {
                     // The lower bin is current; the upper bin is one hop old.
-                    let send = PrimaryAmbientConfidence.residualSend(hz:hz,long:slow[k],short:fast[k],
+                    let proposed = PrimaryAmbientConfidence.residualSend(hz:hz,long:slow[k],short:fast[k],
                         lower:fast[max(0,k-1)],upper:fast[min(n/2,k+1)],onset:attack,
                         foregroundConfidence:confidence)
+                    let send = PrimaryAmbientConfidence.incrementalSend(proposed,kept:keep)
                     protected = PrimaryAmbientConfidence.preserve(input:SIMD4(x,y,u,v),primary:protected,send:send)
                 }
                 lr[k]=protected[0]; li[k]=protected[1]; rr[k]=protected[2]; ri[k]=protected[3]

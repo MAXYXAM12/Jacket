@@ -165,6 +165,8 @@ public final class LiveInputSession: ObservableObject {
             if config.next.independentCenter { notes.append("实时输入采用前方双音箱，跳过独立中置") }
             if config.next.multiResolution { notes.append("多分辨率长窗改用因果单窗，保留目标协方差设置") }
             config.next.multiResolution=false
+            if config.next.fiveDirections { notes.append("五方向主声仅用于文件，实时输入使用双音箱") }
+            config.next.fiveDirections=false
             config.next.independentCenter=false
             config.next.refine=false; config.next.understand=false
         }

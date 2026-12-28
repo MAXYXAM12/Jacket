@@ -66,7 +66,14 @@ public enum SpatialPreprocessor {
             guard !config.separateTail || tail != nil else { return nil }
             let monoCenter = config.centerAllocation > 0 ? makeMono() : nil
             guard monoCenter != nil || config.centerAllocation == 0 else { return nil }
-            let front = [leftBuffer,rightBuffer] + (monoCenter.map { [$0.0] } ?? [])
+            var front = [leftBuffer,rightBuffer] + (monoCenter.map { [$0.0] } ?? [])
+            var panner = FrontPanner(rate:fs)
+            if config.fiveDirections {
+                for _ in 0..<3 {
+                    guard let plane = makeMono() else { return nil }
+                    front.append(plane.0)
+                }
+            }
             let result = SpatialChannels(layout:.adaptive, buffers:front,
                 monoFormat:monoFormat, stereoBuffer:ambient, routed:mapper.buffers, lateBed:tail)
             if amount == 0 {
@@ -139,10 +146,10 @@ public enum SpatialPreprocessor {
                     guard frontRoom?.apply(primaryL,primaryR,span,cancelled:isCancelled) != false,
                           late?.fill(primaryL,primaryR,tail,span,cancelled:isCancelled) != false,
                           ResidualRouting.allocate(primaryL,primaryR,monoCenter?.1,span,config.centerAllocation,isCancelled),
+                          panner.apply(front,span,cancelled:isCancelled),
                           mapper.fill(span,cancelled:isCancelled) else { return false }
                     if let probe {
-                        let frontSamples = [UnsafePointer(primaryL), UnsafePointer(primaryR)] +
-                            (monoCenter.map { [UnsafePointer($0.1)] } ?? [])
+                        let frontSamples = front.compactMap { $0.floatChannelData.map { UnsafePointer($0[0]) } }
                         for (i,bus) in mapper.buffers.enumerated() {
                             if let planes = bus.floatChannelData {
                                 probe("ambientDirection"+String(i),fs,span,(0..<Int(bus.format.channelCount)).map { UnsafePointer(planes[$0]) })
@@ -174,6 +181,7 @@ public enum SpatialPreprocessor {
                     guard frontRoom?.apply(primaryL,primaryR,span,cancelled:isCancelled) != false,
                           late?.fill(primaryL,primaryR,tail,span,cancelled:isCancelled) != false,
                           ResidualRouting.allocate(primaryL,primaryR,monoCenter?.1,span,config.centerAllocation,isCancelled),
+                          panner.apply(front,span,cancelled:isCancelled),
                           mapper.fill(span,cancelled:isCancelled) else { return nil }
                 }
                 return result
