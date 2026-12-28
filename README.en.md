@@ -38,7 +38,7 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings â
 
 **Primaryâ€“Ambient decomposition** (P/A) estimates front sources and ambience from stereo. Audition each path separately. Directional focus adjusts the split. For local playback, NMF / EM refinement and WPE are independent. With the covariance model, NMF / EM and Apple Auto or HRTF HQ, an optional center speaker carries stable centered content. It can include instruments as well as vocals.
 
-**Covariance controls** offer long windows for low-frequency direction estimates and short windows for high-frequency transients. Target covariance adjusts residual stereo correlation. Live input keeps a causal single window.
+**Balanced v1 controls** offer long windows for low-frequency direction estimates and short windows for high-frequency transients. Target covariance adjusts residual stereo correlation. Live input keeps a causal single window.
 
 **Ambient diffusion** offers the original four-direction route as well as adaptive multiband diffusion with bass and onset protection. [Comparison guide (Chinese)](Docs/AdaptiveDiffusion.md)
 
@@ -52,7 +52,9 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings â
 
 ### Comparing spatial models
 
-In Adaptive mode, choose the covariance algorithm under P/A decomposition to compare the classic path with experimental five-class Wiener or prior-guided APES processing. Both alternatives are opt-in for local analysis. External input retains its causal pipeline. The measurement page exports Apple binaural response scans as JSON. Compare the same excerpt at matched loudness to assess perceived differences. Calibration reports do not change the renderer automatically.
+Under Adaptive â†’ P/A, choose **Balanced v1** for everyday listening, **Wiener P2** for stronger ambience extraction, or **APES** for direction and phase cues. P2 and APES are experimental. Older presets retain PCA, robust Wiener and the five-class posterior model. External inputs keep a separate causal path.
+
+Refinement and instrument guidance are independent of model selection. On macOS 27 with a compatible build, Music Understanding adjusts ambience sends from vocal, drum and bass activity curves. Playback falls back to DSP if analysis fails. Export Apple binaural scans as JSON and compare the same passage at matched loudness. [Model comparison and reproduction](Docs/PA-Comparison.md) Â· [Spatial experiments](Docs/Spatial-016.md)
 
 ### Signal path
 

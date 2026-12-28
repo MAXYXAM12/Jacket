@@ -9,6 +9,8 @@ public enum SpatialModelVersion {
     public static let priorAPES = "pa-ase-prior-v1"       // E5: prior-guided analytic APES hybrid
     public static let paramWiener = "pa-param-wiener-v1"  // P2: parametric Wiener with ambient share compensation (experimental)
 
+    /// Available for new configurations. Retired engines remain decodable for old presets.
+    public static let selectable = [legacy, paramWiener, priorAPES]
     public static let known = [legacy, posteriorWiener, priorAPES, paramWiener]
 
     public static func isKnown(_ value: String) -> Bool { known.contains(value) }
@@ -16,9 +18,9 @@ public enum SpatialModelVersion {
     public static func title(_ value: String) -> String {
         switch value {
         case posteriorWiener: return "统一空间后验 v2（5 类后验 Wiener · 实验）"
-        case priorAPES: return "先验解析 APES（k_prior 放松等幅 · 实验）"
-        case paramWiener: return "参数化空间 Wiener（环境份额补偿 P2 · 实验）"
-        default: return "经典空间处理栈 v1（默认）"
+        case priorAPES: return "方向先验 · APES（实验）"
+        case paramWiener: return "环境分离 · Wiener P2（实验）"
+        default: return "均衡 · 协方差 v1（默认）"
         }
     }
 }
@@ -123,5 +125,26 @@ public extension SpatialSettings {
         if a <= knee { return yaw }
         let compressed = knee + (l - knee) * (1 - exp(-(a - knee) / (l - knee)))
         return (yaw < 0 ? -1 : 1) * compressed
+    }
+}
+
+public extension SpatialSettings {
+    var paSelection: String {
+        primaryAmbientAlgorithm == .covarianceModel ? modelVersion : primaryAmbientAlgorithm.rawValue
+    }
+
+    var savedPAModelTitle: String {
+        primaryAmbientAlgorithm == .covarianceModel ? SpatialModelVersion.title(modelVersion) : primaryAmbientAlgorithm.title
+    }
+
+    var effectivePAModelTitle: String {
+        guard hasPA else { return "旁路" }
+        return primaryAmbientAlgorithm == .covarianceModel ? SpatialModelVersion.title(effectiveModelVersion) : primaryAmbientAlgorithm.title
+    }
+
+    mutating func selectPAModel(_ version: String) {
+        guard SpatialModelVersion.selectable.contains(version) else { return }
+        primaryAmbientAlgorithm = .covarianceModel
+        modelVersion = version
     }
 }

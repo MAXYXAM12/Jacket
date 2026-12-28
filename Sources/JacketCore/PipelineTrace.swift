@@ -59,8 +59,9 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
             if c.layout == .adaptive {
                 analysis = c.adaptiveAmbientBlend == 0 ? "P/A 旁路（强度 0）" :
                     c.primaryAmbientAlgorithm.title + (c.refine ? " · " + c.refinement.label : "")
-                if c.modelVersion != SpatialModelVersion.legacy {
+                if c.adaptiveAmbientBlend > 0 && c.primaryAmbientAlgorithm == .covarianceModel {
                     fields.append("分解版本 " + SpatialModelVersion.title(c.modelVersion))
+                    if c.stateSpacePrior { fields.append("E7 先验平滑") }
                 }
                 if c.adaptiveAmbientBlend > 0 {
                     layout = (c.fiveDirections ? "五方向" : c.centerAllocation > 0 ? "独立中置" : "双音箱") + " + " + c.ambient.rawValue

@@ -14,12 +14,10 @@ public extension ListeningPreset {
         if spatial.layout != current.layout {
             lines.append("方案：\(current.layout.title) → \(spatial.layout.title)")
         }
-        let rawV = spatial.modelVersion, curV = current.modelVersion
-        if rawV != curV || spatial.effectiveModelVersion != current.effectiveModelVersion {
-            lines.append("分解模型：\(SpatialModelVersion.title(current.effectiveModelVersion)) → \(SpatialModelVersion.title(spatial.effectiveModelVersion))")
-        }
-        if spatial.primaryAmbientAlgorithm != current.primaryAmbientAlgorithm {
-            lines.append("分解算法：\(current.primaryAmbientAlgorithm.title) → \(spatial.primaryAmbientAlgorithm.title)")
+        if spatial.paSelection != current.paSelection {
+            lines.append("分解模型偏好：\(current.savedPAModelTitle) → \(spatial.savedPAModelTitle)")
+        } else if spatial.effectivePAModelTitle != current.effectivePAModelTitle {
+            lines.append("实际分解模型：\(current.effectivePAModelTitle) → \(spatial.effectivePAModelTitle)")
         }
         if spatial.effectiveRoomEngine != current.effectiveRoomEngine || spatial.roomEnabledAcrossLayouts != current.roomEnabledAcrossLayouts {
             lines.append("房间引擎/开关：\(current.roomLabel) → \(spatial.roomLabel)")
@@ -78,20 +76,18 @@ public extension SpatialSettings {
     /// S3: list which stages actually participate in the effective prep config.
     var activeAnalysisStages: [String] {
         let cfg = SpatialPrepConfig(settings: self)
-        var stages: [String] = [primaryAmbientAlgorithm.title]
-        if effectiveModelVersion != SpatialModelVersion.legacy {
-            stages.append(SpatialModelVersion.title(effectiveModelVersion))
-        }
+        var stages = [effectivePAModelTitle]
         if !hasPA { return ["P/A 旁路（直接双音箱）"] }
         stages.append("有效 Mid \(String(format: "%.3f", effectiveAmbientMidSend)) / Side \(String(format: "%.3f", effectiveAmbientSideSend)) 发送")
+        if cfg.stateSpacePrior { stages.append("E7 先验平滑") }
         if cfg.multiResolution { stages.append("多分辨率") }
         if cfg.refine { stages.append("精修 " + cfg.refinement.label) }
         if cfg.protectSustains { stages.append("持续音保护") }
         if cfg.covarianceStrength > 0 { stages.append(String(format: "残余目标协方差 %.3f", cfg.covarianceStrength)) }
         if cfg.directionalSendCovariance > 0 { stages.append(String(format: "发送级协方差 %.3f", cfg.directionalSendCovariance)) }
-        if cfg.understand { stages.append("乐器辅助") }
-        if layout == .adaptive && !usesPhase && modelVersion != SpatialModelVersion.legacy && effectiveModelVersion == SpatialModelVersion.legacy {
-            stages.append("v2/APES 当前条件不生效（需协方差模型 + 自适应 P/A + 非 PHASE）")
+        if cfg.understand { stages.append(AppleCapabilities.music ? "已请求乐器辅助" : "乐器辅助不可用，使用纯 DSP") }
+        if primaryAmbientAlgorithm == .covarianceModel && modelVersion != effectiveModelVersion {
+            stages.append("已保存的离线模型当前不生效（需协方差模型 + 自适应 P/A + 非 PHASE）")
         }
         return stages
     }

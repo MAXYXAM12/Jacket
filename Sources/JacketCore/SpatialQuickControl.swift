@@ -69,7 +69,7 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
         guard settings.enabled else { return false }
         let pa = settings.layout == .adaptive && effective.adaptiveAmbientBlend > 0
         switch self {
-        case .primary: return pa && effective.primaryAmbientAlgorithm == .covarianceModel
+        case .primary: return pa && effective.primaryAmbientAlgorithm == .covarianceModel && settings.canAdjustPAImage
         case .diffusion: return pa && effective.ambient == .multiband
         case .distance: return settings.layout.hasPointSources
         case .reflections:

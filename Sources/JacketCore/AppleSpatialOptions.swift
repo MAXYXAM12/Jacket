@@ -375,9 +375,22 @@ public enum AppleCapabilities {
         if #available(macOS 15, *) { return has("com.apple.developer.coremotion.head-pose") }
         return false
     }()
-    public static var music: Bool {
-        MusicUnderstandingAvailability.isSupported
-    }
+    /// Capability to request analysis. A successful per-file timeline is
+    /// reported separately by the isolated worker.
+    public static let musicUnavailableReason: String? = {
+        guard #available(macOS 27, *) else { return "需要 macOS 27 或更高版本" }
+        #if canImport(MusicUnderstanding)
+        guard let helper = Bundle.main.executableURL?.deletingLastPathComponent()
+            .appendingPathComponent("JacketAnalyzer"),
+              FileManager.default.isExecutableFile(atPath: helper.path) else {
+            return "未找到可执行的 JacketAnalyzer"
+        }
+        return nil
+        #else
+        return "此版本未编入 Music Understanding，请使用 macOS 27 SDK 或更新版本构建"
+        #endif
+    }()
+    public static var music: Bool { musicUnavailableReason == nil }
     static var limiterComponent: AudioComponentDescription {
         AudioComponentDescription(componentType:kAudioUnitType_Effect,componentSubType:kAudioUnitSubType_PeakLimiter,
             componentManufacturer:kAudioUnitManufacturer_Apple,componentFlags:0,componentFlagsMask:0)

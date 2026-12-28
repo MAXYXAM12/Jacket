@@ -258,7 +258,21 @@ public final class ModelPrimaryAmbientProcessor {
         estimateAmbient(left: left, right: right, count: frameCount, cancelled: isCancelled)
     }
 
-    private func computeStateSpaceCoherence(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+    // Both covariance Wiener paths use the same STFT grid and subband boundaries.
+    @inline(__always)
+    static func applyingStatePrior(_ mix: StereoCovariance, bands: [[Double]], hz: Double, frame: Int) -> StereoCovariance {
+        guard !bands.isEmpty, mix.coherence > 1e-9 else { return mix }
+        let b = min(bands.count - 1, max(0, Int(log(max(60, hz)/60)/log(16000/60)*Double(bands.count))))
+        let row = bands[b]
+        guard !row.isEmpty else { return mix }
+        let target = row[min(row.count - 1, max(0, frame))]
+        let scale = 1 + 0.25*(target/mix.coherence - 1)
+        return StereoCovariance(ll: mix.ll, rr: mix.rr,
+                                crossReal: mix.crossReal*scale, crossImag: mix.crossImag*scale)
+            .regularizedTemplate(trace: mix.trace, eigenFloor: 1e-6)
+    }
+
+    func computeStateSpaceCoherence(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
                                             frameCount: Int, cancelled: () -> Bool) -> [[Double]]? {
         let bandCount = 8
         var bands = [(lo: Double, hi: Double)]()
@@ -268,28 +282,19 @@ public final class ModelPrimaryAmbientProcessor {
         for k in hz.indices { hz[k] = Double(k)*rate/Double(fftSize) }
         var series = [[SpatialStateSpaceModel.Observation]](repeating: [], count: bandCount)
         let ws = core.makeWorkspace()
-        var pL = [Float](repeating: 0, count: frameCount), pR = [Float](repeating: 0, count: frameCount)
-        var aL = [Float](repeating: 0, count: frameCount), aR = [Float](repeating: 0, count: frameCount)
-        pL.withUnsafeMutableBufferPointer { pl in
-            pR.withUnsafeMutableBufferPointer { pr in
-                aL.withUnsafeMutableBufferPointer { al in
-                    aR.withUnsafeMutableBufferPointer { ar in
-                        _ = core.process(left: left, right: right, primaryLeft: pl.baseAddress!, primaryRight: pr.baseAddress!,
-                                         ambientLeft: al.baseAddress!, ambientRight: ar.baseAddress!,
-                                         frameCount: frameCount, workspace: ws, isCancelled: cancelled) { _, onset, w in
-                            let obs = SpatialStateSpaceModel.observationsFrom(long: w.longCov, short: w.shortCov, hz: hz, bands: bands)
-                            for b in 0..<bandCount {
-                                series[b].append(SpatialStateSpaceModel.Observation(balance: obs[b].balance, coherence: obs[b].coherence, ambientShare: obs[b].ambientShare, onset: onset))
-                            }
-                            return true
-                        }
-                    }
-                }
+        let complete = core.observe(left: left, right: right, frameCount: frameCount,
+                                    workspace: ws, isCancelled: cancelled) { _, onset, w in
+            let obs = SpatialStateSpaceModel.observationsFrom(long: w.longCov, short: w.shortCov, hz: hz, bands: bands)
+            for b in 0..<bandCount {
+                series[b].append(SpatialStateSpaceModel.Observation(balance: obs[b].balance, coherence: obs[b].coherence, ambientShare: obs[b].ambientShare, onset: onset))
             }
+            return true
         }
+        guard complete, !cancelled() else { return nil }
         let model = SpatialStateSpaceModel()
         var smoothed = [[Double]]()
         for b in 0..<bandCount {
+            guard !cancelled() else { return nil }
             let t = model.offlineSmooth(observations: series[b]).estimates.map(\.coherence)
             if t.isEmpty { return nil }
             smoothed.append(t)
@@ -379,21 +384,7 @@ public final class ModelPrimaryAmbientProcessor {
                 let base = ln.mixed(with:sn,amount:locality)
                 var mix = extra?.blend(base,k:k,hz:Double(k)*rate/Double(n),onset:onset) ?? base
                 if let stateCoherence {
-                    let hz = Double(k)*rate/Double(n)
-                    let b = min(stateCoherence.count - 1, max(0, Int(log(max(60, hz)/60)/log(16000/60)*Double(stateCoherence.count))))
-                    let row = stateCoherence[b]
-                    if !row.isEmpty {
-                        // Map m back to coarse pass frame index (same hop grid).
-                        let coarseIdx = min(row.count - 1, max(0, m))
-                        let target = row[coarseIdx]
-                        let curCoh = mix.coherence
-                        if curCoh > 1e-9 {
-                            let scale = 1 + 0.25*(target/curCoh - 1)
-                            mix = StereoCovariance(ll: mix.ll, rr: mix.rr,
-                                                   crossReal: mix.crossReal*scale, crossImag: mix.crossImag*scale)
-                                .regularizedTemplate(trace: mix.trace, eigenFloor: 1e-6)
-                        }
-                    }
+                    mix = Self.applyingStatePrior(mix, bands: stateCoherence, hz: Double(k)*rate/Double(n), frame: m)
                 }
                 let filter = PrimaryAmbientCovarianceFilter(mixture: mix, ambient: shapes[k],
                                                             imagePreservation:imagePreservation)

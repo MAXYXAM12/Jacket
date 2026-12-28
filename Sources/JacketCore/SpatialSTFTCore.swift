@@ -305,9 +305,30 @@ public final class SpatialSTFTCore {
                         frameCount: Int, span: Range<Int>? = nil, radius: Int = -1, workspace ws: Workspace,
                         isCancelled: () -> Bool = { false },
                         body: (Int, Double, Workspace) -> Bool) -> Bool {
+        walk(left: left, right: right, frameCount: frameCount, span: span, radius: radius,
+             output: (primaryLeft, primaryRight, ambientLeft, ambientRight),
+             workspace: ws, isCancelled: isCancelled, body: body)
+    }
+
+    /// E7 needs covariance observations only. No full-length dummy PCM or inverse FFT.
+    func observe(left: UnsafePointer<Float>, right: UnsafePointer<Float>, frameCount: Int,
+                 workspace: Workspace, isCancelled: () -> Bool,
+                 body: (Int, Double, Workspace) -> Bool) -> Bool {
+        walk(left: left, right: right, frameCount: frameCount, span: nil, radius: -1,
+             output: nil, workspace: workspace, isCancelled: isCancelled, body: body)
+    }
+
+    private typealias Outputs = (UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>,
+                                 UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>)
+
+    private func walk(left: UnsafePointer<Float>, right: UnsafePointer<Float>, frameCount: Int,
+                      span: Range<Int>?, radius: Int, output: Outputs?, workspace ws: Workspace,
+                      isCancelled: () -> Bool, body: (Int, Double, Workspace) -> Bool) -> Bool {
         guard frameCount > 0 else { return true }
         let outSpan = (span ?? (0..<frameCount)).clamped(to: 0..<frameCount)
-        for i in outSpan { primaryLeft[i] = 0; primaryRight[i] = 0 }
+        if let (primaryLeft, primaryRight, _, _) = output {
+            for i in outSpan { primaryLeft[i] = 0; primaryRight[i] = 0 }
+        }
         guard !outSpan.isEmpty else { return true }
         let n = fftSize, h = hopSize, bins = nBins
         let r = radius >= 0 ? radius : covarianceRadius
@@ -380,29 +401,31 @@ public final class SpatialSTFTCore {
             let onset = t*t*(3 - 2*t)
             guard body(m, onset, ws) else { return false }
 
-            for k in 1..<(n/2) {
-                ws.outLr[n-k] = ws.outLr[k]; ws.outLi[n-k] = -ws.outLi[k]
-                ws.outRr[n-k] = ws.outRr[k]; ws.outRi[n-k] = -ws.outRi[k]
-            }
-            ws.outLi[0] = 0; ws.outRi[0] = 0; ws.outLi[n/2] = 0; ws.outRi[n/2] = 0
-            ws.outLr.withUnsafeMutableBufferPointer { r in
-                ws.outLi.withUnsafeMutableBufferPointer { im in
-                    var s = DSPDoubleSplitComplex(realp: r.baseAddress!, imagp: im.baseAddress!)
-                    vDSP_fft_zipD(setup, &s, 1, log2Size, FFTDirection(FFT_INVERSE))
+            if let (primaryLeft, primaryRight, _, _) = output {
+                for k in 1..<(n/2) {
+                    ws.outLr[n-k] = ws.outLr[k]; ws.outLi[n-k] = -ws.outLi[k]
+                    ws.outRr[n-k] = ws.outRr[k]; ws.outRi[n-k] = -ws.outRi[k]
                 }
-            }
-            ws.outRr.withUnsafeMutableBufferPointer { r in
-                ws.outRi.withUnsafeMutableBufferPointer { im in
-                    var s = DSPDoubleSplitComplex(realp: r.baseAddress!, imagp: im.baseAddress!)
-                    vDSP_fft_zipD(setup, &s, 1, log2Size, FFTDirection(FFT_INVERSE))
+                ws.outLi[0] = 0; ws.outRi[0] = 0; ws.outLi[n/2] = 0; ws.outRi[n/2] = 0
+                ws.outLr.withUnsafeMutableBufferPointer { r in
+                    ws.outLi.withUnsafeMutableBufferPointer { im in
+                        var s = DSPDoubleSplitComplex(realp: r.baseAddress!, imagp: im.baseAddress!)
+                        vDSP_fft_zipD(setup, &s, 1, log2Size, FFTDirection(FFT_INVERSE))
+                    }
                 }
-            }
-            for i in 0..<n {
-                let idx = start + i
-                if outSpan.contains(idx) {
-                    let scale = window[i] / (Double(n) * normalization[idx % h])
-                    primaryLeft[idx] += Float(ws.outLr[i] * scale)
-                    primaryRight[idx] += Float(ws.outRr[i] * scale)
+                ws.outRr.withUnsafeMutableBufferPointer { r in
+                    ws.outRi.withUnsafeMutableBufferPointer { im in
+                        var s = DSPDoubleSplitComplex(realp: r.baseAddress!, imagp: im.baseAddress!)
+                        vDSP_fft_zipD(setup, &s, 1, log2Size, FFTDirection(FFT_INVERSE))
+                    }
+                }
+                for i in 0..<n {
+                    let idx = start + i
+                    if outSpan.contains(idx) {
+                        let scale = window[i] / (Double(n) * normalization[idx % h])
+                        primaryLeft[idx] += Float(ws.outLr[i] * scale)
+                        primaryRight[idx] += Float(ws.outRr[i] * scale)
+                    }
                 }
             }
             let next = m + r + 1
@@ -412,6 +435,7 @@ public final class SpatialSTFTCore {
                              count: frameCount, ws: ws)
             }
         }
+        guard let (primaryLeft, primaryRight, ambientLeft, ambientRight) = output else { return true }
         for i in outSpan {
             if !primaryLeft[i].isFinite { primaryLeft[i] = 0 }
             if !primaryRight[i].isFinite { primaryRight[i] = 0 }

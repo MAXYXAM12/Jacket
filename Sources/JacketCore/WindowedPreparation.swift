@@ -46,7 +46,7 @@ final class WindowedPreparation {
             } else if config.primaryAmbientAlgorithm == .covarianceModel && config.modelVersion == SpatialModelVersion.priorAPES {
                 guard let model = PriorGuidedAPESProcessor(sampleRate:rate,
                     transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
-                    ambientLearning:config.primaryAmbientLearning,
+                    ambientLearning:config.primaryAmbientLearning, imagePreservation: config.primaryImagePreservation,
                     statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter,
                     stateSpacePrior:config.stateSpacePrior,
                     externalAmbientPrior:externalPrior, priorBlend:config.crossWindowPriorBlend) else { return }

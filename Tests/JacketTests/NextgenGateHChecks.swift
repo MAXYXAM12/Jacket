@@ -130,6 +130,50 @@ func checkCombinationGateH() throws {
                    "Gate H: non-adaptive layout with v2 flag changed PCM at bus \(i)")
     }
 
+    let choices = SpatialModelVersion.selectable
+    try expect(choices == [SpatialModelVersion.legacy, SpatialModelVersion.paramWiener, SpatialModelVersion.priorAPES],
+               "unexpected new P/A model list")
+    for (algo, version) in [(PrimaryAmbientAlgorithm.classic, SpatialModelVersion.legacy),
+                            (.enhanced, SpatialModelVersion.legacy),
+                            (.covarianceModel, SpatialModelVersion.posteriorWiener)] {
+        var old = base
+        old.primaryAmbientAlgorithm = algo
+        old.modelVersion = version
+        let restored = try JSONDecoder().decode(SpatialSettings.self, from: JSONEncoder().encode(old))
+        try expect(!choices.contains(restored.paSelection) && restored.primaryAmbientAlgorithm == algo
+                   && restored.modelVersion == version, "legacy preset engine lost")
+        for choice in choices {
+            var fresh = restored
+            fresh.selectPAModel(choice)
+            try expect(fresh.primaryAmbientAlgorithm == .covarianceModel && fresh.effectiveModelVersion == choice
+                && fresh.next.refinement == restored.next.refinement && fresh.adaptiveAmbientBlend == restored.adaptiveAmbientBlend,
+                "model selection changed unrelated controls")
+        }
+    }
+    var test = base
+    test.roomEnabledAcrossLayouts = false
+    test.erEnabled = false
+    test.next.refinement = .off
+    test.next.covarianceStrength = 0
+    test.next.understand = false
+    test.stabilizeCenter = false
+    test.selectPAModel(SpatialModelVersion.priorAPES)
+    test.primaryImagePreservation = 0
+    let initial = try require(runPCM(test), "APES baseline")
+    test.primaryImagePreservation = 1
+    let protected = try require(runPCM(test), "APES preservation")
+    try expect(initial != protected, "APES ignored image preservation without refinement")
+    test.selectPAModel(SpatialModelVersion.paramWiener)
+    test.primaryImagePreservation = 0.35
+    try expect(!test.canAdjustPAImage && !SpatialQuickControl.primary.isActive(in: test, effective: SpatialPrepConfig(settings: test)),
+               "inactive P2 image control exposed")
+    let frozen = try require(runPCM(test), "P2 baseline")
+    test.experiments.stateSpacePrior = true
+    let smoothed = try require(runPCM(test), "P2 state prior")
+    try expect(frozen != smoothed && smoothed.allSatisfy { $0.allSatisfy { $0.isFinite } },
+               "P2 state prior missing from prepared PCM")
+    print("PASS P/A model selection, three compatible presets, APES image and P2 E7 control effects")
+
     // Adaptive v2 / APES paths actually produce valid, distinct prepared PCM.
     for mv in [SpatialModelVersion.posteriorWiener, SpatialModelVersion.priorAPES, SpatialModelVersion.paramWiener] {
         var s = base

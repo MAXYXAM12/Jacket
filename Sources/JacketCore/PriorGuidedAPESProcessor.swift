@@ -1,22 +1,10 @@
 import Foundation
 
-/// E5 (`pa-ase-prior-v1`): prior-relaxed analytic APES ambient extraction with
-/// smooth covariance-Wiener fallback.
-///
-/// For ambient steering vector `u(q) = [1, q]^T`, `q = k e^{iθ}` and
-/// `M = R_x^-1` (Hermitian, `cross = E[L conj(R)]` convention), minimize the
-/// **scale-invariant Rayleigh quotient** (not the unnormalized quadratic form):
-///   `f(k, θ) = (u^H M u) / (u^H u) = (m00 + m11 k² + 2 k Re(m01 e^{iθ})) / (1 + k²)`.
-/// Minimizing an unnormalized quadratic over `[1, k e^{iθ}]` is NOT invariant
-/// under left/right channel swap (`u' = [1, 1/q] = (1/q)[q, 1]` multiplies `u^H M u`
-/// by `1/|q|²`), so fixed L=1 and fixed R=1 solved different weighted objectives.
-/// With Rayleigh normalization, fixed `k` still minimizes over phase at
-///   `q*(k) = -k * conj(m01) / |m01|`  (cross term `-2 k |m01|`),
-/// and substituting back gives `f(k) = (a + b k² - 2 c k)/(1 + k²)` with
-/// `a = m00.re`, `b = m11.re`, `c = |m01|`. Its derivative numerator is
-/// `2 * (c k² + (b - a) k - c)`, whose two roots multiply to -1. The positive
-/// root therefore gives the global minimum on `(0, ∞)` in closed form and
-/// satisfies exact L/R equivariance on `[1/k_hi, 1/k_lo]`.
+/// Jacket's prior-constrained phase estimator with a covariance-Wiener fallback.
+/// Minimize uᴴ R⁻¹ u / (uᴴ u), u = [1, k exp(iθ)]. Without the denominator,
+/// swapping L/R changes the cost by 1/k². At the optimal phase this is a
+/// constrained Rayleigh quotient. Clamp the dominant eigenvector's R/L ratio
+/// to the learned interval. If that lies on the primary axis, use Wiener.
 public final class PriorGuidedAPESProcessor {
     public struct MinimumResult: Equatable, Sendable {
         public var k: Double
@@ -29,6 +17,7 @@ public final class PriorGuidedAPESProcessor {
     private let transientProtection: Double
     private let bassProtection: Double
     private let ambientLearning: Double
+    private let imagePreservation: Double
     private let statisticalShrinkage: Double
     private let stabilizeCenter: Bool
     private let priorTrust: Double
@@ -38,7 +27,7 @@ public final class PriorGuidedAPESProcessor {
 
     public init?(sampleRate: Double, transientProtection: Double = 0.65,
                  bassProtection: Double = 0.6, ambientLearning: Double = 0.9,
-                 statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = false,
+                 imagePreservation: Double = 0, statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = false,
                  priorTrust: Double = 0.65, stateSpacePrior: Bool = false,
                  externalAmbientPrior: [StereoCovariance]? = nil, priorBlend: Double = 0) {
         guard sampleRate.isFinite, sampleRate > 0 else { return nil }
@@ -46,6 +35,7 @@ public final class PriorGuidedAPESProcessor {
         self.transientProtection = transientProtection.isFinite ? min(1, max(0, transientProtection)) : 0
         self.bassProtection = bassProtection.isFinite ? min(1, max(0, bassProtection)) : 0
         self.ambientLearning = ambientLearning.isFinite ? min(1, max(0, ambientLearning)) : 0.9
+        self.imagePreservation = imagePreservation.isFinite ? min(1, max(0, imagePreservation)) : 0
         self.statisticalShrinkage = statisticalShrinkage.isFinite ? min(1, max(0, statisticalShrinkage)) : 0.65
         self.stabilizeCenter = stabilizeCenter
         self.priorTrust = priorTrust.isFinite ? min(1, max(0, priorTrust)) : 0.65
@@ -54,34 +44,26 @@ public final class PriorGuidedAPESProcessor {
         self.priorBlend = externalAmbientPrior != nil && priorBlend.isFinite ? min(1, max(0, priorBlend)) : 0
     }
 
-    /// Exact analytic minimizer of Rayleigh quotient `(u^H M u)/(u^H u)` over
-    /// `q = k e^{iθ}` with `k ∈ [kLo, kHi]`, `0 < kLo <= kHi`. `value` is the
-    /// Rayleigh quotient evaluated directly from the matrix at the returned `q`.
+    @inline(__always)
+    private static func axisRatio(_ x: StereoCovariance, magnitude: Double) -> Double {
+        let d = (x.ll - x.rr)*0.5
+        if magnitude == 0 { return d > 0 ? 0 : (d < 0 ? .infinity : 1) }
+        let radius = hypot(d, magnitude)
+        // Select the form without catastrophic cancellation near hard pans.
+        return d >= 0 ? magnitude/(radius + d) : (radius - d)/magnitude
+    }
+
+    /// Reference evaluation of the unit-norm objective used by the fast path.
     public static func analyticMinimum(rx: StereoCovariance, kLo: Double, kHi: Double) -> MinimumResult? {
-        guard rx.trace > 1e-20 else { return nil }
+        guard rx.trace > 1e-20, kLo.isFinite, kHi.isFinite, min(kLo,kHi) > 0 else { return nil }
         let xn = rx.normalized(trace: 2)
-        guard let m = ComplexMatrix2.hermitianInverse(xn, load: max(1e-6, xn.trace*1e-4)) else { return nil }
-        let a = m.m00.re, b = m.m11.re, c = m.m01.abs
-        let lo = max(1e-4, min(kLo, kHi)), hi = max(lo, max(kLo, kHi))
-        let k: Double
-        if c > 1e-15 {
-            // Positive root of c*k² + (b-a)*k - c = 0, written without cancellation:
-            // k = 2c / (sqrt((b-a)² + 4c²) + (b-a)), valid for every sign of b-a.
-            let root = sqrt((b - a)*(b - a) + 4*c*c)
-            let unconstrained = 2*c / max(1e-30, root + (b - a))
-            k = min(hi, max(lo, unconstrained))
-        } else {
-            // Negligible cross-power: Rayleigh quotient (a + b*k²)/(1 + k²) is monotonic,
-            // so compare both interval endpoints directly.
-            let fLo = (a + b*lo*lo)/(1 + lo*lo), fHi = (a + b*hi*hi)/(1 + hi*hi)
-            k = fLo <= fHi ? lo : hi
-        }
-        let q: Cplx = c > 1e-20 ? m.m01.conj*(-k/c) : Cplx(k)
-        let theta = atan2(q.im, q.re)
+        guard let m = ComplexMatrix2.hermitianInverse(xn, load: xn.trace*1e-4) else { return nil }
+        let mag = hypot(xn.crossReal, xn.crossImag)
+        let k = min(max(kLo,kHi), max(min(kLo,kHi), axisRatio(xn, magnitude: mag)))
+        let q = mag > 0 ? Cplx(xn.crossReal, -xn.crossImag)*(k/mag) : Cplx(k)
         let mu = m.apply(1, 0, q.re, q.im)
-        let quad = (Cplx(1).conj*Cplx(mu.0, mu.1) + q.conj*Cplx(mu.2, mu.3)).re
-        let rayleigh = quad / max(1e-30, 1 + k*k)
-        return MinimumResult(k: k, theta: theta, q: q, value: rayleigh)
+        let value = (mu.0 + (q.conj*Cplx(mu.2, mu.3)).re)/(1 + k*k)
+        return MinimumResult(k: k, theta: atan2(q.im, q.re), q: q, value: value)
     }
 
     /// Relaxation interval for ambient R/L magnitude ratio `k_prior` given prior
@@ -97,11 +79,39 @@ public final class PriorGuidedAPESProcessor {
         return (kPrior, kPrior/factor, kPrior*factor, trust)
     }
 
+    // Minimize the inverse-covariance quadratic for a UNIT vector. For the
+    // optimal phase both components are real in the phase-aligned frame.
+    // The positive optimum is the dominant eigenvector ratio clamped to
+    // the prior interval. Swapping channels inverts both ratio and bounds.
+    @inline(__always)
+    private static func estimate(_ mix: StereoCovariance,
+                                 prior: (kPrior: Double, lo: Double, hi: Double, trust: Double),
+                                 left: Cplx, right: Cplx, fallback: (Cplx, Cplx),
+                                 weight: Double) -> (Cplx, Cplx) {
+        let mag = hypot(mix.crossReal, mix.crossImag)
+        guard mag > 1e-10 else { return fallback }
+        let ratio = axisRatio(mix, magnitude: mag)
+        let k = min(prior.hi, max(prior.lo, ratio))
+        let sinAngle = abs(k-ratio)/sqrt((1 + k*k)*(1 + ratio*ratio))
+        guard sinAngle > 0.14 else { return fallback }
+        let phase = Cplx(mix.crossReal/mag, -mix.crossImag/mag)
+        // MVDR in this basis. The inverse determinant cancels in the quotient.
+        let load = 1e-4*mix.trace
+        let l = mix.rr + load - mag*k, r = (mix.ll + load)*k - mag
+        let den = l + k*r
+        guard den > 1e-12 else { return fallback }
+        let a = (left*l + (phase.conj*right)*r)*(1/den)
+        let b = (phase*a)*k
+        let sep = StereoCovariance.smoothstep((sinAngle - 0.14)/0.28)
+        let w = min(1, weight * sep * prior.trust * StereoCovariance.smoothstep(mix.coherence/0.12))
+        return (fallback.0 + (a-fallback.0)*w, fallback.1 + (b-fallback.1)*w)
+    }
+
     private func learnedShapes(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
                                frameCount: Int, isCancelled: () -> Bool) -> [StereoCovariance]? {
         guard let base = ModelPrimaryAmbientProcessor(sampleRate: rate,
                 transientProtection: transientProtection, bassProtection: bassProtection,
-                ambientLearning: ambientLearning, imagePreservation: 0.35) else { return nil }
+                ambientLearning: ambientLearning, imagePreservation: imagePreservation) else { return nil }
         guard var shapes = base.learnedAmbientShapes(left: left, right: right, frameCount: frameCount, isCancelled: isCancelled) else { return nil }
         if let ext = externalAmbientPrior, ext.count == shapes.count, priorBlend > 0 {
             shapes = (0..<shapes.count).map {
@@ -122,17 +132,16 @@ public final class PriorGuidedAPESProcessor {
         let h = refCore.hopSize, bins = refCore.fftSize/2 + 1, n = refCore.fftSize
 
         // Optional state-space smoothed coherence multiplier per frame for fallback weight.
-        var ssScale: [Double]? = nil
-        if stateSpacePrior {
-            ssScale = buildStateSpaceScale(left: left, right: right, frameCount: frameCount)
-        }
+        let ssScale = stateSpacePrior ? buildStateSpaceScale(left: left, right: right, frameCount: frameCount, cancelled: isCancelled) : []
+        guard !isCancelled() else { return false }
 
         let lanes = min(parallel ? 12 : 1, max(1, ProcessInfo.processInfo.activeProcessorCount - 2),
                         max(1, frameCount/(h*160)))
         let laneStride = ((frameCount + h*lanes - 1)/(h*lanes))*h
         let failed = PrepareCancellation()
         let transP = transientProtection, bassP = bassProtection, stab = stabilizeCenter
-        let shrink = statisticalShrinkage, pTrust = priorTrust
+        let shrink = statisticalShrinkage, preserve = imagePreservation
+        let intervals = shapes.map { Self.relaxedInterval(ambient: $0, priorTrust: priorTrust) }
         let rate = self.rate
 
         return withoutActuallyEscaping(isCancelled) { cancelled in
@@ -148,11 +157,12 @@ public final class PriorGuidedAPESProcessor {
                         ambientLeft: ambientLeft, ambientRight: ambientRight,
                         frameCount: frameCount, span: lo..<hi, workspace: ws,
                         isCancelled: { failed.isCancelled || cancelled() }) { m, onset, w in
+                        let scale = ssScale.isEmpty ? 1 : ssScale[min(ssScale.count - 1, max(0, m))]
                         for k in 1..<bins - 1 {
                             let xSpecL = w.inLr[k], xSpecLI = w.inLi[k], xSpecR = w.inRr[k], xSpecRI = w.inRi[k]
                             let (mix, locality) = PosteriorPrimaryAmbientProcessor.localMixture(long: w.longCov[k], short: w.shortCov[k])
                             let shape = shapes[k]
-                            let filter = PrimaryAmbientCovarianceFilter(mixture: mix, ambient: shape, imagePreservation: 0)
+                            let filter = PrimaryAmbientCovarianceFilter(mixture: mix, ambient: shape, imagePreservation: preserve)
                             let freq = Double(k)*rate/Double(core.fftSize)
                             let bass = bassP*(1 - StereoCovariance.smoothstep((freq - 80)/140))
                             // Attack protection from local onset and directional contrast.
@@ -166,54 +176,10 @@ public final class PriorGuidedAPESProcessor {
                             let acR = Cplx(xSpecR - pc.2, xSpecRI - pc.3)
 
                             var amb = (acL, acR)
-                            if keep < 0.985, freq > 60, freq < 18000 {
-                                let interval = Self.relaxedInterval(ambient: shape, priorTrust: pTrust)
-                                if let best = Self.analyticMinimum(rx: mix, kLo: interval.lo, kHi: interval.hi) {
-                                    // MVDR/APES distortionless weights `w = M u / (u^H M u)`.
-                                    let xn = mix.normalized(trace: 2)
-                                    if let mInv = ComplexMatrix2.hermitianInverse(xn, load: max(1e-6, xn.trace*1e-4)) {
-                                        let u = (Cplx(1), best.q)
-                                        let mu = mInv.apply(1, 0, best.q.re, best.q.im)
-                                        let denom = (Cplx(1)*Cplx(mu.0, mu.1) + u.1.conj*Cplx(mu.2, mu.3)).re
-                                        if denom > 1e-12 {
-                                            // w^H x = (u^H M x) / denom; ambient stereo = u * (w^H x).
-                                            let vx = mInv.apply(xSpecL, xSpecLI, xSpecR, xSpecRI)
-                                            let num = Cplx(vx.0, vx.1) + u.1.conj*Cplx(vx.2, vx.3)
-                                            let sEnv = num*(1/denom)
-                                            let aA = (u.0*sEnv, u.1*sEnv)
-                                            // Primary steering from dominant eigenvector of mixture covariance.
-                                            // Use unit-vector overlap (sin angle in C^2) instead of complex
-                                            // division v1/v0: no singularity when v0 ≈ 0 and exactly swap-invariant.
-                                            let (v0, v1) = SpatialMatrixMath.dominantEigenvector(mix)
-                                            let vNorm = max(1e-30, sqrt(v0.norm + v1.norm))
-                                            let invV = 1.0/vNorm
-                                            let p0 = v0*invV, p1 = v1*invV
-                                            let uNorm = sqrt(1 + best.q.norm)
-                                            let overlap: Double = (p0 + best.q.conj*p1).abs/uNorm
-                                            let sinAngle = sqrt(max(0, 1 - min(1, overlap*overlap)))
-                                            let separability = StereoCovariance.smoothstep((sinAngle - 0.14)/0.28)
-                                            // APES concentration relative to prior vector [1, kPrior] using
-                                            // scale-invariant Rayleigh quotients for BOTH reference and best.
-                                            let qRef = interval.kPrior
-                                            let muRef = mInv.apply(1, 0, qRef, 0)
-                                            let refQuad = (Cplx(muRef.0, muRef.1) + Cplx(qRef)*Cplx(muRef.2, muRef.3)).re
-                                            let refRay = refQuad/(1 + qRef*qRef)
-                                            let bestRay = max(1e-12, best.value)
-                                            let concentration = min(2, max(0.5, refRay/bestRay))
-                                            let concentrationScore = StereoCovariance.smoothstep((concentration - 0.98)/0.35)
-                                            let trustGate = (0.35 + 0.65*interval.trust)*separability*(0.4 + 0.6*concentrationScore)*(1 - keep)
-                                            let wApes = min(1, max(0, trustGate))
-                                            amb = (acL*(1 - wApes) + aA.0*wApes, acR*(1 - wApes) + aA.1*wApes)
-                                        }
-                                    }
-                                }
-                            }
-                            if let scale = ssScale, !scale.isEmpty {
-                                // E7 smoothed state nudges ambient trust on uncertain bins.
-                                let idx = min(scale.count - 1, max(0, m))
-                                let s = scale[idx]
-                                amb.0 = amb.0*s + acL*(1 - s)
-                                amb.1 = amb.1*s + acR*(1 - s)
+                            if preserve < 1, keep < 0.985, freq > 60, freq < 18000 {
+                                let prior = intervals[k]
+                                amb = Self.estimate(mix, prior: prior, left: Cplx(xSpecL, xSpecLI), right: Cplx(xSpecR, xSpecRI),
+                                                    fallback: amb, weight: (1 - keep)*(1 - preserve)*scale)
                             }
                             let pL = Cplx(xSpecL, xSpecLI) - amb.0, pR = Cplx(xSpecR, xSpecRI) - amb.1
                             w.outLr[k] = pL.re; w.outLi[k] = pL.im
@@ -232,36 +198,26 @@ public final class PriorGuidedAPESProcessor {
     }
 
     private func buildStateSpaceScale(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
-                                      frameCount: Int) -> [Double] {
+                                      frameCount: Int, cancelled: () -> Bool) -> [Double] {
         guard let core = SpatialSTFTCore(sampleRate: rate) else { return [] }
         let model = SpatialStateSpaceModel()
         let ws = core.makeWorkspace()
         var obs = [SpatialStateSpaceModel.Observation]()
-        var pL = [Float](repeating: 0, count: frameCount), pR = [Float](repeating: 0, count: frameCount)
-        var aL = [Float](repeating: 0, count: frameCount), aR = [Float](repeating: 0, count: frameCount)
-        pL.withUnsafeMutableBufferPointer { pl in
-            pR.withUnsafeMutableBufferPointer { pr in
-                aL.withUnsafeMutableBufferPointer { al in
-                    aR.withUnsafeMutableBufferPointer { ar in
-                        _ = core.process(left: left, right: right, primaryLeft: pl.baseAddress!, primaryRight: pr.baseAddress!,
-                                         ambientLeft: al.baseAddress!, ambientRight: ar.baseAddress!,
-                                         frameCount: frameCount, workspace: ws) { _, onset, w in
-                            var lSum = 0.0, rSum = 0.0, cr = 0.0, ci = 0.0
-                            for k in 1..<(core.fftSize/4) {
-                                lSum += w.shortCov[k].ll; rSum += w.shortCov[k].rr
-                                cr += w.shortCov[k].crossReal; ci += w.shortCov[k].crossImag
-                            }
-                            let tr = lSum + rSum
-                            let rho = tr > 1e-15 ? min(1, hypot(cr, ci)/sqrt(max(1e-20, lSum*rSum))) : 0
-                            obs.append(SpatialStateSpaceModel.Observation(
-                                balance: tr > 1e-15 ? (lSum - rSum)/tr : 0, coherence: rho,
-                                ambientShare: min(1, max(0, (1 - rho)/0.85)), onset: onset))
-                            return true
-                        }
-                    }
-                }
+        let complete = core.observe(left: left, right: right, frameCount: frameCount,
+                                    workspace: ws, isCancelled: cancelled) { _, onset, w in
+            var lSum = 0.0, rSum = 0.0, cr = 0.0, ci = 0.0
+            for k in 1..<(core.fftSize/4) {
+                lSum += w.shortCov[k].ll; rSum += w.shortCov[k].rr
+                cr += w.shortCov[k].crossReal; ci += w.shortCov[k].crossImag
             }
+            let tr = lSum + rSum
+            let rho = tr > 1e-15 ? min(1, hypot(cr, ci)/sqrt(max(1e-20, lSum*rSum))) : 0
+            obs.append(SpatialStateSpaceModel.Observation(
+                balance: tr > 1e-15 ? (lSum - rSum)/tr : 0, coherence: rho,
+                ambientShare: min(1, max(0, (1 - rho)/0.85)), onset: onset))
+            return true
         }
+        guard complete, !cancelled() else { return [] }
         guard !obs.isEmpty else { return [] }
         let smooth = model.offlineSmooth(observations: obs).estimates
         // Map coherence to a blend factor near 1 when smoothed coherence matches mean.

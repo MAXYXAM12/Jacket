@@ -16,6 +16,14 @@ bin="$(swift build "${flags[@]}" --show-bin-path)"
 linked_sdk="$(otool -l "$bin/Jacket" | awk '/LC_BUILD_VERSION/{found=1} found && $1=="sdk"{print $2;found=0}')"
 print "Jacket SDK: $linked_sdk (active: $sdk_version)"
 [[ "${linked_sdk%%.*}" == "${sdk_version%%.*}" ]] || { print -u2 "Linked SDK mismatch"; exit 1; }
+if (( ${sdk_version%%.*} >= 27 )); then
+    otool -L "$bin/JacketAnalyzer" | grep -F 'MusicUnderstanding.framework/' >/dev/null || {
+        print -u2 "Missing MusicUnderstanding in JacketAnalyzer (SDK $sdk_version)"
+        exit 1
+    }
+else
+    print -u2 "Warning: SDK $sdk_version excludes Music Understanding even on macOS 27."
+fi
 "$bin/JacketChecks" --dsp-only
 "$bin/JacketChecks" --apple-src
 "$bin/JacketChecks" --release-101
@@ -36,6 +44,8 @@ print "Jacket SDK: $linked_sdk (active: $sdk_version)"
 "$bin/JacketChecks" --combination-gate
 "$bin/JacketChecks" --spatial-basis
 "$bin/JacketChecks" --nextgen-models
+"$bin/JacketChecks" --pa-metric-selftest
+"$bin/JacketChecks" --apple-music-analysis
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")

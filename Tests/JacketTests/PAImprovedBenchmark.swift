@@ -300,7 +300,7 @@ private func baselineRunners() -> [(String, PAModelRunner)] {
     let e5: PAModelRunner = { l, r, pl, pr, al, ar, n in
         guard let p = PriorGuidedAPESProcessor(sampleRate: fs,
             transientProtection: cfg.primaryTransientProtection, bassProtection: cfg.primaryBassProtection,
-            ambientLearning: cfg.primaryAmbientLearning, statisticalShrinkage: cfg.primaryStatisticalShrinkage,
+            ambientLearning: cfg.primaryAmbientLearning, imagePreservation: cfg.primaryImagePreservation, statisticalShrinkage: cfg.primaryStatisticalShrinkage,
             stabilizeCenter: cfg.stabilizeCenter) else { return false }
         return p.process(left: l, right: r, primaryLeft: pl, primaryRight: pr, ambientLeft: al, ambientRight: ar, frameCount: n)
     }
@@ -641,13 +641,31 @@ func runPAImprovedHeldout() throws {
         print("Frozen \(f.name): \(describeOpts(f.options))")
     }
 
-    let heldSeeds: [UInt64] = [0x7001_1111, 0x7002_2222, 0x7003_3333, 0x7004_4444]
-    var scenesByKind = [Int: [PAScene]]()
-    for kind in 1...8 { scenesByKind[kind] = heldSeeds.map { makeScene(kind, seed: $0) } }
-
     var models: [(String, PAModelRunner)] = baselineRunners()
     models.append(("v1同骨干复刻", protoRunner(0, options: baseProtoOptions())))
     for f in frozen { models.append((f.name, protoRunner(f.family, options: f.options))) }
+
+    try reportPAComparison(models)
+}
+
+/// The six shipping/compatibility processors, without research prototypes or tuning files.
+func runPAProductionComparison() throws {
+    try checkPAMetricSelfTest()
+    try sdrMetricPreflight()
+    var models = baselineRunners()
+    let p2: PAModelRunner = { l, r, pl, pr, al, ar, n in
+        guard let model = ParametricWienerPAModel(sampleRate: 48_000) else { return false }
+        return model.process(left: l, right: r, primaryLeft: pl, primaryRight: pr,
+                             ambientLeft: al, ambientRight: ar, frameCount: n)
+    }
+    models.append(("参数化 Wiener P2", p2))
+    try reportPAComparison(models)
+}
+
+private func reportPAComparison(_ models: [(String, PAModelRunner)]) throws {
+    let heldSeeds: [UInt64] = [0x7001_1111, 0x7002_2222, 0x7003_3333, 0x7004_4444]
+    var scenesByKind = [Int: [PAScene]]()
+    for kind in 1...8 { scenesByKind[kind] = heldSeeds.map { makeScene(kind, seed: $0) } }
 
     var perModelAllScores = [[SceneScores]]()
     for m in models {
@@ -656,7 +674,7 @@ func runPAImprovedHeldout() throws {
             for sc in scenesByKind[kind]! {
                 let out = try require(executeRunner(m.1, scene: sc), "run nil \(m.0)")
                 let s = scoreScene(out, scene: sc)
-                try expect(s.closureMax < 1e-2, "Closure violated on \(m.0): \(s.closureMax)")
+                try expect(s.closureMax < 1e-5 && s.meanSdr.isFinite, "Closure violated on \(m.0): \(s.closureMax)")
                 list.append(s)
             }
         }
@@ -666,7 +684,7 @@ func runPAImprovedHeldout() throws {
     let v1Idx = models.firstIndex { $0.0 == "协方差v1(默认)" }!
     let v1Flat = perModelAllScores[v1Idx].map(\.meanSdr)
 
-    print("\n=== HELD-OUT 总表（4 个未见随机种子 × 6 场景 = 24 实例，参数已冻结） ===\n")
+    print("\n=== HELD-OUT 总表（4 个固定留出种子 × 6 场景 = 24 实例，参数已冻结） ===\n")
     print("| 模型 | 平均 SDR_mean ↑ | 平均 P-SDR ↑ | 平均 A-SDR ↑ | vs v1 配对Δ | 对v1胜场 | LSR A→P ↓ | LSR P→A ↓ | 平均 α | 最大互补误差 |")
     print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for mi in models.indices {

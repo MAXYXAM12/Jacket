@@ -107,7 +107,7 @@ public enum SpatialPreprocessor {
                         guard let processor = PriorGuidedAPESProcessor(sampleRate: fs,
                             transientProtection: config.primaryTransientProtection,
                             bassProtection: config.primaryBassProtection,
-                            ambientLearning: config.primaryAmbientLearning,
+                            ambientLearning: config.primaryAmbientLearning, imagePreservation: config.primaryImagePreservation,
                             statisticalShrinkage: config.primaryStatisticalShrinkage,
                             stabilizeCenter: config.stabilizeCenter,
                             stateSpacePrior: config.stateSpacePrior) else { return nil }

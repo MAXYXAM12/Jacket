@@ -206,19 +206,13 @@ struct SpatialSettingsView: View {
     private func setAnalysis(refine: Bool, understand: Bool) {
         let before = draft
         edit {
-            $0.primaryAmbientAlgorithm = .covarianceModel
             $0.next.refinement = refine ? .combined : .off
             $0.next.understand = understand
-            if $0.adaptiveAmbientBlend == 0 { $0.adaptiveAmbientBlend = 0.5 }
         }
         var changes: [String] = []
-        if before.primaryAmbientAlgorithm != draft.primaryAmbientAlgorithm { changes.append("算法 → 协方差模型") }
         if before.next.refinement != draft.next.refinement { changes.append("精修 → \(draft.next.refinement.label)") }
         if before.next.understand != draft.next.understand { changes.append("乐器辅助 → \(understand ? "开" : "关")") }
-        if abs(before.adaptiveAmbientBlend - draft.adaptiveAmbientBlend) > 1e-9 {
-            changes.append(String(format: "总环境发送强度 %.2f → %.2f", before.adaptiveAmbientBlend, draft.adaptiveAmbientBlend))
-        }
-        actionMessage = changes.isEmpty ? "当前已是该协方差模板，草稿参数未变化。" : "模板已写入草稿：" + changes.joined(separator: "；") + "。点击「应用更改」生效。"
+        actionMessage = changes.isEmpty ? "已使用这组精修设置，草稿参数未变化。" : "精修设置已更新：" + changes.joined(separator: "；") + "。点击「应用更改」生效。"
     }
 
     private var overviewSection: some View {
@@ -749,7 +743,8 @@ struct SpatialSettingsView: View {
         Group {
             let effective = SpatialPrepConfig(settings: draft)
             let sendStage = draft.usesDirectionalSendCovariance
-            numberRow("目标协方差（去相关）", String(format: "有效值 = 滑块 × (1 − 声像保真) = %.3f（当前在%@生效）", sendStage ? effective.directionalSendCovariance : effective.covarianceStrength, sendStage ? "分频发送级" : "环境残余级"), \.next.covarianceStrength)
+            numberRow("目标协方差（去相关）", !sendStage && draft.effectiveModelVersion != SpatialModelVersion.legacy ? "未启用分频发送级，有效值为 0。" : String(format: "有效值 = 滑块 × (1 − 声像保真) = %.3f（当前在%@生效）", sendStage ? effective.directionalSendCovariance : effective.covarianceStrength, sendStage ? "分频发送级" : "环境残余级"), \.next.covarianceStrength)
+                .disabled(!sendStage && draft.effectiveModelVersion != SpatialModelVersion.legacy)
             Slider(value:binding(\.next.covarianceStrength),in:0...1,step:0.05)
                 .disabled(!sendStage && draft.effectiveModelVersion != SpatialModelVersion.legacy)
             if !sendStage && draft.effectiveModelVersion != SpatialModelVersion.legacy {
@@ -821,7 +816,7 @@ struct SpatialSettingsView: View {
 
     private func stageValue(_ page:Panel) -> String {
         switch page {
-        case .analysis: return draft.hasPA ? draft.primaryAmbientAlgorithm.title : "旁路"
+        case .analysis: return draft.effectivePAModelTitle
         case .scene: return draft.layout == .msThree ? "三路" : draft.frontLayout.rawValue
         case .room: return draft.roomLabel
         case .renderer: return customLabel ?? draft.effectiveBackend.rawValue
@@ -893,16 +888,44 @@ struct SpatialSettingsView: View {
         } header: { Label("起播方式",systemImage:"play.circle") }
     }
 
+    private var analysisModelPicker: some View {
+        Group {
+            let compatible = !SpatialModelVersion.selectable.contains(draft.paSelection)
+            Picker("本地分解模型", selection: Binding(get: { draft.paSelection }, set: { version in
+                edit { $0.selectPAModel(version) }
+            })) {
+                if compatible {
+                    Text(draft.savedPAModelTitle + " · 旧预设").tag(draft.paSelection).disabled(true)
+                }
+                ForEach(SpatialModelVersion.selectable, id: \.self) { version in
+                    Text(SpatialModelVersion.title(version)).tag(version)
+                }
+            }
+            if compatible {
+                Text("已保留旧算法。切换前可另存预设，之后可通过载入旧预设恢复。")
+                    .font(.caption).foregroundStyle(JacketTheme.accentWarm)
+            } else {
+                Text(draft.modelVersion == SpatialModelVersion.paramWiener
+                     ? "增强环境提取。建议独听环境声，检查人声是否也被移走。"
+                     : draft.modelVersion == SpatialModelVersion.priorAPES
+                     ? "根据方向先验分配主声，方向不明确时退回协方差估计。"
+                     : "优先保持原声像，支持多分辨率、主声置信保护与残余级去相关。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var analysisSection: some View {
         Section {
-                VStack(alignment: .leading, spacing: 4) {
+                analysisModelPicker
+                if draft.primaryAmbientAlgorithm == .covarianceModel && draft.hasPA {
                     HStack {
-                        Button("协方差 · 基础分解") { setAnalysis(refine:false,understand:false) }
-                        Button("协方差 · NMF+WPE") { setAnalysis(refine:true,understand:false) }
-                        Button("协方差 · NMF+WPE + 乐器") { setAnalysis(refine:true,understand:true) }
+                        Button("仅基础分解") { setAnalysis(refine:false,understand:false) }
+                        Button("NMF + WPE") { setAnalysis(refine:true,understand:false) }
+                        Button("NMF + WPE + 乐器") { setAnalysis(refine:true,understand:true) }
                             .disabled(!AppleCapabilities.music)
                     }.buttonStyle(.bordered)
-                    Text("模板按钮会切换为协方差模型并调整精修/乐器开关；应用后在下方提示条列出具体变更摘要。")
+                    Text("快捷组合仅改变精修与乐器辅助，保留上方模型及环境发送量。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let actionMessage {
@@ -910,24 +933,14 @@ struct SpatialSettingsView: View {
                 }
                 numberRow("总环境发送强度","设为 0 时跳过 P/A，保留原立体声；非零值等比缩放两侧有效环境发送，不改变分解掩膜",\.adaptiveAmbientBlend)
                 Slider(value:binding(\.adaptiveAmbientBlend),in:0...1)
-                Picker("分解算法",selection:binding(\.primaryAmbientAlgorithm)) {
-                    ForEach(PrimaryAmbientAlgorithm.allCases) { item in
-                        Text(item.title + (item == .covarianceModel ? "" : "（兼容基线）")).tag(item)
-                    }
-                }
-                Text("当前实际参与：" + draft.activeAnalysisStages.joined(separator: " · "))
+                Text("本地文件配置 · " + draft.activeAnalysisStages.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                 Text(player.liveInput.busy
-                    ? "实时输入使用启动时设置的因果单窗 STFT 算法。应用修改并重启输入后使用所选分解算法；不启用离线精修与实验模型版本（v2/APES/P2）。"
-                    : "实时输入使用因果单窗 STFT 版本；v2 / 先验 APES / 参数化 Wiener (P2) 模型版本仅作用于本地离线准备。")
+                    ? "实时输入沿用启动时的因果单窗分析。切换本地模型不会切换正在运行的实时算法。"
+                    : "实时输入使用因果单窗分析，跳过本地模型版本、离线精修与乐器辅助。")
                     .font(.caption).foregroundStyle(.secondary)
                 if draft.adaptiveAmbientBlend > 0 {
                     if draft.primaryAmbientAlgorithm == .covarianceModel {
-                        Picker("模型版本",selection:binding(\.modelVersion)) {
-                            ForEach(SpatialModelVersion.known,id:\.self) { version in
-                                Text(SpatialModelVersion.title(version)).tag(version)
-                            }
-                        }
                         if SpatialModelVersion.known.contains(draft.modelVersion), draft.modelVersion != draft.effectiveModelVersion {
                             Text("当前保存了实验版本偏好，但实际生效版本为 \(SpatialModelVersion.title(draft.effectiveModelVersion))。")
                                 .font(.caption).foregroundStyle(JacketTheme.accentWarm)
@@ -940,7 +953,7 @@ struct SpatialSettingsView: View {
                                 Slider(value:experimentBinding(\.crossWindowPriorBlend),in:0...1,step:0.05)
                             }
                             Toggle("E7 状态空间子带先验平滑",isOn:experimentBinding(\.stateSpacePrior))
-                            Text("仅在协方差模型离线分解中平滑环境先验与方向状态，默认关闭。")
+                            Text("仅本地分解。v1 和 P2 平滑八个频带的相干度，APES 调节方向修正量。开启后需额外分析。")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -962,6 +975,7 @@ struct SpatialSettingsView: View {
                             }
                             if draft.effectiveModelVersion == SpatialModelVersion.legacy || draft.next.refinement != .off {
                             numberRow("方向聚焦", String(format: "当前有效值 %.3f = 滑块 × (1 − 声像保真²)。0 关闭；声像保真为 1 时停用。", draft.directionalFocus * (1 - draft.primaryImagePreservation * draft.primaryImagePreservation)), \.directionalFocus, digits: 2)
+                                .disabled(draft.primaryImagePreservation >= 1)
                             Slider(value: binding(\.directionalFocus), in: 0...1)
                                 .disabled(draft.primaryImagePreservation >= 1)
                             }
@@ -994,8 +1008,17 @@ struct SpatialSettingsView: View {
                         if draft.primaryAmbientAlgorithm == .covarianceModel {
                             numberRow("环境模型学习", "0 = 等能量不相关环境模型；1 = 使用正则化的环境统计模型。", \.primaryAmbientLearning, digits: 2)
                             Slider(value: binding(\.primaryAmbientLearning), in: 0...1)
-                            numberRow("声像保真", String(format: "同时把目标协方差缩放 (1−p) 倍、方向聚焦缩放 (1−p²) 倍。当前 p = %.2f：协方差缩放 %.2f 倍，聚焦缩放 %.2f 倍。", draft.primaryImagePreservation, 1 - draft.primaryImagePreservation, 1 - draft.primaryImagePreservation * draft.primaryImagePreservation), \.primaryImagePreservation, digits: 2)
-                            Slider(value: binding(\.primaryImagePreservation), in: 0...1)
+                            let autoImage = draft.modelVersion == SpatialModelVersion.paramWiener
+                            let hasImageControl = draft.canAdjustPAImage
+                            if autoImage {
+                                Text("P2 基础分解按相干度自动保护声像。保真滑块仅影响精修时的方向聚焦与分频发送级协方差。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Group {
+                                numberRow(autoImage ? "精修与发送的声像保真" : "声像保真",
+                                          hasImageControl ? String(format: "启用对应处理时，目标协方差 × %.2f，方向聚焦 × %.2f。", 1 - draft.primaryImagePreservation, 1 - draft.primaryImagePreservation * draft.primaryImagePreservation) : "当前未使用相关处理，保留滑块偏好。", \.primaryImagePreservation, digits: 2)
+                                Slider(value: binding(\.primaryImagePreservation), in: 0...1)
+                            }.disabled(!hasImageControl)
                             numberRow("统计偏差修正", "针对有限 STFT 样本导致的虚假特征值差异；较高值保留更多不确定残余。", \.primaryStatisticalShrinkage, digits: 2)
                             Slider(value: binding(\.primaryStatisticalShrinkage), in: 0...1)
                         }
@@ -1003,9 +1026,20 @@ struct SpatialSettingsView: View {
                 }
                 Toggle("Apple Music Understanding 乐器辅助",isOn:binding(\.next.understand))
                     .disabled(!AppleCapabilities.music && !draft.next.understand)
-                Text(AppleCapabilities.music ? (draftPlan.streaming ? "活动曲线与分解并行计算，整曲使用同一份曲线；首次可能需要等待。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 且系统提供 Music Understanding 框架。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if draft.next.understand {
+                if let reason = AppleCapabilities.musicUnavailableReason {
+                    Text(reason + (draft.next.understand ? "。已保存开启偏好，当前仅用 DSP。" : "。"))
+                        .font(.caption).foregroundStyle(JacketTheme.accentWarm)
+                } else if player.liveInput.busy || !draft.hasPA {
+                    Text("仅本地文件启用 P/A 时使用。实时输入与 P/A 旁路均跳过乐器辅助。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("可用。人声、鼓和贝斯的活动曲线用于调节环境发送。分析失败时自动回退纯 DSP。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !dirty && draft.next.understand && !player.guidanceStatus.isEmpty {
+                        Text("当前播放 · " + player.guidanceStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if draft.next.understand && AppleCapabilities.music {
                     Toggle("先用 DSP 起播，乐器曲线就绪后淡入（实验）",isOn:experimentBinding(\.nonBlockingMusicPrior))
                     Toggle("持久化乐器时间线磁盘缓存（重播免重算、逐样本可复现）",isOn:experimentBinding(\.persistMusicPrior))
                 }

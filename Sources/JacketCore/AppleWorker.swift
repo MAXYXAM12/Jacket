@@ -61,7 +61,7 @@ public enum AppleWorker {
 
     public static func guidance(_ url: URL, persistToDisk: Bool = false,
                                 diskCache: MusicPriorDiskCache = MusicPriorDiskCache()) async -> MusicGuidance {
-        guard AppleCapabilities.music else { return .init(status:"不支持 Music Understanding，沿用纯 DSP") }
+        if let reason = AppleCapabilities.musicUnavailableReason { return .init(status:reason + "，沿用纯 DSP") }
         let key = CacheKey(url)
         if let key, let hit = await session.lookup(key) {
             return MusicGuidance(vocal:hit.vocal,drum:hit.drum,bass:hit.bass,status:hit.status+" · 已缓存")

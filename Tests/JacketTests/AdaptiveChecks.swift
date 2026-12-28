@@ -382,3 +382,53 @@ func checkListeningPresetsAndRooms() throws {
     }
     print("PASS  Named preset round trip / rejection / duplicate handling · P/A front-only room across all algorithms")
 }
+
+/// Opt-in integration check. Supply a stereo test clip with detectable
+/// activity so that an empty fallback cannot accidentally pass.
+func checkInstrumentRouting(url: URL) async throws {
+    let guidance = await AppleWorker.guidance(url)
+    try expect(!guidance.vocal.isEmpty || !guidance.drum.isEmpty || !guidance.bass.isEmpty, guidance.status)
+    let file = try AVAudioFile(forReading: url)
+    let frames = AVAudioFrameCount(min(file.length, Int64(30 * file.processingFormat.sampleRate)))
+    let input = try require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames), "PCM")
+    try file.read(into: input, frameCount: frames)
+    try expect(file.processingFormat.channelCount == 2 && input.frameLength > 0, "Supply stereo test data")
+    var s = SpatialSettings.adaptiveReference
+    s.primaryAmbientAlgorithm = .covarianceModel
+    s.modelVersion = SpatialModelVersion.priorAPES
+    s.next.refinement = .off
+    s.next.understand = true
+    s.adaptiveAmbientBlend = 0.5
+    s.next.midSend = 0.24
+    s.next.sideSend = 0.90
+    let cfg = SpatialPrepConfig(settings: s)
+    try expect(cfg.understand && cfg.modelVersion == SpatialModelVersion.priorAPES, "wrong test path")
+    func capture(_ music: MusicGuidance) throws -> (Double, Double) {
+        var energy = 0.0, error = 0.0
+        var front = [[Float]](), sampleCount = 0
+        let output = SpatialPreprocessor.process(stereo: input, config: cfg, music: music, probe: { tag, _, span, channels in
+            if tag == "frontBeforeRoom" {
+                front = channels.map { Array(UnsafeBufferPointer(start: $0 + span.lowerBound, count: span.count)) }
+            }
+            if tag == "ambientSendBeforeMapping", front.count == 2 {
+                for c in 0..<2 {
+                    for i in span {
+                        let value = Double(channels[c][i])
+                        energy += value * value
+                        let sum = value + Double(front[c][i - span.lowerBound])
+                        error = max(error, abs(sum - Double(input.floatChannelData![c][i])))
+                    }
+                }
+                sampleCount += span.count
+            }
+        })
+        try expect(output != nil && sampleCount == Int(input.frameLength) && error < 1e-6, "incomplete or non-complementary routing")
+        return (energy, error)
+    }
+    let base = try capture(MusicGuidance())
+    let guided = try capture(guidance)
+    print(guidance.status)
+    try expect(base.0 > 0 && guided.0 > 0 && guided.0 < base.0 * 0.999999, "No measurable modulation of ambient sends")
+    print(String(format:"PASS Music Understanding → APES sends %.4f dB, max closure %.3g",
+                 10*log10(guided.0/base.0), max(base.1, guided.1)))
+}

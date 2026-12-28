@@ -124,18 +124,17 @@ public extension SpatialSettings {
         switch layout {
         case .adaptive:
             if adaptiveAmbientBlend > 0 {
-                steps.append(primaryAmbientAlgorithm == .covarianceModel && next.refine ? "P/A · " + next.refinement.label : "P/A")
-                if modelVersion != SpatialModelVersion.legacy {
-                    steps.append(SpatialModelVersion.title(modelVersion))
-                }
-                if SpatialPrepConfig(settings:self).protectSustains { steps.append("持续音保护") }
-                if SpatialPrepConfig(settings:self).effectiveFocus > 0 { steps.append("方向聚焦") }
-                let c=SpatialPrepConfig(settings:self)
+                let c = SpatialPrepConfig(settings: self)
+                steps.append("P/A · " + effectivePAModelTitle)
+                if c.stateSpacePrior { steps.append("E7 先验平滑") }
+                if c.refine { steps.append(c.refinement.label) }
+                if c.protectSustains { steps.append("持续音保护") }
+                if c.effectiveFocus > 0 { steps.append("方向聚焦") }
                 if c.multiResolution { steps.append("多分辨率") }
                 if c.confidenceProtection { steps.append("120–800 Hz 主声保护") }
                 if c.covarianceStrength>0 { steps.append(String(format:"目标协方差 %.3f",c.covarianceStrength)) }
                 if c.directionalSendCovariance>0 { steps.append(String(format:"发送级协方差 %.3f",c.directionalSendCovariance)) }
-                if next.understand { steps.append("乐器辅助") }
+                if next.understand && AppleCapabilities.music { steps.append("请求乐器辅助") }
                 steps.append("M/S 发送")
                 if usesFiveDirections { steps.append("五方向主声") }
                 else if next.fiveDirections { steps.append(usesPhase ? "前方双音箱（PHASE 下五方向不生效）" : "前方双音箱（五方向未启用）") }

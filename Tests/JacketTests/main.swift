@@ -1061,6 +1061,9 @@ if CommandLine.arguments.contains("--spatial-wav-export") {
 if CommandLine.arguments.contains("--pa-metric-selftest") {
     do { try checkPAMetricSelfTest(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
+if CommandLine.arguments.contains("--pa-production-bench") {
+    do { try runPAProductionComparison(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
 if CommandLine.arguments.contains("--pa-improved-dev") {
     do { try runPAImprovedDev(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
@@ -1168,13 +1171,21 @@ if CommandLine.arguments.contains("--compare-src") {
 if CommandLine.arguments.contains("--apple-src") {
     do { try checkMastering(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
+if let index = CommandLine.arguments.firstIndex(of: "--check-instrument-routing") {
+    guard index + 1 < CommandLine.arguments.count else { exit(64) }
+    Task {
+        do {
+            try await checkInstrumentRouting(url: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+            exit(0)
+        } catch { print(error); exit(1) }
+    }
+    dispatchMain()
+}
 if CommandLine.arguments.contains("--apple-music-analysis") {
     Task {
         do {
             let url = try makeTestFile(rate:44100, seconds:16)
             defer { try? FileManager.default.removeItem(at:url) }
-            try expect(AppleCapabilities.music == MusicUnderstandingAvailability.isSupported,
-                       "AppleCapabilities.music 与运行时 Music Understanding 可用性不一致")
             let result = await AppleWorker.guidance(url)
             print(result.status, "activity", result.vocal.count, result.drum.count, result.bass.count)
             if AppleCapabilities.music {

@@ -18,6 +18,15 @@ public enum FrontLayout: String, CaseIterable, Sendable {
 public extension SpatialSettings {
     var hasPA: Bool { enabled && layout == .adaptive && adaptiveAmbientBlend > 0 }
     var hasModel: Bool { hasPA && primaryAmbientAlgorithm == .covarianceModel }
+    /// P2 uses a calibrated coherence-dependent mask. Its user control acts
+    /// only on downstream focus and send covariance. Allow recovery from p=1.
+    var canAdjustPAImage: Bool {
+        guard hasModel else { return false }
+        guard effectiveModelVersion == SpatialModelVersion.paramWiener else { return true }
+        return primaryImagePreservation >= 1 || (next.refinement != .off && directionalFocus > 0)
+            || (next.directionalSendCovarianceEnabled && effectiveAmbient == .multiband
+                && next.diffusionAmount > 0 && next.covarianceStrength > 0)
+    }
     var canUseDirectionalSendCovariance: Bool {
         hasModel && effectiveAmbient == .multiband && next.diffusionAmount > 0 && primaryImagePreservation < 1
     }
