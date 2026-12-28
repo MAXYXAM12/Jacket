@@ -50,6 +50,10 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings �
 
 [Listening guide and measurements (Chinese)](Docs/Spatial14.md) · [M0–M7 presets](Experiments/014/Presets)
 
+### Comparing spatial models
+
+In Adaptive mode, choose the covariance algorithm under P/A decomposition to compare the classic path with experimental five-class Wiener or prior-guided APES processing. Both alternatives are opt-in for local analysis. External input retains its causal pipeline. The measurement page exports Apple binaural response scans as JSON. Compare the same excerpt at matched loudness to assess perceived differences. Calibration reports do not change the renderer automatically.
+
 ### Signal path
 
 ```mermaid

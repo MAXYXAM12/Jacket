@@ -4,8 +4,8 @@ import JacketResearch
 
 /// A sorted timeline contains only activity information. No stems or identity
 /// data leave the local track preparation task.
-public struct MusicGuidance: Codable, Sendable {
-    public struct Sample: Codable, Sendable {
+public struct MusicGuidance: Codable, Equatable, Sendable {
+    public struct Sample: Codable, Equatable, Sendable {
         let seconds: Double
         let level: Float
         public init(_ seconds: Double, _ level: Float) {
@@ -40,7 +40,7 @@ enum ResidualRouting {
                        _ l: UnsafePointer<Float>, _ r: UnsafePointer<Float>,
                        _ y: UnsafePointer<UnsafeMutablePointer<Float>>,
                        center: UnsafeMutablePointer<Float>?, frames: Int, rate: Double, stabilizeCenter: Bool, mode: RefinementMode, protectSustains: Bool,
-                       focus: Double, transientProtection: Double, probe: ((String,Double,Range<Int>,[UnsafePointer<Float>])->Void)? = nil, commit: (Range<Int>) -> Bool = { _ in true }, cancelled: () -> Bool) -> Bool {
+                       focus: Double, transientProtection: Double, probe: ((String,Double,Range<Int>,[UnsafePointer<Float>])->Void)? = nil, commit: (Range<Int>) -> Bool = { _ in true }, continuity: Bool = false, cancelled: () -> Bool) -> Bool {
         let hop = rate > 65000 ? 1024 : 512
         let length = 384 * hop, overlap = 40 * hop
         // A window needs several complex arrays and temporary LAPACK state.
@@ -71,10 +71,21 @@ enum ResidualRouting {
                     if captureStages && slot.stages.count < n*4 { slot.stages = .init(repeating:0,count:n*4) }
                     slot.ok = slot.stages.withUnsafeMutableBufferPointer { stages in
                       slot.center.withUnsafeMutableBufferPointer { buf in
-                      jacketRefineWindowProbe(x[0]+offset,x[1]+offset,l+offset,r+offset,
-                        &slot.left,&slot.right,Int32(n),rate,stabilizeCenter ? 1 : 0,focus,transientProtection,
-                        mode.usesNMF ? 1 : 0,mode.usesWPE ? 1 : 0,protectSustains ? 1 : 0,
-                        center == nil ? nil : buf.baseAddress,captureStages ? stages.baseAddress : nil) != 0
+                        if continuity {
+                          let prior = SpatialPriorBuilder.make(left: x[0]+offset, right: x[1]+offset,
+                                                               seedLeft: l+offset, seedRight: r+offset,
+                                                               frameCount: n, sampleRate: rate)
+                          return prior.withUnsafeBufferPointer { pp in
+                            jacketRefineWindowContinuous(x[0]+offset,x[1]+offset,l+offset,r+offset,
+                              &slot.left,&slot.right,Int32(n),rate,stabilizeCenter ? 1 : 0,focus,transientProtection,
+                              mode.usesNMF ? 1 : 0,mode.usesWPE ? 1 : 0,protectSustains ? 1 : 0,
+                              center == nil ? nil : buf.baseAddress, pp.baseAddress) != 0
+                          }
+                        }
+                        return jacketRefineWindowProbe(x[0]+offset,x[1]+offset,l+offset,r+offset,
+                          &slot.left,&slot.right,Int32(n),rate,stabilizeCenter ? 1 : 0,focus,transientProtection,
+                          mode.usesNMF ? 1 : 0,mode.usesWPE ? 1 : 0,protectSustains ? 1 : 0,
+                          center == nil ? nil : buf.baseAddress,captureStages ? stages.baseAddress : nil) != 0
                       }
                     }
                 }
@@ -135,12 +146,40 @@ enum ResidualRouting {
                       _ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>,
                       _ y: UnsafePointer<UnsafeMutablePointer<Float>>, amount: Float,
                       config: SpatialPrepConfig, music: MusicGuidance, rate: Double, span: Range<Int>,
-                      state: inout Sender,
+                      state: inout Sender, blendWeight: ((Double) -> Double)? = nil,
                       cancelled: () -> Bool) -> Bool {
         var mGain = state.mGain, sGain = state.sGain
         defer { state.mGain = mGain; state.sGain = sGain }
         let slew = Float(1 - exp(-1/(0.045*rate)))
         let guided = config.understand && !(music.vocal.isEmpty && music.bass.isEmpty && music.drum.isEmpty)
+        if let blendWeight {
+            for i in span {
+                if i % 16384 == 0 && cancelled() { return false }
+                let t = Double(i)/rate
+                let w = Float(min(1, max(0, blendWeight(t))))
+                let baseM = Float(config.midSend)*amount, baseS = Float(config.sideSend)*amount
+                var targetM = baseM, targetS = baseS
+                if guided {
+                    let voice = state.v.value(music.vocal,t)
+                    let common = 1 - 0.12*state.d.value(music.drum,t) - 0.08*state.b.value(music.bass,t)
+                    targetM = baseM*common*(1-0.32*voice)
+                    targetS = baseS*common*(1-0.12*voice)
+                }
+                targetM = baseM + w*(targetM - baseM)
+                targetS = baseS + w*(targetS - baseS)
+                mGain += slew*(targetM - mGain)
+                sGain += slew*(targetS - sGain)
+                let a = y[0][i], b = y[1][i]
+                if mGain == sGain {
+                    y[0][i] = a*mGain; y[1][i] = b*mGain
+                } else {
+                    let mid = (a+b)*0.5*mGain, side = (a-b)*0.5*sGain
+                    y[0][i] = mid+side; y[1][i] = mid-side
+                }
+                l[i] = x[0][i]-y[0][i]; r[i] = x[1][i]-y[1][i]
+            }
+            return !cancelled()
+        }
         for i in span {
             if i % 16384 == 0 && cancelled() { return false }
             if guided {

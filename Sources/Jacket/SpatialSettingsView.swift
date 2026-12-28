@@ -20,6 +20,8 @@ struct SpatialSettingsView: View {
     @ViewState private var measurements = ""
     @ViewState private var audit: SpatialAudit?
     @ViewState private var confirmReset = false
+    @ViewState private var calibrating = false
+    @ViewState private var calibrationReport: SpatialCalibrationReport?
 
     private enum ListeningPose: String, CaseIterable, Identifiable {
         case fixed, tracking, manual
@@ -42,6 +44,9 @@ struct SpatialSettingsView: View {
     @ViewState private var panel: Panel = .overview
     @ViewState private var quickOriginals: [SpatialQuickControl: SpatialSettings] = [:]
     @ViewState private var showAlgorithm = false
+    @ViewState private var showPrimaryProtection = true
+    @ViewState private var showEnvAdvanced = false
+    @ViewState private var showModelExperiments = false
     private var panels: [Panel] {
         guard draft.enabled else { return [.overview] }
         var items = [Panel.overview]
@@ -199,12 +204,21 @@ struct SpatialSettingsView: View {
     }
 
     private func setAnalysis(refine: Bool, understand: Bool) {
+        let before = draft
         edit {
             $0.primaryAmbientAlgorithm = .covarianceModel
             $0.next.refinement = refine ? .combined : .off
             $0.next.understand = understand
             if $0.adaptiveAmbientBlend == 0 { $0.adaptiveAmbientBlend = 0.5 }
         }
+        var changes: [String] = []
+        if before.primaryAmbientAlgorithm != draft.primaryAmbientAlgorithm { changes.append("算法 → 协方差模型") }
+        if before.next.refinement != draft.next.refinement { changes.append("精修 → \(draft.next.refinement.label)") }
+        if before.next.understand != draft.next.understand { changes.append("乐器辅助 → \(understand ? "开" : "关")") }
+        if abs(before.adaptiveAmbientBlend - draft.adaptiveAmbientBlend) > 1e-9 {
+            changes.append(String(format: "总环境发送强度 %.2f → %.2f", before.adaptiveAmbientBlend, draft.adaptiveAmbientBlend))
+        }
+        actionMessage = changes.isEmpty ? "当前已是该协方差模板，草稿参数未变化。" : "模板已写入草稿：" + changes.joined(separator: "；") + "。点击「应用更改」生效。"
     }
 
     private var overviewSection: some View {
@@ -492,78 +506,317 @@ struct SpatialSettingsView: View {
                     Text(measurements).font(.system(size:10,design:.monospaced)).textSelection(.enabled)
                 }.frame(height:140)
             }
+            calibrationSection
         } header: { Label("测量与诊断",systemImage:"chart.xyaxis.line") }
         footer: { if draft.canUsePhase && !draft.usesPhase { Text("在「房间 → 分频镜像」中可按声源测量 ETC 和分频带 IACC。") } }
+    }
+
+    @ViewBuilder private var calibrationSection: some View {
+        Divider()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button("全量 Apple HRTF 空间基标定（子进程离线渲染）") {
+                    runSpatialCalibration()
+                }.disabled(calibrating || !AppleCapabilities.spatialMixer)
+                if calibrating {
+                    ProgressView().controlSize(.small)
+                    Text("正在子进程渲染方向基、声像律、去相关与外部化网格…").font(.caption).foregroundStyle(.secondary)
+                }
+                if calibrationReport != nil {
+                    Button("导出标定 JSON…") { exportCalibrationJSON() }
+                }
+            }
+            Text("以 HRTF HQ 通用曲线离线渲染，不占用声卡、不弹头追权限。完成后自动缓存；结果只在你点击下面按钮时才写入设置草稿。")
+                .font(.caption).foregroundStyle(.secondary)
+            if let report = calibrationReport {
+                if !report.available {
+                    Text(report.unavailableReason ?? "当前系统不可用").font(.caption).foregroundStyle(JacketTheme.accentWarm)
+                } else {
+                    Text("macOS \(report.osBuild) · \(Int(report.sampleRate)) Hz · 方向基 \(report.directionBasis.count) 点 · 去相关 \(report.decorrelation.count) 行 · 外部化网格 \(report.externalizationPoints.count) 点")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let zero = report.directionBasis.first(where: { abs($0.azimuthDeg) < 0.01 }),
+                       let left30 = report.directionBasis.first(where: { abs($0.azimuthDeg + 30) < 0.01 }),
+                       let right30 = report.directionBasis.first(where: { abs($0.azimuthDeg - 30) < 0.01 }) {
+                        Text(String(format: "方向基抽检：0° ILD %.2f dB，−30° ILD %.2f dB / ITD %@，+30° ILD %.2f dB",
+                                    zero.ildDb, left30.ildDb,
+                                    left30.itdCrossCorrelationUs.map { String(format: "%.0f µs", $0) } ?? "—", right30.ildDb))
+                            .font(.caption).textSelection(.enabled)
+                    }
+                    if let pc = report.frontPannerComparison {
+                        Text(String(format: "FrontPanner 对比：梳状残差 旧 %.2f / 参数化 %.2f dB；等效方位误差 旧 %.1f° / 参数化 %.1f°",
+                                    pc.legacyMeanCombDb, pc.parametricMeanCombDb,
+                                    pc.legacyMeanAbsErrorDeg, pc.parametricMeanAbsErrorDeg))
+                            .font(.caption).textSelection(.enabled)
+                    }
+                    if let best = report.panningSummaries.sorted(by: { $0.meanAbsAzimuthErrorDeg < $1.meanAbsAzimuthErrorDeg }).first {
+                        Text("方向误差最小声像方案：\(best.weightTableDescription)（平均误差 \(String(format: "%.1f", best.meanAbsAzimuthErrorDeg))°，梳状残差 \(String(format: "%.2f", best.meanCombResidualDb)) dB）")
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    ForEach(Array(report.recommendedExternalization.enumerated()), id: \.offset) { _, row in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.presetLabel).font(.caption).fontWeight(.medium)
+                                Text(String(format: "DRR %.1f dB · C80 %.1f dB · RT60 %@ · 晚场 IACC %.2f · 混响 %@ / %.0f dB · 发送 %.2f",
+                                            row.drrDb, row.c80Db,
+                                            row.rt60Seconds.map { String(format: "%.2f s", $0) } ?? "未测得",
+                                            row.lateIaccMid, row.reverbPresetRaw, row.reverbLevelDb, row.sideReverbSend))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("写入草稿") { applyExternalizationDraft(row) }
+                                .font(.caption)
+                        }
+                    }
+                    if let msg = actionMessage {
+                        Text(msg).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func runSpatialCalibration() {
+        calibrating = true
+        let store = SpatialCalibrationStore()
+        let fingerprint = SpatialCalibrationReport.contextKey(backend: .hrtfHQ, sampleRate: 48_000, osBuild: SpatialBasisProbe.currentOSBuild)
+        if let cached = store.load(fingerprint: fingerprint), cached.available {
+            calibrationReport = cached
+            calibrating = false
+            actionMessage = "已载入本机缓存的全量标定结果。"
+            return
+        }
+        Task {
+            do {
+                let report = try await AppleWorker.spatialCalibration(SpatialCalibrationJob(request: SpatialCalibrationRequest(backend: .hrtfHQ, sampleRate: 48_000)))
+                if report.available { try? store.save(report) }
+                await MainActor.run { calibrationReport = report; calibrating = false }
+            } catch {
+                await MainActor.run { calibrating = false; actionMessage = "标定子进程未完成：\(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private func applyExternalizationDraft(_ row: SpatialExternalizationPoint) {
+        edit { s in
+            s.speakerRadiusMeters = 1.2 * row.distanceFactor
+            s.distanceReferenceMeters = row.referenceDistanceMeters
+            s.distanceRolloffFactor = row.rolloffFactor
+            s.roomEnabledAcrossLayouts = true
+            s.next.room = .apple
+            s.next.lateEnabled = true
+            if let preset = SpatialReverbPreset(rawValue: row.reverbPresetRaw) { s.erPreset = preset }
+            s.lateLevelDb = row.reverbLevelDb
+            s.sideReverbBlend = row.sideReverbSend
+            s.centerReverbBlend = row.sideReverbSend
+        }
+        actionMessage = "已将「\(row.presetLabel)」的距离与 Apple 混响参数写入草稿，确认后请点击「应用」生效（不自动启用 P/A 或改变模型版本）。"
+    }
+
+    private func exportCalibrationJSON() {
+        guard let report = calibrationReport else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Jacket-Apple-HRTF-标定.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try enc.encode(report).write(to: url, options: .atomic)
+            actionMessage = "标定 JSON 已导出。"
+        } catch {
+            actionMessage = "导出失败：\(error.localizedDescription)"
+        }
     }
 
     private var limiterControls: some View {
         Group {
                 Toggle("双耳渲染后启用限幅", isOn: binding(\.outputLimiter))
                     .disabled(draft.usesPhase || (!AppleCapabilities.limiter && customLabel == nil && !draft.outputLimiter))
-                Text(draft.usesPhase
-                     ? "PHASE 不使用此限幅器。保留已保存偏好；切回兼容渲染器后恢复。"
-                     : "Apple 渲染使用 Apple Peak Limiter 自身阈值；自定义 HRIR / BRIR 使用电平页目标值的左右联动采样峰值限幅。整曲峰值余量开启时额外检查估算真峰值。")
+                if draft.usesPhase {
+                    Text("PHASE 不使用此限幅器。切回兼容渲染器后恢复已保存的偏好。").font(.caption).foregroundStyle(.secondary)
+                } else if customLabel == nil {
+                Text("Apple Peak Limiter（使用系统组件自身阈值，不随「电平」页的峰值目标变化）。整曲峰值余量开启时额外检查估算真峰值。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(AppleLimiterInfo.thresholdSummary)
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("Apple 渲染使用 Apple Peak Limiter 自身阈值；自定义 HRIR / BRIR 使用电平页目标值的左右联动采样峰值限幅。整曲峰值余量开启时额外检查估算真峰值。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func experimentBinding<T>(_ keyPath: WritableKeyPath<SpatialExperimentOptions, T>, live: Bool = false) -> Binding<T> {
+        Binding(get: { draft.experiments[keyPath: keyPath] },
+                set: { value in edit(live: live) { $0.experiments[keyPath: keyPath] = value } })
+    }
+
+    private var draftLiveBadge: some View {
+        Group {
+            if dirty {
+                Text("已暂存为草稿（存在未应用更改）")
+                    .font(.caption2).padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(JacketTheme.accentWarm.opacity(0.16), in: Capsule())
+                    .foregroundStyle(JacketTheme.accentWarm)
+            }
+        }
+    }
+
+    private var hasFourPointAmbientRoute: Bool {
+        draft.effectiveAmbient == .diffuse ||
+        (draft.effectiveAmbient == .multiband && draft.next.diffusionAmount > 0)
+    }
+
+    private var ambientPointSummary: String {
+        let angles = draft.ambientAzimuths
+        guard !angles.isEmpty else { return "无环境发送（未单独标点）" }
+        return angles.map { String(format: "%+.0f°", $0) }.joined(separator: "、")
+    }
+
+    private var mainAmbientChoices: [AmbientRoute] {
+        var list: [AmbientRoute] = [.bed, .points, .multiband, .diffuse]
+        if draft.next.ambient == .quad { list.append(draft.next.ambient) }
+        return list
+    }
+
+    private func ambientChoiceTitle(_ item: AmbientRoute) -> String {
+        switch item {
+        case .bed: return "环境床（固定在世界坐标）"
+        case .points: return "侧后点声源"
+        case .multiband: return "环绕扩散（分频去相关）"
+        case .diffuse: return "四向扩散（全通）"
+        case .quad: return item.rawValue + "（旧预设兼容）"
+        }
     }
 
     private var routingSection: some View {
         Section {
             if !draft.hasPA {
-                Text("需要在「P/A 分解」页启用非零环境分解强度；已保存的声场偏好保留。").font(.caption).foregroundStyle(.secondary)
+                Text("需要在「P/A 分解」页启用非零总环境发送强度；已保存的声场偏好保留。").font(.caption).foregroundStyle(.secondary)
             }
             Group {
-                Picker("环境路径",selection:binding(\.next.ambient)) {
-                    ForEach(AmbientRoute.allCases,id:\.self) { item in Text(item.rawValue).tag(item) }
+                Picker("环境形态",selection:binding(\.next.ambient)) {
+                    ForEach(mainAmbientChoices,id:\.self) { item in Text(ambientChoiceTitle(item)).tag(item) }
                 }.disabled(draft.usesPhase)
+                Text("分频扩散按频段处理，四向扩散使用全通滤波器。旧预设的四声道床仍可使用。")
+                    .font(.caption).foregroundStyle(.secondary)
                 if draft.usesPhase {
                     LabeledContent("实际环境路径",value:"独立侧后方声源（PHASE）")
                 }
-            if draft.effectiveAmbient == .points || draft.effectiveAmbient == .diffuse || draft.effectiveAmbient == .multiband {
-                numberRow("侧后方方位角","从正前方量起，允许 90° 到 165°",\.next.ambientAngle,unit:"°",digits:0,live:true)
-                Slider(value:binding(\.next.ambientAngle,live:true),in:90...165,step:1)
-            }
-            if draft.effectiveAmbient == .multiband {
-                numberRow("总体扩散量","0 保留原环境声的两个侧后方向",\.next.diffusionAmount)
-                Slider(value:binding(\.next.diffusionAmount),in:0...1)
-                Group {
-                    Toggle("自适应扩散",isOn:binding(\.next.diffusionAdaptive))
-                    numberRow("中低频扩散","120–500 Hz 优先，120 Hz 以下渐进保护",\.next.diffusionLowMid)
-                    Slider(value:binding(\.next.diffusionLowMid),in:0...1)
-                    Group {
-                        numberRow("环境扩散瞬态保护","在鼓点和拨弦的起音处减少扩散",\.next.diffusionTransient)
-                        Slider(value:binding(\.next.diffusionTransient),in:0...1)
-                    }.disabled(!draft.next.diffusionAdaptive)
-                }.disabled(draft.next.diffusionAmount == 0)
-                Text("分频后按左右共享的能量与相关性调节侧后方向。关闭自适应可比较固定扩散，旧四向扩散仍可选择。").font(.caption).foregroundStyle(.secondary)
-            }
+                if draft.effectiveAmbient == .points || draft.effectiveAmbient == .diffuse || draft.effectiveAmbient == .multiband {
+                    numberRow(hasFourPointAmbientRoute ? "第一对侧后方位角" : "侧后方方位角","从正前方量起，允许 90° 到 165°",\.next.ambientAngle,unit:"°",digits:0,live:true)
+                    Slider(value:binding(\.next.ambientAngle,live:true),in:90...165,step:1)
+                    if hasFourPointAmbientRoute {
+                        LabeledContent("第二对点声源固定位于",
+                                       value: String(format: "±%.0f°", SpatialSettings.secondaryAmbientPointAzimuthDeg))
+                            .font(.caption)
+                    }
+                    LabeledContent("当前环境点位置", value: ambientPointSummary)
+                        .font(.caption)
+                }
+                if draft.effectiveAmbient == .multiband {
+                    numberRow("扩散强度（总体扩散量）","0 保留原环境声的两个侧后方向",\.next.diffusionAmount)
+                    Slider(value:binding(\.next.diffusionAmount),in:0...1)
+                    DisclosureGroup("高级扩散参数",isExpanded:$showEnvAdvanced) {
+                        Toggle("自适应扩散",isOn:binding(\.next.diffusionAdaptive))
+                        numberRow("中低频扩散","120–500 Hz 优先，120 Hz 以下渐进保护",\.next.diffusionLowMid)
+                        Slider(value:binding(\.next.diffusionLowMid),in:0...1)
+                        Group {
+                            numberRow("扩散瞬态保护","在鼓点和拨弦的起音处减少扩散",\.next.diffusionTransient)
+                            Slider(value:binding(\.next.diffusionTransient),in:0...1)
+                        }.disabled(!draft.next.diffusionAdaptive)
+                    }
+                    Text("分频后按左右共享的能量与相关性调节侧后方向。").font(.caption).foregroundStyle(.secondary)
+                }
+                if draft.primaryAmbientAlgorithm == .covarianceModel {
+                    Divider()
+                    targetCovarianceControls
+                }
             }.disabled(!draft.hasPA)
+            if draft.layout == .adaptive && !draft.usesPhase {
+                Toggle("参数化声源分配（实验）",isOn:experimentBinding(\.parametricScene))
+                    .disabled(!draft.canUseParametricScene)
+                if draft.experiments.parametricScene && draft.effectiveAmbient == .diffuse && draft.hasPA {
+                    numberRow("四向扩散旋转量", "调整两对侧向信号的混合比例。", \.next.diffusionAmount)
+                    Slider(value: binding(\.next.diffusionAmount), in: 0...1)
+                }
+                Text("仅作用于五方向主声或四向全通扩散。采用预设权重，不会自动加载测量报告。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         } header: { Label("环境声源",systemImage:"point.3.connected.trianglepath.dotted") }
+    }
+
+    private var targetCovarianceControls: some View {
+        Group {
+            let effective = SpatialPrepConfig(settings: draft)
+            let sendStage = draft.usesDirectionalSendCovariance
+            numberRow("目标协方差（去相关）", String(format: "有效值 = 滑块 × (1 − 声像保真) = %.3f（当前在%@生效）", sendStage ? effective.directionalSendCovariance : effective.covarianceStrength, sendStage ? "分频发送级" : "环境残余级"), \.next.covarianceStrength)
+            Slider(value:binding(\.next.covarianceStrength),in:0...1,step:0.05)
+                .disabled(!sendStage && draft.effectiveModelVersion != SpatialModelVersion.legacy)
+            if !sendStage && draft.effectiveModelVersion != SpatialModelVersion.legacy {
+                Text("实验模型仅支持分频发送级协方差。残余级偏好已保留。").font(.caption)
+            }
+            Toggle("在分频环境发送级应用目标协方差（实验）",
+                   isOn:binding(\.next.directionalSendCovarianceEnabled))
+                .disabled(!draft.canUseDirectionalSendCovariance)
+            if !draft.canUseDirectionalSendCovariance {
+                Text("需选择「环绕扩散（分频去相关）」且扩散强度大于 0、声像保真小于 1；当前偏好保留，不重复去相关。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.disabled(draft.primaryImagePreservation >= 1)
+    }
+
+    private var effectiveMidSendBinding: Binding<Double> {
+        Binding(get: { draft.effectiveAmbientMidSend },
+                set: { value in edit { $0.setEffectiveAmbientMidSend(value) } })
+    }
+
+    private var effectiveSideSendBinding: Binding<Double> {
+        Binding(get: { draft.effectiveAmbientSideSend },
+                set: { value in edit { $0.setEffectiveAmbientSideSend(value) } })
+    }
+
+    private func effectiveSendRow(_ title: String, _ note: String, _ value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 12))
+                    Text(note).font(.caption).foregroundStyle(JacketTheme.tertiaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                TextField(title, value: value, format: .number.precision(.fractionLength(0...2)))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 86)
+            }
+            Slider(value: value, in: 0...1, step: 0.01)
+        }
+        .padding(.vertical, 2)
     }
 
     private var sendSection: some View {
         Section {
             Group {
-                numberRow("Mid 发送比例","未发送的估计环境声保留在前方",\.next.midSend)
-                Slider(value:binding(\.next.midSend),in:0...1)
-                numberRow("Side 发送比例",nil,\.next.sideSend)
-                Slider(value:binding(\.next.sideSend),in:0...1)
-            let mid = draft.adaptiveAmbientBlend*draft.next.midSend
-            let side = draft.adaptiveAmbientBlend*draft.next.sideSend
-            VStack(alignment:.leading,spacing:6) {
-                Text("乐器辅助前的发送系数").font(.caption).foregroundStyle(.secondary)
-                ForEach(["Mid","Side"],id:\.self) { name in
-                    let amount = name == "Mid" ? mid : side
-                    HStack {
-                        Text(name).frame(width:36,alignment:.leading)
-                        ProgressView(value:amount).tint(name == "Mid" ? JacketTheme.accent : .teal)
-                        Text(amount,format:.percent.precision(.fractionLength(1))).monospacedDigit()
+                let mid = draft.effectiveAmbientMidSend
+                let side = draft.effectiveAmbientSideSend
+                effectiveSendRow("Mid 有效发送（乐器辅助前）", "直接设置送往环境声道的比例，另一侧保持不变", effectiveMidSendBinding)
+                effectiveSendRow("Side 有效发送（乐器辅助前）", "未发送部分保留在前方主声", effectiveSideSendBinding)
+                VStack(alignment:.leading,spacing:6) {
+                    Text("乐器辅助前的有效发送").font(.caption).foregroundStyle(.secondary)
+                    ForEach(["Mid","Side"],id:\.self) { name in
+                        let amount = name == "Mid" ? mid : side
+                        HStack {
+                            Text(name).frame(width:36,alignment:.leading)
+                            ProgressView(value:amount).tint(name == "Mid" ? JacketTheme.accent : .teal)
+                            Text(amount,format:.percent.precision(.fractionLength(1))).monospacedDigit()
+                        }
                     }
                 }
             }
-            }.disabled(!draft.hasPA)
+            .disabled(!draft.hasPA)
         } header: { Label("M/S 环境分配",systemImage:"arrow.triangle.branch") }
-        footer: { Text("仅作用于估计的环境声。未发送的分量保留在前方，系数不表示整首歌的能量占比。") }
+        footer: { Text("滑块直接设置有效发送量（替代旧版“分解强度 × 发送比例”的嵌套滑块）；调低不会关闭 P/A 分解。总环境发送强度仍可在「P/A 分解」页等比缩放两侧。仅作用于估计的环境声，系数不表示整首歌的能量占比。") }
     }
 
     private func stageValue(_ page:Panel) -> String {
@@ -585,15 +838,24 @@ struct SpatialSettingsView: View {
                 Picker("前方布局",selection:Binding(get:{draft.frontLayout},set:{ choice in
                     edit { $0.chooseFront(choice) }
                 })) {
-                    ForEach(FrontLayout.allCases,id:\.self) { layout in Text(layout.rawValue).tag(layout) }
+                    ForEach(FrontLayout.allCases,id:\.self) { layout in Text(layout.displayTitle).tag(layout) }
                 }.pickerStyle(.segmented)
-                if draft.usesIndependentCenter {
+                if draft.usesIndependentCenter || (draft.next.independentCenter && !draft.usesFiveDirections) {
                     HStack {
                         Text("中置分配")
-                        Slider(value:binding(\.next.centerAllocation),in:0.05...1,step:0.05)
-                        Text(draft.next.centerAllocation,format:.percent.precision(.fractionLength(0))).monospacedDigit()
+                        Slider(value:binding(\.next.centerAllocation),in:0...1,step:0.05)
+                        Text(draft.next.centerAllocation,format:.percent.precision(.fractionLength(0)))
+                            .monospacedDigit().frame(width:44,alignment:.trailing)
                     }
-                    Text("独立中置使用 NMF / EM。切回双音箱时保留精修设置。").font(.caption).foregroundStyle(.secondary)
+                    Text("精修：\(draft.next.refinement.label) · " + (draft.usesIndependentCenter
+                        ? "独立中置生效中。切回双音箱时保留精修设置。"
+                        : "独立中置已暂停（需 NMF/EM 开启且分配大于 0）。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !draft.usesIndependentCenter {
+                        Button("恢复独立中置（启用 NMF / EM，分配为 0 时恢复 50%）") {
+                            edit { $0.chooseFront(.center) }
+                        }.buttonStyle(.link)
+                    }
                 } else if draft.usesFiveDirections {
                     Text("五方向按声像分配到中央、半角与外侧。实时输入仍用双音箱。").font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -603,6 +865,7 @@ struct SpatialSettingsView: View {
             } else if draft.layout == .adaptive {
                 Text("当前使用双音箱。其他布局需要启用协方差分解，并选择 HRTF HQ 或 Apple Auto。").font(.caption).foregroundStyle(.secondary)
             }
+            draftLiveBadge
         } header: { Label("声源俯视图",systemImage:"scope") }
         footer: { Text("正前方朝上。图中显示配置位置，不含高度、反射和实时头动。") }
     }
@@ -632,94 +895,124 @@ struct SpatialSettingsView: View {
 
     private var analysisSection: some View {
         Section {
-                HStack {
-                    Button("基础分解") { setAnalysis(refine:false,understand:false) }
-                    Button("双项精修") { setAnalysis(refine:true,understand:false) }
-                    Button("双项精修 + 乐器辅助") { setAnalysis(refine:true,understand:true) }
-                        .disabled(!AppleCapabilities.music)
-                }.buttonStyle(.bordered)
-                Text("快捷方案使用协方差模型。基础分解只关闭精修、乐器辅助；独立中置、房间及头动参数保留。")
-                    .font(.caption).foregroundStyle(.secondary)
-            numberRow("环境分解强度","设为 0 时跳过 P/A，保留前方双音箱",\.adaptiveAmbientBlend)
-            Slider(value:binding(\.adaptiveAmbientBlend),in:0...1)
-            if draft.adaptiveAmbientBlend > 0 {
-                Toggle("稳定中央声像", isOn: binding(\.stabilizeCenter))
-                Text("仅在左右高度相关、接近居中时，减少环境分配带来的偏移。关闭可对照原始分解。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Picker("分解算法",selection:binding(\.primaryAmbientAlgorithm)) {
-                    ForEach(PrimaryAmbientAlgorithm.allCases) { item in Text(item.title).tag(item) }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Button("协方差 · 基础分解") { setAnalysis(refine:false,understand:false) }
+                        Button("协方差 · NMF+WPE") { setAnalysis(refine:true,understand:false) }
+                        Button("协方差 · NMF+WPE + 乐器") { setAnalysis(refine:true,understand:true) }
+                            .disabled(!AppleCapabilities.music)
+                    }.buttonStyle(.bordered)
+                    Text("模板按钮会切换为协方差模型并调整精修/乐器开关；应用后在下方提示条列出具体变更摘要。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Text(player.liveInput.busy
-                    ? "实时输入使用启动时设置的因果单窗 STFT 算法。应用修改并重启输入后使用所选分解算法；不启用离线精修。"
-                    : "实时输入使用所选分解算法的因果单窗 STFT 版本；与本地离线处理的统计范围和瞬态行为不同。")
+                if let actionMessage {
+                    Text(actionMessage).font(.caption).foregroundStyle(JacketTheme.accentWarm)
+                }
+                numberRow("总环境发送强度","设为 0 时跳过 P/A，保留原立体声；非零值等比缩放两侧有效环境发送，不改变分解掩膜",\.adaptiveAmbientBlend)
+                Slider(value:binding(\.adaptiveAmbientBlend),in:0...1)
+                Picker("分解算法",selection:binding(\.primaryAmbientAlgorithm)) {
+                    ForEach(PrimaryAmbientAlgorithm.allCases) { item in
+                        Text(item.title + (item == .covarianceModel ? "" : "（兼容基线）")).tag(item)
+                    }
+                }
+                Text("当前实际参与：" + draft.activeAnalysisStages.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
-                if draft.primaryAmbientAlgorithm == .covarianceModel {
-                    Toggle("多分辨率分析",isOn:binding(\.next.multiResolution))
-                    if draft.next.multiResolution {
-                        Text("长窗估计低频方向，短窗跟踪高频瞬态。整曲和分块分析会增加计算量，实时输入仍使用因果单窗。")
+                Text(player.liveInput.busy
+                    ? "实时输入使用启动时设置的因果单窗 STFT 算法。应用修改并重启输入后使用所选分解算法；不启用离线精修与 v2/APES 模型版本。"
+                    : "实时输入使用因果单窗 STFT 版本；v2 / 先验 APES 模型版本仅作用于本地离线准备。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if draft.adaptiveAmbientBlend > 0 {
+                    if draft.primaryAmbientAlgorithm == .covarianceModel {
+                        Picker("模型版本",selection:binding(\.modelVersion)) {
+                            ForEach(SpatialModelVersion.known,id:\.self) { version in
+                                Text(SpatialModelVersion.title(version)).tag(version)
+                            }
+                        }
+                        if SpatialModelVersion.known.contains(draft.modelVersion), draft.modelVersion != draft.effectiveModelVersion {
+                            Text("当前保存了实验版本偏好，但实际生效版本为 \(SpatialModelVersion.title(draft.effectiveModelVersion))。")
+                                .font(.caption).foregroundStyle(JacketTheme.accentWarm)
+                        }
+                        DisclosureGroup("模型整合与连续性实验",isExpanded:$showModelExperiments) {
+                            Toggle("分块环境先验与精修初始化（实验）",isOn:experimentBinding(\.refineContinuity))
+                            if draft.experiments.refineContinuity {
+                                LabeledContent("分块环境先验权重",value:String(format:"%.2f",draft.experiments.crossWindowPriorBlend))
+                                    .font(.caption)
+                                Slider(value:experimentBinding(\.crossWindowPriorBlend),in:0...1,step:0.05)
+                            }
+                            Toggle("E7 状态空间子带先验平滑",isOn:experimentBinding(\.stateSpacePrior))
+                            Text("仅在协方差模型离线分解中平滑环境先验与方向状态，默认关闭。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    DisclosureGroup("主声保护（低频 / 起音 / 中央）",isExpanded:$showPrimaryProtection) {
+                        Toggle("稳定中央声像", isOn: binding(\.stabilizeCenter))
+                        Text("仅在左右高度相关、接近居中时，减少环境分配带来的偏移。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if draft.primaryAmbientAlgorithm != .classic {
+                            numberRow("主声瞬态保留", "保护检测到的起音，减少鼓点和辅音被误分到环境床。", \.primaryTransientProtection, digits: 2)
+                            Slider(value: binding(\.primaryTransientProtection), in: 0...1)
+                            numberRow("分解低频环境保留", "将 80 Hz 以下部分估计残余保留在前方，至 220 Hz 平滑退出；不强制单声道（与 M/S 页低频单声道化不同）。", \.primaryBassProtection, digits: 2)
+                            Slider(value: binding(\.primaryBassProtection), in: 0...1)
+                        }
+                        if draft.primaryAmbientAlgorithm == .covarianceModel {
+                            if draft.effectiveModelVersion == SpatialModelVersion.legacy {
+                            Toggle("主声置信保护（实验）",isOn:binding(\.next.confidenceProtectionEnabled))
+                            Text("在约 120–800 Hz 优先保留稳定方向、中央、硬声像和起音；低置信时减少环境发送。")
+                                .font(.caption).foregroundStyle(.secondary)
+                            }
+                            if draft.effectiveModelVersion == SpatialModelVersion.legacy || draft.next.refinement != .off {
+                            numberRow("方向聚焦", String(format: "当前有效值 %.3f = 滑块 × (1 − 声像保真²)。0 关闭；声像保真为 1 时停用。", draft.directionalFocus * (1 - draft.primaryImagePreservation * draft.primaryImagePreservation)), \.directionalFocus, digits: 2)
+                            Slider(value: binding(\.directionalFocus), in: 0...1)
+                                .disabled(draft.primaryImagePreservation >= 1)
+                            }
+                        }
+                    }
+                    if draft.primaryAmbientAlgorithm == .covarianceModel {
+                        if draft.effectiveModelVersion == SpatialModelVersion.legacy {
+                        Toggle("多分辨率分析",isOn:binding(\.next.multiResolution))
+                        if draft.next.multiResolution {
+                            Text("长窗估计低频方向，短窗跟踪高频瞬态。整曲和分块分析会增加计算量，实时输入仍使用因果单窗。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        } else {
+                            Text("实验模型不使用经典模型的多分辨率和主声置信保护。方向聚焦仅在精修时生效。").font(.caption)
+                        }
+                        Toggle("NMF / EM 空间精修", isOn: binding(\.next.nmfEnabled))
+                        Toggle("WPE 晚期能量抑制", isOn: binding(\.next.wpeEnabled))
+                        if draft.next.wpeEnabled {
+                            Toggle("保护持续音（实验）", isOn: binding(\.next.sustainProtectionEnabled))
+                                .help("降低 WPE 对稳定延音的抑制，部分混响也可能被保留。")
+                        }
+                        Text("NMF 与 WPE 仅对协方差模型生效，可独立启用。外部实时输入会跳过两项精修。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Toggle("主声置信保护（实验）",isOn:binding(\.next.confidenceProtectionEnabled))
-                    Text("在约 120–800 Hz 优先保留稳定方向、中央、硬声像和起音；低置信时减少环境发送。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Toggle("在分频环境发送级应用目标协方差（实验）",
-                           isOn:binding(\.next.directionalSendCovarianceEnabled))
-                        .disabled(!draft.canUseDirectionalSendCovariance)
-                        .help("将目标协方差移至实际四向发送，避免重复去相关。")
-                    if !draft.canUseDirectionalSendCovariance {
-                        Text("需要「声场 → 环境路径：多频扩散」且总体扩散量大于 0，声像保真小于 1；当前偏好保留。")
-                            .font(.caption).foregroundStyle(.secondary)
+                    DisclosureGroup("纯算法高级参数",isExpanded:$showAlgorithm) {
+                        if draft.primaryAmbientAlgorithm == .enhanced {
+                            numberRow("声道不平衡约束", "降低不相关但左右能量不等的信号被判为主要成分的概率；不是左右平衡。", \.primaryImbalanceConstraint, digits: 2)
+                            Slider(value: binding(\.primaryImbalanceConstraint), in: 0...1)
+                        }
+                        if draft.primaryAmbientAlgorithm == .covarianceModel {
+                            numberRow("环境模型学习", "0 = 等能量不相关环境模型；1 = 使用正则化的环境统计模型。", \.primaryAmbientLearning, digits: 2)
+                            Slider(value: binding(\.primaryAmbientLearning), in: 0...1)
+                            numberRow("声像保真", String(format: "同时把目标协方差缩放 (1−p) 倍、方向聚焦缩放 (1−p²) 倍。当前 p = %.2f：协方差缩放 %.2f 倍，聚焦缩放 %.2f 倍。", draft.primaryImagePreservation, 1 - draft.primaryImagePreservation, 1 - draft.primaryImagePreservation * draft.primaryImagePreservation), \.primaryImagePreservation, digits: 2)
+                            Slider(value: binding(\.primaryImagePreservation), in: 0...1)
+                            numberRow("统计偏差修正", "针对有限 STFT 样本导致的虚假特征值差异；较高值保留更多不确定残余。", \.primaryStatisticalShrinkage, digits: 2)
+                            Slider(value: binding(\.primaryStatisticalShrinkage), in: 0...1)
+                        }
                     }
-                    Group {
-                    let effective = SpatialPrepConfig(settings: draft)
-                    let sendStage = draft.usesDirectionalSendCovariance
-                    numberRow("目标协方差", "仅在一个环节生效，不重复去相关。", \.next.covarianceStrength)
-                    LabeledContent(sendStage ? "分频发送级实际值" : "环境残余级实际值",
-                                   value: (sendStage ? effective.directionalSendCovariance : effective.covarianceStrength)
-                                       .formatted(.number.precision(.fractionLength(3))))
-                    Slider(value:binding(\.next.covarianceStrength),in:0...1,step:0.05)
-                    }.disabled(draft.primaryImagePreservation >= 1)
-                    Toggle("NMF / EM 空间精修", isOn: binding(\.next.nmfEnabled))
-                    Toggle("WPE 晚期能量抑制", isOn: binding(\.next.wpeEnabled))
-                    if draft.next.wpeEnabled {
-                        Toggle("保护持续音（实验）", isOn: binding(\.next.sustainProtectionEnabled))
-                            .help("降低 WPE 对稳定延音的抑制，部分混响也可能被保留。")
-                    }
-                    Text("NMF 与 WPE 可独立启用。关闭两项保留基础 P/A。外部实时输入会跳过两项精修。")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Toggle("Apple Music Understanding 乐器辅助",isOn:binding(\.next.understand))
                     .disabled(!AppleCapabilities.music && !draft.next.understand)
                 Text(AppleCapabilities.music ? (draftPlan.streaming ? "活动曲线与分解并行计算，整曲使用同一份曲线；首次可能需要等待。" : "与分解并行分析人声、鼓和贝斯。首次播放需等待活动曲线，同一会话可复用。") : "需要 macOS 27 和支持该框架的构建。")
                     .font(.caption).foregroundStyle(.secondary)
-                if draft.primaryAmbientAlgorithm != .classic {
-                    DisclosureGroup("算法参数",isExpanded:$showAlgorithm) {
-                if draft.primaryAmbientAlgorithm == .enhanced {
-                    numberRow("声道不平衡约束", "降低不相关但左右能量不等的信号被判为主要成分的概率；不是左右平衡。", \.primaryImbalanceConstraint, digits: 2)
-                    Slider(value: binding(\.primaryImbalanceConstraint), in: 0...1)
+                if draft.next.understand {
+                    Toggle("先用 DSP 起播，乐器曲线就绪后淡入（实验）",isOn:experimentBinding(\.nonBlockingMusicPrior))
+                    Toggle("持久化乐器时间线磁盘缓存（重播免重算、逐样本可复现）",isOn:experimentBinding(\.persistMusicPrior))
                 }
-                if draft.primaryAmbientAlgorithm == .covarianceModel {
-                    numberRow("环境模型学习", "0 = 等能量不相关环境模型；1 = 使用正则化的整曲统计模型。", \.primaryAmbientLearning, digits: 2)
-                    Slider(value: binding(\.primaryAmbientLearning), in: 0...1)
-                    numberRow("声像保真", "0 = 完整矩阵 Wiener；1 = 左右使用共同掩膜，保持每个时频单元的声道比例与相位差。", \.primaryImagePreservation, digits: 2)
-                    Slider(value: binding(\.primaryImagePreservation), in: 0...1)
-                    LabeledContent("方向聚焦实际值", value: SpatialPrepConfig(settings: draft).effectiveFocus
-                        .formatted(.number.precision(.fractionLength(3))))
-                    numberRow("方向聚焦", "0 关闭。将主方向以外的部分声音送入环境声，起音和深低频受保护。声像保真为 1 时停用。", \.directionalFocus, digits: 2)
-                    Slider(value: binding(\.directionalFocus), in: 0...1)
-                        .disabled(draft.primaryImagePreservation >= 1)
-                    numberRow("统计偏差修正", "针对有限 STFT 样本导致的虚假特征值差异；较高值保留更多不确定残余。", \.primaryStatisticalShrinkage, digits: 2)
-                    Slider(value: binding(\.primaryStatisticalShrinkage), in: 0...1)
+                if draft.layout == .adaptive || draft.effectiveRoomEnabled {
+                    Text("清晰度保护摘要：" + draft.clarityProtectionSummary)
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                if draft.primaryAmbientAlgorithm != .classic {
-                    numberRow("主声瞬态保留", "保护检测到的起音，减少鼓点和辅音被误分到环境床。", \.primaryTransientProtection, digits: 2)
-                    Slider(value: binding(\.primaryTransientProtection), in: 0...1)
-                    numberRow("低频保留", "将 80 Hz 以下部分估计残余保留在前方，至 220 Hz 平滑退出；不强制单声道。", \.primaryBassProtection, digits: 2)
-                    Slider(value: binding(\.primaryBassProtection), in: 0...1)
-                }
-                    }
-                }
-            }
         } header: { Label("主声与环境声分解",systemImage:"waveform") }
     }
 
@@ -746,9 +1039,15 @@ struct SpatialSettingsView: View {
             } else {
                 numberRow("单侧方位角", customLabel != nil
                     ? "自定义 HRIR 唯一使用的几何参数：左右声源位于 ±方位角卷积"
-                    : "从正前方量起；30° 表示左右音箱夹角 60°", \.sideAzimuthDeg, unit: "°", digits: 0, live: true)
+                    : "从正前方量起；30° 表示左右音箱夹角 60°。双音箱、M/S 与自适应各自记住调过的角度。", \.sideAzimuthDeg, unit: "°", digits: 0, live: true)
                 Slider(value: binding(\.sideAzimuthDeg, live: true), in: 0...90, step: 1)
+                LabeledContent("各布局记住的角度", value: String(format: "双音箱 %.0f° · M/S %.0f° · 自适应 %.0f°",
+                    draft.layoutAzimuths.direct ?? draft.sideAzimuthDeg,
+                    draft.layoutAzimuths.msThree ?? draft.sideAzimuthDeg,
+                    draft.layoutAzimuths.adaptive ?? draft.sideAzimuthDeg))
+                    .font(.caption)
             }
+            draftLiveBadge
             if customLabel == nil {
             numberRow("声源基准半径", "水平距离 = 基准半径 × 距离倍数", \.speakerRadiusMeters, unit: "m", live: true)
             Slider(value:binding(\.speakerRadiusMeters,live:true),in:0.3...5,step:0.05)
@@ -782,7 +1081,7 @@ struct SpatialSettingsView: View {
             SideResponsePreview(settings: draft)
             numberRow("Mid 总电平", "线性振幅倍数，1 = 不变", \.centerGain, unit: "×")
             numberRow("Side 总电平", "作用于四频段合成后的 Side；1 = 不变", \.sideGain, unit: "×")
-            Toggle("低频 Side 归零（低频单声道）", isOn: binding(\.bassMonoEnabled))
+            Toggle("M/S 低频单声道化（低频 Side 归零）", isOn: binding(\.bassMonoEnabled))
             numberRow("低频分界", "默认 140 Hz", \.bassMonoHz, unit: "Hz", digits: 0)
             if !draft.bassMonoEnabled {
                 numberRow("低频 Side 增益", nil, \.sideLowGainDb, unit: "dB", digits: 1)
@@ -814,6 +1113,9 @@ struct SpatialSettingsView: View {
     private var calibratedControls: some View {
         numberRow("早反射发送量", "0 仅关闭镜像路径，保留晚混响", \.sideReverbBlend)
         Slider(value:binding(\.sideReverbBlend),in:0...1,step:0.01)
+        LabeledContent("早反射净发送电平（不含路径损耗）",
+                       value: draft.earlyNetSendDb.map { String(format: "%+.2f dB", $0) } ?? "−∞ dB（发送关闭）")
+            .font(.caption)
         numberRow("早反射电平", String(format: "湿声叠加 = 发送量 × 电平(dB)（另含距离/吸声损耗）。折算预算后早反射发送增益约 %+.2f dB", 20 * log10(max(1e-6, DirectionalRoom.earlySend(draft)))), \.earlyLevelDb, unit:"dB", digits:1)
         Toggle("增加二阶反射",isOn:binding(\.next.extraReflections))
         Toggle("微调左右到达时间",isOn:binding(\.next.staggeredReflections))
@@ -830,12 +1132,12 @@ struct SpatialSettingsView: View {
             Toggle("中低频晚混响避让（实验）",isOn:binding(\.next.lateSendBudgetEnabled))
                 .help("仅调节人工晚混响的输入，不改干声、早反射或录音自身的环境声。")
             if draft.next.fdnEnabled {
-                Text("八条反馈延迟线独立定位，高频衰减更快。相对双声道晚混响，每分钟音频在 48 kHz 约多用 66 MiB 缓存。")
+                Text("八条反馈延迟线独立定位，高频衰减更快。" + SpatialSettings.fdnCostDescription(durationSeconds: player.currentTrack?.duration, sampleRate: player.currentTrack?.sampleRate ?? 48_000))
                     .font(.caption).foregroundStyle(.secondary)
             }
             numberRow("晚混响电平", draft.next.jointRoomBudget
-                ? String(format: "已联动预算：晚混响有效电平 = 滑块 %+.1f dB + 预算修正 %+.1f dB = %+.1f dB（另乘发送系数）", draft.lateLevelDb, DirectionalRoom.wetTrimDB(draft), draft.lateLevelDb + DirectionalRoom.wetTrimDB(draft))
-                : "晚混响实际湿声为发送量与电平叠乘。", \.lateLevelDb, unit:"dB", digits:1)
+                ? String(format: "已联动预算：晚混响有效电平 = 滑块 %+.1f dB + 预算修正 %+.1f dB = %+.1f dB（不乘早反射发送量）", draft.lateLevelDb, DirectionalRoom.wetTrimDB(draft), draft.lateLevelDb + DirectionalRoom.wetTrimDB(draft))
+                : String(format: "晚场电平独立控制（不乘早反射发送量）；当前有效电平 %+.1f dB。", draft.lateLevelDb + DirectionalRoom.wetTrimDB(draft)), \.lateLevelDb, unit:"dB", digits:1)
             numberRow("基础 RT60","房间尺度会乘到此参数上",\.lateRt60Seconds,unit:"s",digits:2)
             numberRow("高频阻尼",nil,\.lateDampingHz,unit:"Hz",digits:0)
             RoomDecayPreview(settings:draft)
@@ -911,7 +1213,7 @@ struct SpatialSettingsView: View {
                         if draft.usesLateRoomStage {
                             numberRow("晚混响高频阻尼", nil, \.lateDampingHz, unit: "Hz", digits: 0)
                         }
-                        numberRow("房间发送瞬态保护", "0 = 关闭；1 = 最大抑制起音时的湿声发送", \.transientProtection)
+                        numberRow("房间湿声瞬态抑制", "0 = 关闭；1 = 最大抑制起音时的湿声发送（不影响分解瞬态与扩散瞬态）", \.transientProtection)
                     }
                     EarlyReflectionPreview(settings: draft)
                     if draft.usesLateRoomStage { RoomDecayPreview(settings: draft) }
@@ -937,6 +1239,7 @@ struct SpatialSettingsView: View {
 
     private var trackingSection: some View {
         Section {
+            draftLiveBadge
             Picker("听者姿态", selection: Binding(
                 get: { pose },
                 set: { selection in
@@ -1017,7 +1320,7 @@ struct SpatialSettingsView: View {
                 }
                 numberRow("偏航灵敏度", nil, \.sensitivity, unit: "×", live: true)
                 DisclosureGroup("高级追踪参数", isExpanded: $showTrackingDetails) {
-                    numberRow("最大偏航角", nil, \.maxYawDeg, unit: "°", digits: 0, live: true)
+                    numberRow("最大追踪角（防漂移限位）", draft.experiments.softYawLimit ? "软限位：0.7 倍限位角以下线性跟随，之后平滑趋近上限" : "硬截断：超过限位角后角度斜率降为 0", \.maxYawDeg, unit: "°", digits: 0, live: true)
                     numberRow("渲染器跟随速度", "60 Hz 等效：0 冻结；1 不额外平滑。传感器滤波仍保留。", \.smoothing, live: true)
                     Picker("Yaw 方向覆盖",selection:Binding<Double>(
                         get:{ draft.next.yawOverride(for:draft.trackerSource) ?? 0 },
@@ -1038,6 +1341,7 @@ struct SpatialSettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 }
+                Toggle("软角度限位（防止大角度转头突然粘头）",isOn:experimentBinding(\.softYawLimit,live:true))
             } else if pose == .manual {
                 if draft.layout.hasPointSources { SpatialStage(settings:draft) }
                 numberRow("手动偏航角", "不读取摄像头或运动传感器", \.manualYawDeg, unit: "°", digits: 0, live: true)

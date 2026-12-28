@@ -67,7 +67,7 @@ public enum SpatialPreprocessor {
             let monoCenter = config.centerAllocation > 0 ? makeMono() : nil
             guard monoCenter != nil || config.centerAllocation == 0 else { return nil }
             var front = [leftBuffer,rightBuffer] + (monoCenter.map { [$0.0] } ?? [])
-            var panner = FrontPanner(rate:fs)
+            var panner = FrontPanner(rate:fs, parametricScene: config.parametricScene)
             if config.fiveDirections {
                 for _ in 0..<3 {
                     guard let plane = makeMono() else { return nil }
@@ -89,17 +89,46 @@ public enum SpatialPreprocessor {
                 let completed: Bool
                 switch config.primaryAmbientAlgorithm {
                 case .covarianceModel:
-                    guard let processor = ModelPrimaryAmbientProcessor(sampleRate: fs,
-                        transientProtection: config.primaryTransientProtection,
-                        bassProtection: config.primaryBassProtection,
-                        ambientLearning: config.primaryAmbientLearning,
-                        imagePreservation: config.primaryImagePreservation,
-                        focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength, confidenceProtection:config.confidenceProtection) else { return nil }
-                    processor.auditEvidence = evidence
-                    completed = processor.process(left: source[0], right: source[1],
-                        primaryLeft: primaryL, primaryRight: primaryR,
-                        ambientLeft: destination[0], ambientRight: destination[1],
-                        frameCount: frames, isCancelled: isCancelled)
+                    if config.modelVersion == SpatialModelVersion.posteriorWiener {
+                        guard let processor = PosteriorPrimaryAmbientProcessor(sampleRate: fs,
+                            transientProtection: config.primaryTransientProtection,
+                            bassProtection: config.primaryBassProtection,
+                            ambientLearning: config.primaryAmbientLearning,
+                            imagePreservation: config.primaryImagePreservation,
+                            statisticalShrinkage: config.primaryStatisticalShrinkage,
+                            stabilizeCenter: config.stabilizeCenter,
+                            stateSpacePrior: config.stateSpacePrior) else { return nil }
+                        processor.auditEvidence = evidence
+                        completed = processor.process(left: source[0], right: source[1],
+                            primaryLeft: primaryL, primaryRight: primaryR,
+                            ambientLeft: destination[0], ambientRight: destination[1],
+                            frameCount: frames, isCancelled: isCancelled)
+                    } else if config.modelVersion == SpatialModelVersion.priorAPES {
+                        guard let processor = PriorGuidedAPESProcessor(sampleRate: fs,
+                            transientProtection: config.primaryTransientProtection,
+                            bassProtection: config.primaryBassProtection,
+                            ambientLearning: config.primaryAmbientLearning,
+                            statisticalShrinkage: config.primaryStatisticalShrinkage,
+                            stabilizeCenter: config.stabilizeCenter,
+                            stateSpacePrior: config.stateSpacePrior) else { return nil }
+                        completed = processor.process(left: source[0], right: source[1],
+                            primaryLeft: primaryL, primaryRight: primaryR,
+                            ambientLeft: destination[0], ambientRight: destination[1],
+                            frameCount: frames, isCancelled: isCancelled)
+                    } else {
+                        guard let processor = ModelPrimaryAmbientProcessor(sampleRate: fs,
+                            transientProtection: config.primaryTransientProtection,
+                            bassProtection: config.primaryBassProtection,
+                            ambientLearning: config.primaryAmbientLearning,
+                            imagePreservation: config.primaryImagePreservation,
+                            focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength, confidenceProtection:config.confidenceProtection,
+                            stateSpacePrior: config.stateSpacePrior) else { return nil }
+                        processor.auditEvidence = evidence
+                        completed = processor.process(left: source[0], right: source[1],
+                            primaryLeft: primaryL, primaryRight: primaryR,
+                            ambientLeft: destination[0], ambientRight: destination[1],
+                            frameCount: frames, isCancelled: isCancelled)
+                    }
                 case .classic:
                     guard let processor = PrimaryAmbientProcessor(sampleRate: fs, stabilizeCenter:config.stabilizeCenter) else { return nil }
                     completed = processor.process(left: source[0], right: source[1],
@@ -121,25 +150,46 @@ public enum SpatialPreprocessor {
                 probe?("paResidualBeforeRefinement", fs, 0..<frames, [UnsafePointer(destination[0]), UnsafePointer(destination[1])])
                 var sender = ResidualRouting.Sender(config,amount)
                 var guidance: MusicGuidance?
+                var nonBlockingGuidance: MusicGuidance?
                 var routedThrough = 0
                 func commit(_ batch: Range<Int>) -> Bool {
                     // While the helper runs, use this CPU time for the next
                     // windows. Keep the residual in its final allocation.
-                    if batch.upperBound < frames, config.understand, work?.hasTimeline == false {
+                    if batch.upperBound < frames, config.understand, !config.nonBlockingMusicPrior, work?.hasTimeline == false {
                         work?.stage("并行精修与乐器分析 · " + String(batch.upperBound*100/frames) + "%")
                         return !isCancelled()
                     }
                     let span = routedThrough..<batch.upperBound
                     routedThrough = batch.upperBound
-                    if guidance == nil {
+                    var routeMusic = guidance ?? music
+                    var blend: ((Double) -> Double)? = nil
+                    if config.understand && config.nonBlockingMusicPrior {
+                        if let cached = nonBlockingGuidance {
+                            routeMusic = cached
+                        } else if work == nil || work?.hasTimeline == true {
+                            let full = work?.waitForMusic(isCancelled) ?? music
+                            nonBlockingGuidance = full
+                            routeMusic = full
+                        } else {
+                            routeMusic = .init()
+                        }
+                        let hasCurve = !routeMusic.vocal.isEmpty || !routeMusic.drum.isEmpty || !routeMusic.bass.isEmpty
+                        if hasCurve {
+                            let t0 = work?.nonBlockingBlendStart(markAt: Double(span.lowerBound)/fs) ?? 0
+                            blend = { t in MusicPriorBlender.weight(atMediaTime: t, blendStart: t0) }
+                        } else {
+                            blend = { _ in 0 }
+                        }
+                    } else if guidance == nil {
                         guidance = config.understand ? work?.waitForMusic(isCancelled) ?? music : music
+                        routeMusic = guidance ?? music
                     }
                     if config.refine {
                         probe?("residualAfterCombinedRefinement", fs, span, [UnsafePointer(destination[0]), UnsafePointer(destination[1])])
                     }
-                    guard !isCancelled(), let guidance,
+                    guard !isCancelled(),
                           ResidualRouting.route(source,primaryL,primaryR,destination,amount:amount,
-                            config:config,music:guidance,rate:fs,span:span,state:&sender,cancelled:isCancelled)
+                            config:config,music:routeMusic,rate:fs,span:span,state:&sender,blendWeight:blend,cancelled:isCancelled)
                     else { return false }
                     probe?("frontBeforeRoom", fs, span, [UnsafePointer(primaryL), UnsafePointer(primaryR)])
                     probe?("ambientSendBeforeMapping", fs, span, [UnsafePointer(destination[0]), UnsafePointer(destination[1])])
@@ -172,7 +222,7 @@ public enum SpatialPreprocessor {
                     guard ResidualRouting.refine(source,primaryL,primaryR,destination,
                             center:monoCenter?.1,frames:frames,rate:fs,stabilizeCenter:config.stabilizeCenter,mode:config.refinement,
                             protectSustains:config.protectSustains,
-                            focus:config.effectiveFocus,transientProtection:config.primaryTransientProtection,probe:probe,commit:commit,cancelled:isCancelled) else { return nil }
+                            focus:config.effectiveFocus,transientProtection:config.primaryTransientProtection,probe:probe,commit:commit,continuity:config.refineContinuity,cancelled:isCancelled) else { return nil }
                 } else if !commit(0..<frames) { return nil }
                 // Flush the same causal state. Never expose padding to STFT, WPE,
                 // the zero-phase split, or track-level statistics.

@@ -1247,7 +1247,7 @@ public final class AudioPlayer: ObservableObject {
         },prefix:publish,streamingGate:gate)
         work.offlineWindows = plan.streaming
         analysisTask = wantsMusic ? Task.detached(priority:.userInitiated) {
-            let music = await AppleWorker.guidance(track.url)
+            let music = await AppleWorker.guidance(track.url, persistToDisk: referenceSettings.experiments.persistMusicPrior)
             work.supply(music)
         } : nil
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
@@ -2332,7 +2332,8 @@ public final class AudioPlayer: ObservableObject {
                 maxYawDeg: s.maxYawDeg,
                 minCutoff: s.oneEuroMinCutoff,
                 beta: s.oneEuroBeta,
-                derivativeCutoff: s.oneEuroDerivativeCutoff
+                derivativeCutoff: s.oneEuroDerivativeCutoff,
+                softYawLimit: s.experiments.softYawLimit
             )
             // 权限与启动分开处理：即使还没载入曲目，只要开启了空间音频 + 摄像头追踪，
             // 就主动触发系统授权弹窗；真正启动采集要等有曲目时再做。
@@ -2379,7 +2380,8 @@ public final class AudioPlayer: ObservableObject {
                 maxYawDeg: s.maxYawDeg,
                 minCutoff: s.oneEuroMinCutoff,
                 beta: s.oneEuroBeta,
-                derivativeCutoff: s.oneEuroDerivativeCutoff
+                derivativeCutoff: s.oneEuroDerivativeCutoff,
+                softYawLimit: s.experiments.softYawLimit
             )
             headphoneTracker.start()
         }

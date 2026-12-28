@@ -93,7 +93,16 @@ struct ListeningPresetView: View {
         .confirmationDialog("应用预设？",isPresented:Binding(get:{applying != nil},set:{if !$0 { applying=nil }}),presenting:applying) { p in
             Button("应用“"+p.name+"”") { perform { try player.applyListeningPreset(p); message="已应用 "+p.name } }
         } message: { p in
-            Text(summary(p)+(p.spatial.enabled && p.spatial.trackingEnabled && !p.spatial.manualYawEnabled ? " · 包含头动追踪设置，可能启用摄像头或耳机传感器。" : ""))
+            let cmp = p.comparison(with: player.spatialSettings, peakProtection: player.peakProtection)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(summary(p)+(p.spatial.enabled && p.spatial.trackingEnabled && !p.spatial.manualYawEnabled ? " · 包含头动追踪设置，可能启用摄像头或耳机传感器。" : ""))
+                if !cmp.summaryLines.isEmpty {
+                    Text("关键差异：\n" + cmp.summaryLines.joined(separator: "\n"))
+                }
+                ForEach(cmp.safetyWarnings,id:\.self) { warning in
+                    Text("⚠︎ " + warning).foregroundStyle(.orange)
+                }
+            }
         }
     }
     private func summary(_ p:ListeningPreset)->String {

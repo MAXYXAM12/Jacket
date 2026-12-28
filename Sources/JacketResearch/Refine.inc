@@ -103,10 +103,15 @@ Track wpe(const Track&x,int steps){
 }
 // Low-rank nonnegative spectral prior. Multiplicative IS-divergence updates,
 // initialized with differently emphasized intervals. A soft regularizer, not exact EM.
-void nmf(Vec& v,int t){
+void nmf(Vec& v,int t,const float* priorFrames=nullptr){
  constexpr int K=4;
  vector<array<double,K>> w(F),h(t);
- for(int m=0;m<t;m++)for(int j=0;j<K;j++)h[m][j]=0.15+0.85*(m*K/t==j);
+ if(priorFrames){
+   // E3: initialize and softly anchor basis j to spatial class j (L, C, R, diffuse).
+   for(int m=0;m<t;m++)for(int j=0;j<K;j++)h[m][j]=max(1e-4,(double)priorFrames[m*K+j]);
+ } else {
+   for(int m=0;m<t;m++)for(int j=0;j<K;j++)h[m][j]=0.15+0.85*(m*K/t==j);
+ }
  cblas_dgemm(CblasRowMajor,CblasTrans,CblasNoTrans,F,K,t,1.0/t,
              v.data(),F,h.front().data(),K,0,w.front().data(),K);
  for(int step=0;step<3;step++){
@@ -123,6 +128,15 @@ void nmf(Vec& v,int t){
     }
    }
    for(int a=0;a<(int)z.size();a++)for(int j=0;j<K;j++)z[a][j]*=sqrt((eps+up[a][j])/(eps+down[a][j]));
+  }
+  if(priorFrames){
+   // Soft label-anchor on activations: prevents basis permutation drift across windows.
+   double meanH=0; for(const auto& row:h)for(int j=0;j<K;j++)meanH+=row[j];
+   meanH/=max(1,(int)h.size()*K);
+   for(int m=0;m<t;m++)for(int j=0;j<K;j++){
+     double target=max(1e-4,(double)priorFrames[m*K+j])*meanH*K*0.25;
+     h[m][j]=0.85*h[m][j]+0.15*max(eps,target);
+   }
   }
  }
  for(int m=0;m<t;m++)for(int f=0;f<F;f++){
@@ -148,7 +162,7 @@ double centerEvidence(const Images& image) {
  const double competing=image[0].e()+image[2].e()+image[3].e();
  return center/(center+competing+eps);
 }
-void em(const Track&x,const Track&seed,bool lowrank,Vec* confidence,auto emit){
+void em(const Track&x,const Track&seed,bool lowrank,Vec* confidence,auto emit,const float* spatialPrior=nullptr){
  constexpr int J=4;
  int n=int(x.size()),t=n/F;
  array<Cov,J> init{{{0.97,0.03,0.12},{0.5,0.5,0.485},{0.03,0.97,0.12},{0.5,0.5,0}}};
@@ -162,6 +176,16 @@ void em(const Track&x,const Track&seed,bool lowrank,Vec* confidence,auto emit){
    v[2][i]=e*(0.025+max(0.,pan))+fl;
    v[1][i]=e*(1.025-abs(pan))+fl;
    v[3][i]=a+fl;
+   if(spatialPrior){
+     int mf=i/F;
+     double s[4],sSum=eps;
+     for(int j=0;j<4;++j){s[j]=max(0.,(double)spatialPrior[mf*4+j]);sSum+=s[j];}
+     double budget=(e+a)*0.5+fl;
+     for(int j=0;j<4;++j){
+       double orig=j==0?e*(0.025+max(0.,-pan))+fl:(j==1?e*(1.025-abs(pan))+fl:(j==2?e*(0.025+max(0.,pan))+fl:a+fl));
+       v[j][i]=0.5*orig+0.5*budget*(s[j]/sSum);
+     }
+   }
  }
  Track y(n);
  for(int it=0;it<=5;it++){
@@ -202,12 +226,15 @@ void em(const Track&x,const Track&seed,bool lowrank,Vec* confidence,auto emit){
    }
   }
   if(it==0||it==1||it==3||it==5)emit(it,y,cost/n);
-  if(lowrank&&it<5)for(auto& power:v)nmf(power,t);
+  if(lowrank&&it<5){
+    for(auto& power:v) nmf(power,t,spatialPrior);
+  }
  }
 }
 // Restrict the predictor to directions and TF cells with foreground support.
 // Orthogonal, sign-reversed and very uncertain estimates receive less subtraction.
-Track subtractLate(const Track&X,const Track&P,const Track&W,const Track&seed,double strength,bool protectSustains){
+Track subtractLate(const Track&X,const Track&P,const Track&W,const Track&seed,double strength,bool protectSustains,
+                   const float* spatialPrior=nullptr,bool harmonicMod=false){
  int t=int(X.size())/F;Track y(X.size());
  for(int i=0;i<(int)X.size();i++){
     double px=0,xx=eps,dd=eps,pd=0;
@@ -218,7 +245,7 @@ Track subtractLate(const Track&X,const Track&P,const Track&W,const Track&seed,do
     double support=clamp(px/xx,0.,1.);
     double predict=clamp(pd/dd,0.,1.);
     double w=strength*support*predict;
-    if(protectSustains && w>0) {
+    if((protectSustains || harmonicMod) && w>0) {
       // Stable partials have a consistent complex rotation every hop.
       // Measure the stereo vector jointly so moving images reduce confidence.
       // Use the mixture, never the WPE residual, to avoid circular decisions.
@@ -235,11 +262,22 @@ Track subtractLate(const Track&X,const Track&P,const Track&W,const Track&seed,do
         // Symmetric normalization also discounts abrupt changes in amplitude.
         double coherence=2*abs(rotation)/(before+after+eps);
         double u=clamp((coherence-.94)/.055,0.,1.);
-        // A ringing tail can be just as predictable as a played note.
-        // Trust the original P/A residual before any EM redistribution.
-        // Fade out protection as its local RMS rises from 10% to 30%.
-        double v=clamp((.30-sqrt(residual/(after+eps)))/.20,0.,1.);
-        w*=1.-.90*u*u*(3.-2.*u)*v*v*(3.-2.*v);
+        if(protectSustains){
+          // A ringing tail can be just as predictable as a played note.
+          double v=clamp((.30-sqrt(residual/(after+eps)))/.20,0.,1.);
+          w*=1.-.90*u*u*(3.-2.*u)*v*v*(3.-2.*v);
+        }
+        if(harmonicMod && spatialPrior){
+          // Harmonic-prior WPE protection at the model prior layer: steady tonal
+          // partials whose energy is supported by primary classes rather than
+          // diffuse residual are protected from late-field over-subtraction.
+          int mf=min(t-1,max(0,i/F));
+          double sP=spatialPrior[mf*4]+spatialPrior[mf*4+1]+spatialPrior[mf*4+2];
+          double sA=sP+spatialPrior[mf*4+3]+eps;
+          double dirConf=clamp(sP/sA,0.,1.);
+          double hProt=u*u*(3.-2.*u);
+          w*=1.-.55*dirConf*hProt;
+        }
       }
     }
     y[i]=P[i]-(X[i]-W[i])*w;
@@ -248,7 +286,8 @@ Track subtractLate(const Track&X,const Track&P,const Track&W,const Track&seed,do
 }
 
 int process(const float *l,const float *r,const float *pl,const float *pr,
-            float *al,float *ar,int n,int stabilizeCenter,double rate,double focus,double transientProtection,bool useNMF,bool useWPE,bool protectSustains,float *candidate,float *stages) {
+            float *al,float *ar,int n,int stabilizeCenter,double rate,double focus,double transientProtection,bool useNMF,bool useWPE,bool protectSustains,float *candidate,float *stages,
+            const float *spatialPrior=nullptr,bool harmonicMod=false) {
  Analysis fft(n);
  Track input(n),seed(n);
  for(int i=0;i<n;i++){ input[i]={l[i],r[i]}; seed[i]={pl[i],pr[i]}; }
@@ -262,7 +301,7 @@ int process(const float *l,const float *r,const float *pl,const float *pr,
  if(useNMF) {
    em(x,p,true,candidate?&evidence:nullptr,[&](int step,const Track& y,double){
      if(step==5)direct=blend(p,y,0.5);
-   });
+   },spatialPrior);
  } else {
    direct=std::move(p);
  }
@@ -274,7 +313,7 @@ int process(const float *l,const float *r,const float *pl,const float *pr,
    }
  };
  if(stages && useNMF) capture(0);
- if(useWPE) direct=subtractLate(x,direct,w,useNMF?p:direct,0.4,protectSustains);
+ if(useWPE) direct=subtractLate(x,direct,w,useNMF?p:direct,0.4,protectSustains,spatialPrior,harmonicMod);
  if(stages && useWPE) capture(2*n);
  if(stabilizeCenter || focus>0) {
    // Use local covariance, not a single sample or a track-wide balance.

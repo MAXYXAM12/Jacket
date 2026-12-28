@@ -388,7 +388,7 @@ public final class LiveInputSession: ObservableObject {
         case .visionCamera:
             guard AVCaptureDevice.authorizationStatus(for:.video) == .authorized else { trackerStatus="摄像头未授权，请在头动设置授权后重启"; return }
             let face=FacePoseTracker()
-            face.configure(sensitivity:s.sensitivity,maxYawDeg:s.maxYawDeg,minCutoff:s.oneEuroMinCutoff,beta:s.oneEuroBeta,derivativeCutoff:s.oneEuroDerivativeCutoff)
+            face.configure(sensitivity:s.sensitivity,maxYawDeg:s.maxYawDeg,minCutoff:s.oneEuroMinCutoff,beta:s.oneEuroBeta,derivativeCutoff:s.oneEuroDerivativeCutoff,softYawLimit:s.experiments.softYawLimit)
             face.onFrame={ [weak self] yaw,pitch,roll,position,timing in
                 guard let self,self.generation==token,self.active else { return }
                 self.renderer?.ingestPose(yaw:yaw,pitch:pitch,roll:roll,position:s.next.translation ? position:.zero,timing:timing)
@@ -398,7 +398,7 @@ public final class LiveInputSession: ObservableObject {
             catch { trackerStatus="摄像头启动失败：\(error.localizedDescription)" }
         case .airPodsMotion:
             let motion=HeadphoneMotionTracker()
-            motion.configure(sensitivity:s.sensitivity,maxYawDeg:s.maxYawDeg,minCutoff:s.oneEuroMinCutoff,beta:s.oneEuroBeta,derivativeCutoff:s.oneEuroDerivativeCutoff)
+            motion.configure(sensitivity:s.sensitivity,maxYawDeg:s.maxYawDeg,minCutoff:s.oneEuroMinCutoff,beta:s.oneEuroBeta,derivativeCutoff:s.oneEuroDerivativeCutoff,softYawLimit:s.experiments.softYawLimit)
             motion.onPose={ [weak self] yaw,pitch,roll,timing in
                 Task { @MainActor [weak self] in
                     guard let self,self.generation==token,self.active else { return }

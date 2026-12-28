@@ -38,7 +38,11 @@ public enum SpatialScene {
         let buffers: [AVAudioPCMBuffer]
         private var filters = [Diffuser]()
         private var diffusion: AdaptiveDiffusion?
+        private let parametricAmbient: Bool
+        private let parametricCoherence: Double
         init?(_ input: AVAudioPCMBuffer, config: SpatialPrepConfig, diskBacked: Bool = false) {
+            parametricAmbient = config.parametricScene && config.ambient == .diffuse
+            parametricCoherence = ParametricSpatial.targetCoherence(diffusionAmount: config.diffusionAmount)
             let route=config.ambient
             self.input = input
             let rate = input.format.sampleRate
@@ -66,9 +70,16 @@ public enum SpatialScene {
                 }
                 // Decorrelate the two angles, keeping each mirror pair identical.
                 // Previously both left allpasses used the shorter delay.
-                for (ch, delay) in [0.0037,0.0037,0.0078,0.0078].enumerated() {
+                let delays: [Double] = config.parametricScene
+                    ? [0.0029, 0.0029, 0.0073, 0.0073]
+                    : [0.0037, 0.0037, 0.0078, 0.0078]
+                let gains: [Float] = config.parametricScene
+                    ? [0.62, 0.62, -0.61, -0.61]
+                    : [0.53, 0.53, -0.47, -0.47]
+                for ch in delays.indices {
+                    let delay = delays[ch]
                     filters.append(Diffuser(history:[Float](repeating:0,count:max(1,Int((rate*delay).rounded()))),
-                                            gain:ch<2 ? 0.53 : -0.47))
+                                            gain:gains[ch]))
                 }
             }
         }
@@ -90,6 +101,24 @@ public enum SpatialScene {
                     let y=diffusion.process(x[0][i],x[1][i])
                     out[0][i]=y[0]; out[1][i]=y[1]; out[2][i]=y[2]; out[3][i]=y[3]
                 }
+            }
+            if parametricAmbient, !filters.isEmpty, buffers.count == 4 {
+                let out = buffers.compactMap { $0.floatChannelData?[0] }
+                guard out.count == 4 else { return false }
+                var f0 = filters[0], f1 = filters[1], f2 = filters[2], f3 = filters[3]
+                let gamma = parametricCoherence
+                for i in span {
+                    if i%16384 == 0 && cancelled() { return false }
+                    let xl = Double(x[0][i]), xr = Double(x[1][i])
+                    let d0 = Double(f0.sample(x[0][i])), d1 = Double(f1.sample(x[1][i]))
+                    let d2 = Double(f2.sample(x[0][i])), d3 = Double(f3.sample(x[1][i]))
+                    let y = ParametricSpatial.ambientBranches(left: xl, right: xr,
+                        decorrelatedL: (d0 + d2)*0.5, decorrelatedR: (d1 + d3)*0.5, targetCoherence: gamma)
+                    out[0][i] = Float(y[0]); out[1][i] = Float(y[1])
+                    out[2][i] = Float(y[2]); out[3][i] = Float(y[3])
+                }
+                filters[0] = f0; filters[1] = f1; filters[2] = f2; filters[3] = f3
+                return !cancelled()
             }
             for ch in filters.indices {
                 guard let y = buffers[ch].floatChannelData?[0] else { return false }

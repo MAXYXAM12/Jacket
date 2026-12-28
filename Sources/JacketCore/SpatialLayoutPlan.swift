@@ -6,6 +6,13 @@ public enum FrontLayout: String, CaseIterable, Sendable {
     case pair = "双音箱"
     case center = "独立中置"
     case five = "五方向"
+    public var displayTitle: String {
+        switch self {
+        case .pair: return "双音箱（原声像优先）"
+        case .center: return "稳定中央"
+        case .five: return "宽声场（实验）"
+        }
+    }
 }
 
 public extension SpatialSettings {
@@ -37,9 +44,12 @@ public extension SpatialSettings {
         if layout == .msThree || usesIndependentCenter { return [-a,a,0] }
         return [-a,a]
     }
+    /// Fixed inner point pair used by four-point ambient diffusion routes.
+    static let secondaryAmbientPointAzimuthDeg = 65.0
+
     /// Index order of the actual mono ambient routes; independent of UI activity.
     func ambientPointAzimuth(_ index: Int) -> Double {
-        (index % 2 == 0 ? -1 : 1) * (index < 2 ? next.ambientAngle : 65)
+        (index % 2 == 0 ? -1 : 1) * (index < 2 ? next.ambientAngle : Self.secondaryAmbientPointAzimuthDeg)
     }
     var ambientAzimuths: [Double] {
         guard hasPA && (next.midSend > 0 || next.sideSend > 0) else { return [] }

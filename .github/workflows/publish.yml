@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['Docs/Release-0.15.5.md']
+    paths: ['Docs/Release-0.16.0.md']
 
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
           build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]+$ ]]
           test "$GITHUB_REF_NAME" = "main"
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$version" = "0.15.5"; fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$version" = "0.16.0"; fi
           test -f "Docs/Release-$version.md"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
@@ -49,6 +49,7 @@ jobs:
           bash Scripts/check-portable-development.sh
           zsh Scripts/package.sh --dmg | tee "$RUNNER_TEMP/package.log"
           grep -Fq 'PASS Apple WAV graph' "$RUNNER_TEMP/package.log"
+          grep -Fq 'PASS Spatial basis probe: Apple HRTF/Auto live basis' "$RUNNER_TEMP/package.log"
           bin="$(swift build --disable-sandbox -c release -debug-info-format none --show-bin-path)"
           for suite in --render-14 --diffusion --directional-room --lcr --refinement --separation --adaptive-dsp --stream-tests; do
             "$bin/JacketChecks" "$suite" Jacket-F-Focus.json

@@ -1015,6 +1015,27 @@ if let index = CommandLine.arguments.firstIndex(of:"--canonicalize-presets") {
     do { try canonicalizePresets(arguments:Array(CommandLine.arguments.dropFirst(index+1))); exit(0) }
     catch { print("FAIL",error); exit(1) }
 }
+if CommandLine.arguments.contains("--combination-gate") {
+    do { try checkCombinationGate(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--spatial-basis") {
+    MainActor.assumeIsolated {
+        Task { @MainActor in
+            do { try await checkSpatialBasisProbe(); exit(0) }
+            catch { print("FAIL", error); exit(1) }
+        }
+        RunLoop.main.run()
+    }
+}
+if CommandLine.arguments.contains("--nextgen-models") {
+    MainActor.assumeIsolated {
+        Task { @MainActor in
+            do { try await checkNextgenModels(); exit(0) }
+            catch { print("FAIL", error); exit(1) }
+        }
+        RunLoop.main.run()
+    }
+}
 if CommandLine.arguments.contains("--review-154") {
     do { try checkReview154(); exit(0) } catch { print("FAIL",error); exit(1) }
 }

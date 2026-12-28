@@ -100,6 +100,7 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
     private let configLock = NSLock()
     private var sensitivity: Double = 1.0
     private var maxYawDeg: Double = 60
+    private var softYawLimit = false
     private var minCutoff: Double = 1.2
     private var beta: Double = 0.02
     private var derivativeCutoff: Double = 1.0
@@ -170,11 +171,13 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         maxYawDeg: Double,
         minCutoff: Double,
         beta: Double,
-        derivativeCutoff: Double
+        derivativeCutoff: Double,
+        softYawLimit: Bool = false
     ) {
         configLock.lock()
         self.sensitivity = min(max(sensitivity, 0.2), 3)
         self.maxYawDeg = min(max(maxYawDeg, 5), 120)
+        self.softYawLimit = softYawLimit
         self.minCutoff = max(minCutoff, 0.05)
         self.beta = max(beta, 0)
         self.derivativeCutoff = max(derivativeCutoff, 0.05)
@@ -396,6 +399,7 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         configLock.lock()
         let sens = sensitivity
         let maxYaw = maxYawDeg
+        let soft = softYawLimit
         configLock.unlock()
 
         // 鼻尖偏移 ∝ sin(yaw)。基准未校准时以 0（正脸）为基准。
@@ -409,8 +413,11 @@ public final class FacePoseTracker: NSObject, AVCaptureVideoDataOutputSampleBuff
         }
         let rawPitchDeg = visionPitch.flatMap { value in baseVisionPitch.map { value - $0 } }
             ?? (baseCY - cy) * 2.0 * 40.0
-        let scaledYaw = min(max(rawYawDeg * sens, -maxYaw), maxYaw)
-        let filteredYaw = min(max(yawFilter.filter(scaledYaw, timestamp: timestamp), -maxYaw), maxYaw)
+        func limit(_ value: Double) -> Double {
+            soft ? SpatialSettings.softLimitedYaw(value, limit: maxYaw) : min(max(value, -maxYaw), maxYaw)
+        }
+        let scaledYaw = limit(rawYawDeg * sens)
+        let filteredYaw = limit(yawFilter.filter(scaledYaw, timestamp: timestamp))
         let filteredPitch = min(max(pitchFilter.filter(rawPitchDeg, timestamp: timestamp), -40), 40)
         let filteredRoll = min(max(rollFilter.filter(rollDeg, timestamp:timestamp), -45), 45)
 

@@ -77,7 +77,8 @@ struct SpatialStage: View {
                 legend(frontTitle, details, primary, true)
                 if s.hasPA {
                     legend(rearTitle,s.ambientAzimuths.isEmpty ? "环境声不单独标点" :
-                        (s.ambientAzimuths.count == 4 ? "±65°  ·  " : "") + String(format:"±%.0f°",s.next.ambientAngle),ambient,false)
+                        String(format:"±%.0f°",s.next.ambientAngle) +
+                        (s.ambientAzimuths.count == 4 ? String(format:"  ·  ±%.0f°",SpatialSettings.secondaryAmbientPointAzimuthDeg) : ""),ambient,false)
                 }
                 Divider()
                 Text("房间  " + s.roomLabel + "   ·   " + (s.manualYawEnabled ? String(format:"手动 %.0f°",s.manualYawDeg) : s.trackingEnabled ? "追踪参考位" : "固定正前"))

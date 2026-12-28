@@ -8,6 +8,7 @@ public final class PreparationWork: @unchecked Sendable {
     var offlineWindows = false
     var startedSpatial = false
     private var timeline: MusicGuidance?
+    private var blendStartSeconds: Double?
     private let onStage: @Sendable (String) -> Void
     public let prefix: ((PreparedAudio, Int) -> Void)?
     let streamingGate: StreamingDecodeGate?
@@ -35,6 +36,16 @@ public final class PreparationWork: @unchecked Sendable {
         condition.lock(); defer { condition.unlock() }
         return timeline?.status ?? ""
     }
+    /// Fixed media-time blend start for non-blocking music prior (B3). Set once
+    /// and shared by every subsequent span so `w(t)` is identical everywhere.
+    func nonBlockingBlendStart(markAt seconds: Double) -> Double {
+        condition.lock()
+        defer { condition.unlock() }
+        if let existing = blendStartSeconds { return existing }
+        blendStartSeconds = seconds
+        return seconds
+    }
+
     /// Only invoked on a non-realtime GCD worker, never a render thread.
     func waitForMusic(_ cancelled: () -> Bool) -> MusicGuidance {
         condition.lock()
@@ -114,6 +125,9 @@ public extension SpatialSettings {
         case .adaptive:
             if adaptiveAmbientBlend > 0 {
                 steps.append(primaryAmbientAlgorithm == .covarianceModel && next.refine ? "P/A · " + next.refinement.label : "P/A")
+                if modelVersion != SpatialModelVersion.legacy {
+                    steps.append(SpatialModelVersion.title(modelVersion))
+                }
                 if SpatialPrepConfig(settings:self).protectSustains { steps.append("持续音保护") }
                 if SpatialPrepConfig(settings:self).effectiveFocus > 0 { steps.append("方向聚焦") }
                 let c=SpatialPrepConfig(settings:self)

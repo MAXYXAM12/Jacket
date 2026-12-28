@@ -34,6 +34,36 @@ enum Analyzer {
             let reference = try DecodedSOFAHRIR.read(input)
             let report = "HRIR reference: \(reference.measurementCount) directions, \(reference.sampleRate) Hz, \(reference.distanceMetres) m. Not connected to playback.\n"
             try Data(report.utf8).write(to: file, options: .atomic)
+        } else if mode == "spatial-basis", args.count == 4 {
+            guard let bytes = Data(base64Encoded: args[2]) else { exit(64) }
+            let job = try JSONDecoder().decode(SpatialBasisScanJob.self, from: bytes)
+            let report = SpatialBasisProbe.scan(job.requests, baseSettings: job.baseSettings ?? SpatialSettings())
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(report).write(to: file, options: .atomic)
+        } else if mode == "spatial-calibration", args.count == 4 {
+            guard let bytes = Data(base64Encoded: args[2]) else { exit(64) }
+            let job = try JSONDecoder().decode(SpatialCalibrationJob.self, from: bytes)
+            let report = SpatialCalibration.run(job.request)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(report).write(to: file, options: .atomic)
+        } else if mode == "spatial-params", args.count == 4 {
+            let audioURL = URL(fileURLWithPath: args[2])
+            let af = try AVAudioFile(forReading: audioURL)
+            let proc = af.processingFormat
+            guard proc.channelCount >= 1, proc.sampleRate > 0 else { throw Fault.render }
+            guard let buf = AVAudioPCMBuffer(pcmFormat: proc, frameCapacity: AVAudioFrameCount(max(1, Int(af.length)))) else { throw Fault.render }
+            try af.read(into: buf)
+            let n = Int(buf.frameLength)
+            guard n > 0, let data = buf.floatChannelData else { throw Fault.render }
+            let chCount = Int(proc.channelCount)
+            let l = Array(UnsafeBufferPointer(start: data[0], count: n))
+            let r = chCount >= 2 ? Array(UnsafeBufferPointer(start: data[1], count: n)) : l
+            let timeline = SpatialParameterPredictor.infer(left: l, right: r, sampleRate: proc.sampleRate, weights: nil)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(timeline).write(to: file, options: .atomic)
         } else if mode == "measure", args.count == 3 {
             try Data(measure().utf8).write(to:file,options:.atomic)
         } else { exit(64) }

@@ -28,6 +28,9 @@ public final class ModelPrimaryAmbientProcessor {
     private let statisticalShrinkage: Double
     private let longEffectiveCount: Double
     private let shortEffectiveCount: Double
+    private let externalAmbientPrior: [StereoCovariance]?
+    private let priorBlend: Double
+    private let stateSpacePrior: Bool
 
     /// Choose a power of two closest to 42.67 ms, capped at 32768.
     public static func analysisSize(sampleRate: Double) -> Int {
@@ -38,10 +41,15 @@ public final class ModelPrimaryAmbientProcessor {
 
     public init?(sampleRate: Double, transientProtection: Double = 0.65,
                  bassProtection: Double = 0.6, ambientLearning: Double = 0.9, imagePreservation: Double = 0.35, focus: Double = 0, statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = false,
-                 multiResolution: Bool = false, covarianceStrength: Double = 0, confidenceProtection: Bool = false) {
+                 multiResolution: Bool = false, covarianceStrength: Double = 0, confidenceProtection: Bool = false,
+                 externalAmbientPrior: [StereoCovariance]? = nil, priorBlend: Double = 0,
+                 stateSpacePrior: Bool = false) {
         self.multiResolution=multiResolution
         self.covarianceStrength=covarianceStrength
         self.confidenceProtection=confidenceProtection
+        self.externalAmbientPrior = externalAmbientPrior
+        self.priorBlend = externalAmbientPrior != nil && priorBlend.isFinite ? min(1, max(0, priorBlend)) : 0
+        self.stateSpacePrior = stateSpacePrior
         self.focus = focus
         self.stabilizeCenter = stabilizeCenter
         guard sampleRate.isFinite, sampleRate > 0 else { return nil }
@@ -205,7 +213,17 @@ public final class ModelPrimaryAmbientProcessor {
         primaryLeft.update(repeating: 0, count: frameCount)
         primaryRight.update(repeating: 0, count: frameCount)
         let h = hopSize
-        guard let shapes = estimateAmbient(left:left,right:right,count:frameCount,cancelled:isCancelled) else { return false }
+        guard var shapes = estimateAmbient(left:left,right:right,count:frameCount,cancelled:isCancelled) else { return false }
+        if let ext = externalAmbientPrior, ext.count == shapes.count, priorBlend > 0 {
+            for k in 0..<shapes.count {
+                shapes[k] = shapes[k].mixed(with: ext[k].normalized(trace: 2), amount: priorBlend).regularizedAmbient()
+            }
+        }
+        // Optional E7 subband state-space coherence prior (default OFF: zero extra pass).
+        var stateCoherence: [[Double]]? = nil
+        if stateSpacePrior {
+            stateCoherence = computeStateSpaceCoherence(left: left, right: right, frameCount: frameCount, cancelled: isCancelled)
+        }
         // Learn the prior once. Each lane reads the same global STFT grid,
         // including neighboring frames, and owns a disjoint output range.
         let lanes = min(parallel && auditEvidence == nil ? 12 : 1, max(1, ProcessInfo.processInfo.activeProcessorCount-2),
@@ -222,7 +240,7 @@ public final class ModelPrimaryAmbientProcessor {
             worker?.auditEvidence = self.auditEvidence
             guard let worker, worker.render(left:left,right:right,primaryLeft:primaryLeft,
                 primaryRight:primaryRight,ambientLeft:ambientLeft,ambientRight:ambientRight,
-                frameCount:frameCount, shapes:shapes, span:start..<end,
+                frameCount:frameCount, shapes:shapes, span:start..<end, stateCoherence:stateCoherence,
                 isCancelled:{ failed.isCancelled || cancelled() }) else { failed.cancel(); return }
         }
         return withoutActuallyEscaping(isCancelled) { cancelled in
@@ -233,10 +251,56 @@ public final class ModelPrimaryAmbientProcessor {
         }
     }
 
+    /// Public accessor for the learned low-coherence ambient prior `B(f)`
+    /// (used by E3 cross-window prior sharing and E4/E5 priors).
+    public func learnedAmbientShapes(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+                                     frameCount: Int, isCancelled: () -> Bool = { false }) -> [StereoCovariance]? {
+        estimateAmbient(left: left, right: right, count: frameCount, cancelled: isCancelled)
+    }
+
+    private func computeStateSpaceCoherence(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+                                            frameCount: Int, cancelled: () -> Bool) -> [[Double]]? {
+        let bandCount = 8
+        var bands = [(lo: Double, hi: Double)]()
+        for b in 0..<bandCount { bands.append((60*pow(16000/60, Double(b)/Double(bandCount)), 60*pow(16000/60, Double(b+1)/Double(bandCount)))) }
+        guard let core = SpatialSTFTCore(sampleRate: rate) else { return nil }
+        var hz = [Double](repeating: 0, count: fftSize/2 + 1)
+        for k in hz.indices { hz[k] = Double(k)*rate/Double(fftSize) }
+        var series = [[SpatialStateSpaceModel.Observation]](repeating: [], count: bandCount)
+        let ws = core.makeWorkspace()
+        var pL = [Float](repeating: 0, count: frameCount), pR = [Float](repeating: 0, count: frameCount)
+        var aL = [Float](repeating: 0, count: frameCount), aR = [Float](repeating: 0, count: frameCount)
+        pL.withUnsafeMutableBufferPointer { pl in
+            pR.withUnsafeMutableBufferPointer { pr in
+                aL.withUnsafeMutableBufferPointer { al in
+                    aR.withUnsafeMutableBufferPointer { ar in
+                        _ = core.process(left: left, right: right, primaryLeft: pl.baseAddress!, primaryRight: pr.baseAddress!,
+                                         ambientLeft: al.baseAddress!, ambientRight: ar.baseAddress!,
+                                         frameCount: frameCount, workspace: ws, isCancelled: cancelled) { _, onset, w in
+                            let obs = SpatialStateSpaceModel.observationsFrom(long: w.longCov, short: w.shortCov, hz: hz, bands: bands)
+                            for b in 0..<bandCount {
+                                series[b].append(SpatialStateSpaceModel.Observation(balance: obs[b].balance, coherence: obs[b].coherence, ambientShare: obs[b].ambientShare, onset: onset))
+                            }
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        let model = SpatialStateSpaceModel()
+        var smoothed = [[Double]]()
+        for b in 0..<bandCount {
+            let t = model.offlineSmooth(observations: series[b]).estimates.map(\.coherence)
+            if t.isEmpty { return nil }
+            smoothed.append(t)
+        }
+        return smoothed
+    }
+
     private func render(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
                         primaryLeft: UnsafeMutablePointer<Float>, primaryRight: UnsafeMutablePointer<Float>,
                         ambientLeft: UnsafeMutablePointer<Float>, ambientRight: UnsafeMutablePointer<Float>,
-                        frameCount: Int, shapes: [StereoCovariance], span: Range<Int>,
+                        frameCount: Int, shapes: [StereoCovariance], span: Range<Int>, stateCoherence: [[Double]]? = nil,
                         isCancelled: () -> Bool) -> Bool {
         let n = fftSize, h = hopSize, bins = n/2+1
         let extra = multiResolution ? MultiResolutionAnalysis(rate:rate,n:n) : nil
@@ -313,7 +377,24 @@ public final class ModelPrimaryAmbientProcessor {
                 let stability = smoothstep((sn.contrast-0.72)/0.25)
                 let locality = 0.65*stability*smoothstep((directionalRise-0.10)/0.35)
                 let base = ln.mixed(with:sn,amount:locality)
-                let mix = extra?.blend(base,k:k,hz:Double(k)*rate/Double(n),onset:onset) ?? base
+                var mix = extra?.blend(base,k:k,hz:Double(k)*rate/Double(n),onset:onset) ?? base
+                if let stateCoherence {
+                    let hz = Double(k)*rate/Double(n)
+                    let b = min(stateCoherence.count - 1, max(0, Int(log(max(60, hz)/60)/log(16000/60)*Double(stateCoherence.count))))
+                    let row = stateCoherence[b]
+                    if !row.isEmpty {
+                        // Map m back to coarse pass frame index (same hop grid).
+                        let coarseIdx = min(row.count - 1, max(0, m))
+                        let target = row[coarseIdx]
+                        let curCoh = mix.coherence
+                        if curCoh > 1e-9 {
+                            let scale = 1 + 0.25*(target/curCoh - 1)
+                            mix = StereoCovariance(ll: mix.ll, rr: mix.rr,
+                                                   crossReal: mix.crossReal*scale, crossImag: mix.crossImag*scale)
+                                .regularizedTemplate(trace: mix.trace, eigenFloor: 1e-6)
+                        }
+                    }
+                }
                 let filter = PrimaryAmbientCovarianceFilter(mixture: mix, ambient: shapes[k],
                                                             imagePreservation:imagePreservation)
                 let frequency = Double(k)*rate/Double(n)

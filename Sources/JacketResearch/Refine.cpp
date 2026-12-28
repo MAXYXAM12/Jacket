@@ -45,6 +45,21 @@ int jacketRefineWindowProbe(const float *l,const float *r,const float *pl,const 
    }
    return 1;
  }
- try { return (rate>65000?doubleRate::process:standardRate::process)(l,r,pl,pr,al,ar,n,stabilizeCenter,rate,focus,transientProtection,useNMF!=0,useWPE!=0,protectSustains!=0,candidate,stages); }
+ try { return (rate>65000?doubleRate::process:standardRate::process)(l,r,pl,pr,al,ar,n,stabilizeCenter,rate,focus,transientProtection,useNMF!=0,useWPE!=0,protectSustains!=0,candidate,stages,nullptr,false); }
+ catch (...) {return 0;}
+}
+int jacketRefineWindowContinuous(const float *l,const float *r,const float *pl,const float *pr,
+                       float *al,float *ar,int n,double rate,int stabilizeCenter,double focus,double transientProtection,
+                       int useNMF,int useWPE,int protectSustains,float *candidate,const float *spatialPrior) {
+ if(candidate && !useNMF) return 0;
+ if(!l||!r||!pl||!pr||!al||!ar||n<=0||n>524288||!(rate>0)||!isfinite(rate)) return 0;
+ if(spatialPrior==nullptr && !useNMF && !useWPE) {
+   for(int i=0;i<n;i++) {
+     al[i]=l[i]-pl[i]; ar[i]=r[i]-pr[i];
+     if(!isfinite(al[i])||!isfinite(ar[i])) return 0;
+   }
+   return 1;
+ }
+ try { return (rate>65000?doubleRate::process:standardRate::process)(l,r,pl,pr,al,ar,n,stabilizeCenter,rate,focus,transientProtection,useNMF!=0,useWPE!=0,protectSustains!=0,candidate,nullptr,spatialPrior,true); }
  catch (...) {return 0;}
 }

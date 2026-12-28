@@ -17,6 +17,7 @@ public final class HeadphoneMotionTracker: NSObject {
     private let lock = NSLock()
     private var sensitivity: Double = 1.0
     private var maxYawDeg: Double = 60
+    private var softYawLimit = false
     private var minCutoff: Double = 1.2
     private var beta: Double = 0.02
     private var derivativeCutoff: Double = 1.0
@@ -39,11 +40,13 @@ public final class HeadphoneMotionTracker: NSObject {
         maxYawDeg: Double,
         minCutoff: Double,
         beta: Double,
-        derivativeCutoff: Double
+        derivativeCutoff: Double,
+        softYawLimit: Bool = false
     ) {
         lock.lock()
         self.sensitivity = min(max(sensitivity, 0.2), 3)
         self.maxYawDeg = min(max(maxYawDeg, 10), 120)
+        self.softYawLimit = softYawLimit
         self.minCutoff = max(minCutoff, 0.05)
         self.beta = max(beta, 0)
         self.derivativeCutoff = max(derivativeCutoff, 0.05)
@@ -112,11 +115,15 @@ public final class HeadphoneMotionTracker: NSObject {
         lock.lock()
         let sens = sensitivity
         let maxYaw = maxYawDeg
+        let soft = softYawLimit
         lock.unlock()
 
+        func limit(_ value: Double) -> Double {
+            soft ? SpatialSettings.softLimitedYaw(value, limit: maxYaw) : min(max(value, -maxYaw), maxYaw)
+        }
         let timestamp = motion.timestamp.isFinite ? motion.timestamp : CACurrentMediaTime()
-        let clampedYaw = min(max(yawDeg * sens, -maxYaw), maxYaw)
-        let yaw = min(max(yawFilter.filter(clampedYaw, timestamp: timestamp), -maxYaw), maxYaw)
+        let clampedYaw = limit(yawDeg * sens)
+        let yaw = limit(yawFilter.filter(clampedYaw, timestamp: timestamp))
         let pitch = min(max(pitchFilter.filter(pitchDeg, timestamp: timestamp), -45), 45)
         let roll = min(max(rollFilter.filter(rollDeg, timestamp: timestamp), -45), 45)
         lock.lock(); lastPose = (yaw, pitch, roll); lock.unlock()

@@ -35,6 +35,11 @@ public final class SpatialRenderer {
     var hasFiveDirections: Bool { inner.count == 2 }
     private var inner: [AVAudioPlayerNode] = []
     private var frontCount: Int { hasIndependentCenter ? 3 + inner.count : 2 }
+    /// Internal read-only node counts for offline basis diagnostics (same
+    /// module scope as `graphEvidence`).
+    var topologyCounts: (front: Int, ambientPoints: Int, mirrors: Int, latePoints: Int) {
+        (frontCount, ambientNodes.count, rays.count, latePoints.count)
+    }
     private var activeClockNode: AVAudioPlayerNode?
     private var currentSettings = SpatialSettings()
     private var volume: Float = 1
@@ -678,12 +683,17 @@ public final class SpatialRenderer {
                     age*1000,timing.processing*1000,prediction.filterLag*1000,output,prediction.horizon*1000)
             } else { predictionStatus="姿态时钟未同步，暂停预测" }
         }
-        let target = SIMD3(clamp(Float(estimate)*Float(s.effectiveYawSign), Float(s.maxYawDeg)),
+        let limitYaw: (Float) -> Float = { raw in
+            s.experiments.softYawLimit
+                ? Float(SpatialSettings.softLimitedYaw(Double(raw), limit: s.maxYawDeg))
+                : self.clamp(raw, Float(s.maxYawDeg))
+        }
+        let target = SIMD3(limitYaw(Float(estimate)*Float(s.effectiveYawSign)),
                            clamp(Float(pitch)*Float(s.pitchSign), 45),
                            clamp(Float(roll)*Float(s.rollSign), 45))
         if s.trackerSource == .visionCamera && s.trackingEnabled && !s.manualYawEnabled {
             cameraTarget = target
-            cameraMeasuredYaw=clamp(Float(yaw)*Float(s.effectiveYawSign),Float(s.maxYawDeg))
+            cameraMeasuredYaw = limitYaw(Float(yaw)*Float(s.effectiveYawSign))
             cameraPosition = position
             lastCameraUpdate = now
             if poseTimer == nil {

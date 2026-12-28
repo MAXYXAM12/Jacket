@@ -34,7 +34,7 @@ public enum SpatialLayout: String, CaseIterable, Codable, Identifiable, Sendable
         case .crossfeed: return "仅低通延迟交叉混入与中央声像增益补偿，不经过 HRTF"
         case .adaptive: return "P/A 将主声分配至前方双音箱、独立中置或五方向声源，环境声可分配至侧后方或环境床"
         case .speakerNatural: return "±32° 虚拟音箱，加入延迟、低通 Crossfeed，空间化更温和"
-        case .ambienceBed: return "原立体声整体作为环境床渲染并随头旋转"
+        case .ambienceBed: return "立体声环境床固定在世界坐标中，转头时双耳方向随之变化"
         }
     }
 
@@ -143,6 +143,9 @@ public enum SpatialReverbPreset: String, CaseIterable, Codable, Identifiable, Se
 
 public struct SpatialSettings: Codable, Equatable, Sendable {
     public var next = AppleSpatialOptions()
+    public var modelVersion: String
+    public var experiments = SpatialExperimentOptions()
+    public var layoutAzimuths = LayoutAzimuthMemory()
     public var progressiveStart = true
     public var streamingAnalysis = false
     public var outputLimiter = false
@@ -250,6 +253,8 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
     public init() {
         enabled = false
+        modelVersion = SpatialModelVersion.legacy
+        layoutAzimuths = LayoutAzimuthMemory(all: 55)
         layout = .msThree
         adaptiveAmbientBlend = 0.5
         primaryAmbientAlgorithm = .covarianceModel
@@ -322,6 +327,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         case distanceReferenceMeters, distanceRolloffFactor, trackerSource, trackingEnabled
         case sensitivity, maxYawDeg, smoothing, pitchSign, rollSign
         case oneEuroMinCutoff, oneEuroBeta, oneEuroDerivativeCutoff, manualYawEnabled, manualYawDeg
+        case modelVersion, experiments, layoutAzimuths
     }
 
     /// 逐字段缺省解码，旧版本 JSON 不会因为新增参数而整份回退到默认设置。
@@ -345,6 +351,9 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         primaryImagePreservation = try c.decodeIfPresent(Double.self, forKey: .primaryImagePreservation) ?? primaryImagePreservation
         primaryStatisticalShrinkage = try c.decodeIfPresent(Double.self, forKey: .primaryStatisticalShrinkage) ?? primaryStatisticalShrinkage
         sideAzimuthDeg = try c.decodeIfPresent(Double.self, forKey: .sideAzimuthDeg) ?? sideAzimuthDeg
+        modelVersion = try c.decodeIfPresent(String.self, forKey: .modelVersion) ?? SpatialModelVersion.legacy
+        experiments = try c.decodeIfPresent(SpatialExperimentOptions.self, forKey: .experiments) ?? SpatialExperimentOptions()
+        layoutAzimuths = try c.decodeIfPresent(LayoutAzimuthMemory.self, forKey: .layoutAzimuths) ?? LayoutAzimuthMemory(all: sideAzimuthDeg)
         centerElevationMeters = try c.decodeIfPresent(Double.self, forKey: .centerElevationMeters) ?? centerElevationMeters
         sideElevationMeters = try c.decodeIfPresent(Double.self, forKey: .sideElevationMeters) ?? sideElevationMeters
         speakerRadiusMeters = try c.decodeIfPresent(Double.self, forKey: .speakerRadiusMeters) ?? speakerRadiusMeters
@@ -412,8 +421,29 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     }
     public mutating func selectLayout(_ value: SpatialLayout) {
         let previousRoom = roomEnabledAcrossLayouts
-        if value != layout { roomEnabledAcrossLayouts = previousRoom }
-        layout = value
+        if value != layout {
+            layoutAzimuths.set(sideAzimuthDeg, for: layout)
+            let remembered = layoutAzimuths.angle(for: value) ?? sideAzimuthDeg
+            layout = value
+            sideAzimuthDeg = remembered
+            roomEnabledAcrossLayouts = previousRoom
+        }
+    }
+
+    /// Effective decomposition model actually run by offline preparation.
+    /// Unknown versions or unsupported layouts fall back to the legacy stack
+    /// so the saved preference never silently changes DSP math elsewhere.
+    public var canUseParametricScene: Bool {
+        hasPA && !usesPhase && (usesFiveDirections || effectiveAmbient == .diffuse)
+    }
+
+    public var effectiveModelVersion: String {
+        guard SpatialModelVersion.isKnown(modelVersion) else { return SpatialModelVersion.legacy }
+        guard enabled, layout == .adaptive, adaptiveAmbientBlend > 0,
+              primaryAmbientAlgorithm == .covarianceModel, !usesPhase else {
+            return SpatialModelVersion.legacy
+        }
+        return modelVersion
     }
     /// Portable presets describe the selected mode, not hidden local history.
     /// Preserve its audible Crossfeed values and the global room preference.
@@ -541,6 +571,9 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         oneEuroBeta = clamp(oneEuroBeta, 0, 2)
         oneEuroDerivativeCutoff = clamp(oneEuroDerivativeCutoff, 0.05, 10)
         manualYawDeg = clamp(manualYawDeg, -180, 180)
+        if !SpatialModelVersion.isKnown(modelVersion) { modelVersion = SpatialModelVersion.legacy }
+        experiments.normalize()
+        layoutAzimuths.normalize()
     }
 
     public func requiresPreparation(comparedTo old: SpatialSettings) -> Bool {
@@ -588,6 +621,12 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         set { refinement = newValue ? .combined : .off }
     }
     public var understand = false
+    public var modelVersion = SpatialModelVersion.legacy
+    public var refineContinuity = false
+    public var crossWindowPriorBlend = 0.0
+    public var nonBlockingMusicPrior = false
+    public var parametricScene = false
+    public var stateSpacePrior = false
     public var ambient: AmbientRoute = .bed
     public var diffusionAmount = 0.8
     public var diffusionLowMid = 0.85
@@ -766,10 +805,11 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         roomLateEnabled = !room || settings.next.lateEnabled
         lateSendBudgetEnabled = tail && settings.next.lateSendBudgetEnabled
         fdnEnabled = tail && settings.next.fdnEnabled
-        multiResolution = model && settings.next.multiResolution
-        confidenceProtection = model && settings.next.confidenceProtectionEnabled
+        let classicModel = model && settings.effectiveModelVersion == SpatialModelVersion.legacy
+        multiResolution = classicModel && settings.next.multiResolution
+        confidenceProtection = classicModel && settings.next.confidenceProtectionEnabled
         covarianceStrength = model ? settings.next.covarianceStrength*(1-settings.primaryImagePreservation) : 0
-        directionalFocus = model ? settings.directionalFocus : 0
+        directionalFocus = classicModel || (model && settings.next.refinement != .off) ? settings.directionalFocus : 0
         stabilizeCenter = !decomposing || settings.stabilizeCenter
         midSend = decomposing ? settings.next.midSend : 1
         sideSend = decomposing ? settings.next.sideSend : 1
@@ -779,7 +819,15 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         refinement = model ? settings.next.refinement : .off
         protectSustains = model && settings.next.wpeEnabled && settings.next.sustainProtectionEnabled
         understand = decomposing && settings.next.understand
+        modelVersion = decomposing ? settings.effectiveModelVersion : SpatialModelVersion.legacy
+        refineContinuity = model && settings.experiments.refineContinuity
+        crossWindowPriorBlend = (model && settings.experiments.refineContinuity) ? settings.experiments.crossWindowPriorBlend : 0
+        nonBlockingMusicPrior = understand && settings.experiments.nonBlockingMusicPrior
+        parametricScene = settings.canUseParametricScene && settings.experiments.parametricScene
+        stateSpacePrior = model && settings.experiments.stateSpacePrior
         ambient = adaptive ? settings.effectiveAmbient : .bed
+        if !classicModel && !settings.usesDirectionalSendCovariance { covarianceStrength = 0 }
+        if parametricScene && ambient == .diffuse { diffusionAmount = settings.next.diffusionAmount }
         if ambient == .multiband {
             if settings.usesDirectionalSendCovariance {
                 directionalSendCovariance = covarianceStrength
