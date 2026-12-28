@@ -8,3 +8,5 @@
 [功能范围与试听方法](https://github.com/MAXYXAM12/Jacket/blob/v0.16.0/Docs/Spatial-016.md) · [English guide](https://github.com/MAXYXAM12/Jacket/blob/v0.16.0/README.en.md)
 
 Apple Silicon · macOS 14.2+ · 临时签名，未经 Apple 公证。下载 DMG 安装，预设 ZIP 可选。实验模型仅供对照，尚无真人盲听优胜结论。
+
+验证说明：合成信号覆盖单声道、反相、静音和跨窗变化。测试结果不代表真实耳机上的主观偏好。

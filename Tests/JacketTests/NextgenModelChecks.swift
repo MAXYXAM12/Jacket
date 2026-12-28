@@ -177,8 +177,18 @@ func checkNextgenModels() async throws {
     do {
         guard let core = SpatialSTFTCore(sampleRate: rate) else { throw CheckError(message: "STFT core init failed") }
         let n = 96_000
-        let l = (0..<n).map { Float(0.3*sin(Double($0)*0.09) + 0.1*cos(Double($0)*0.31)) }
-        let r = (0..<n).map { Float(0.2*sin(Double($0)*0.11 + 1) + 0.08*cos(Double($0)*0.23)) }
+        let l = (0..<n).map { (i: Int) -> Float in
+            let t = Double(i)
+            let first: Double = 0.3*sin(t*0.09)
+            let second: Double = 0.1*cos(t*0.31)
+            return Float(first + second)
+        }
+        let r = (0..<n).map { (i: Int) -> Float in
+            let t = Double(i)
+            let first: Double = 0.2*sin(t*0.11 + 1)
+            let second: Double = 0.08*cos(t*0.23)
+            return Float(first + second)
+        }
         func runIdentity(spans: [Range<Int>]) -> (pl: [Float], pr: [Float]) {
             let pl = TestFloatBuf(repeating: 0, count: n), pr = TestFloatBuf(repeating: 0, count: n)
             let al = TestFloatBuf(repeating: 0, count: n), ar = TestFloatBuf(repeating: 0, count: n)
@@ -271,14 +281,26 @@ func checkNextgenModels() async throws {
     // 6. E3 cross-window prior determinism, externalPrior zero-blend bit identity, continuous refine path.
     do {
         let n = Int(3.0*rate)
-        let l = (0..<n).map { Float(0.15*sin(Double($0)*0.05) + 0.04*cos(Double($0)*0.17)) }
-        let r = (0..<n).map { Float(0.11*sin(Double($0)*0.05) + 0.06*cos(Double($0)*0.13)) }
+        let l = (0..<n).map { (i: Int) -> Float in
+            let t = Double(i)
+            let first: Double = 0.15*sin(t*0.05)
+            let second: Double = 0.04*cos(t*0.17)
+            return Float(first + second)
+        }
+        let r = (0..<n).map { (i: Int) -> Float in
+            let t = Double(i)
+            let first: Double = 0.11*sin(t*0.05)
+            let second: Double = 0.06*cos(t*0.13)
+            return Float(first + second)
+        }
         let priorFrames = SpatialPriorBuilder.make(left: l, right: r, frameCount: n, sampleRate: rate)
         let nFFT = 2048, hopC = 512
         let cppT = (n + nFFT - 1)/hopC
         try expect(priorFrames.count == cppT*4, "SpatialPriorBuilder frame count mismatch: \(priorFrames.count) vs \(cppT*4)")
         for m in 0..<cppT {
-            let s = priorFrames[m*4] + priorFrames[m*4+1] + priorFrames[m*4+2] + priorFrames[m*4+3]
+            let offset = m * 4
+            var s: Float = 0
+            for k in 0..<4 { s += priorFrames[offset + k] }
             try expect(abs(Double(s) - 1) < 1e-4, "spatial prior row does not sum to 1")
         }
 
@@ -301,7 +323,12 @@ func checkNextgenModels() async throws {
         // CrossWindowAmbientPrior determinism and content.
         let longN = Int(7.0*rate)
         let longL = (0..<longN).map { i in Float(0.15*sin(Double(i)*0.04)) }
-        let longR = (0..<longN).map { i in Float(0.08*cos(Double(i)*0.06) + 0.05*sin(Double(i)*0.21)) }
+        let longR = (0..<longN).map { (i: Int) -> Float in
+            let t = Double(i)
+            let first: Double = 0.08*cos(t*0.06)
+            let second: Double = 0.05*sin(t*0.21)
+            return Float(first + second)
+        }
         let smoother = try require(CrossWindowAmbientPrior(left: longL, right: longR, frameCount: longN,
                                                             sampleRate: rate, blockSeconds: 2.0), "smoother nil")
         let s1 = smoother.shapes(atCenterSeconds: 3.0, windowHalfWidthSeconds: 1.5)
