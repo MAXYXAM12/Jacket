@@ -1,5 +1,6 @@
 import AVFAudio
 import CryptoKit
+import MachO
 import Foundation
 
 // MARK: - Codable calibration report models (E2)
@@ -17,6 +18,7 @@ public struct SpatialDirectionBasisPoint: Codable, Equatable, Sendable {
     public var outputGainDb: Double
     public var combResidualDb: Double
     public var deepestNotchDb: Double
+    public var spectrum: ProbeSpectrum? = nil
 }
 
 public struct SpatialPanningProbeRow: Codable, Equatable, Sendable {
@@ -41,6 +43,8 @@ public struct SpatialPanningSchemeSummary: Codable, Equatable, Sendable {
     public var meanCombResidualDb: Double
     public var ildMonotonic: Bool
     public var weightTableDescription: String
+    public var matchedTargets: Int = 0
+    public var totalTargets: Int = 0
 }
 
 public struct SpatialFrontPannerComparison: Codable, Equatable, Sendable {
@@ -70,7 +74,7 @@ public struct SpatialExternalizationPoint: Codable, Equatable, Sendable {
     public var reverbLevelDb: Double
     public var sideReverbSend: Double
     public var directEnergyDb: Double
-    public var drrDb: Double             // direct 0-5 ms energy / late >80 ms energy
+    public var drrDb: Double             // direct 0-5 ms energy / 5-640 ms reflected energy
     public var earlyToLateRatioDb: Double
     public var c80Db: Double
     public var rt60Seconds: Double?      // nil when Schroeder fit range < 10 dB
@@ -79,7 +83,9 @@ public struct SpatialExternalizationPoint: Codable, Equatable, Sendable {
 }
 
 public struct SpatialCalibrationReport: Codable, Equatable, Sendable {
-    public var schemaVersion = 2
+    public var schemaVersion = 3
+    public var quick = false
+    public var failedRenders = 0
     public var available: Bool
     public var unavailableReason: String?
     public var osBuild: String
@@ -100,8 +106,27 @@ public struct SpatialCalibrationReport: Codable, Equatable, Sendable {
     public var directionBandRangesHz: [[Double]]
     public var notes: [String]
 
-    public static func contextKey(backend: SpatialBackend, sampleRate: Double, osBuild: String) -> String {
-        let raw = "spatial-calibration-v2|\(backend.rawValue)|\(sampleRate)|\(osBuild)|arm64"
+    public static var linkedSDK: UInt32 {
+        guard let h = _dyld_get_image_header(0), h.pointee.magic == MH_MAGIC_64 else { return 0 }
+        var ptr = UnsafeRawPointer(h).advanced(by: MemoryLayout<mach_header_64>.size)
+        for _ in 0..<h.pointee.ncmds {
+            let command = ptr.load(as: load_command.self)
+            if command.cmd == LC_BUILD_VERSION { return ptr.load(as: build_version_command.self).sdk }
+            ptr = ptr.advanced(by: Int(command.cmdsize))
+        }
+        return 0
+    }
+
+    public static var hostArchitecture: String {
+        #if arch(arm64)
+        return "arm64"
+        #else
+        return "x86_64"
+        #endif
+    }
+
+    public static func contextKey(backend: SpatialBackend, sampleRate: Double, osBuild: String, quick: Bool = false) -> String {
+        let raw = "spatial-calibration-v3|\(quick)|\(backend.rawValue)|\(sampleRate)|\(osBuild)|\(hostArchitecture)|\(linkedSDK)"
         return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
@@ -129,19 +154,29 @@ public final class SpatialCalibrationStore {
         else {
             let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            self.directory = base.appendingPathComponent("Jacket/SpatialCalibration", isDirectory: true)
+            self.directory = base.appendingPathComponent(JacketAppVariant.applicationSupportName + "/SpatialCalibration", isDirectory: true)
         }
     }
     public func save(_ report: SpatialCalibrationReport) throws {
+        guard report.available, report.failedRenders == 0, !report.directionBasis.isEmpty,
+              report.schemaVersion == 3, report.contextFingerprint.count == 64,
+              report.contextFingerprint.allSatisfy(\.isHexDigit) else { throw SpatialBasisProbeError.render("incomplete calibration") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("\(report.contextFingerprint).json")
         let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
         try enc.encode(report).write(to: url, options: .atomic)
     }
     public func load(fingerprint: String) -> SpatialCalibrationReport? {
+        guard fingerprint.count == 64, fingerprint.allSatisfy(\.isHexDigit) else { return nil }
         let url = directory.appendingPathComponent("\(fingerprint).json")
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(SpatialCalibrationReport.self, from: data)
+        guard let report = try? JSONDecoder().decode(SpatialCalibrationReport.self, from: data),
+              report.schemaVersion == 3, report.contextFingerprint == fingerprint,
+              report.available, report.failedRenders == 0, !report.directionBasis.isEmpty,
+              let backend = SpatialBackend(rawValue: report.backendRaw),
+              SpatialCalibrationReport.contextKey(backend: backend, sampleRate: report.sampleRate,
+                  osBuild: report.osBuild, quick: report.quick) == fingerprint else { return nil }
+        return report
     }
 }
 
@@ -179,6 +214,9 @@ public enum SpatialCalibration {
                               routed: [[Float]] = [], settings: SpatialSettings,
                               frames: Int, rate: Double, yawDeg: Double = 0) throws -> (left: [Double], right: [Double], evidence: String) {
         guard AppleCapabilities.spatialMixer else { throw SpatialBasisProbeError.unavailable }
+        guard frames > 0, rate.isFinite, (8000...192000).contains(rate) else {
+            throw SpatialBasisProbeError.invalidParameter("frame count or rate")
+        }
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: false),
               let monoFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false) else {
             throw SpatialBasisProbeError.render("format")
@@ -230,8 +268,10 @@ public enum SpatialCalibration {
         }
         var l: [Double] = [], r: [Double] = []
         l.reserveCapacity(frames); r.reserveCapacity(frames)
-        for _ in 0..<(frames/2048) {
-            guard try engine.renderOffline(2048, to: out) == .success, let d = out.floatChannelData else {
+        while l.count < frames {
+            let chunk = AVAudioFrameCount(min(2048, frames - l.count))
+            guard try engine.renderOffline(chunk, to: out) == .success, out.frameLength == chunk,
+                  let d = out.floatChannelData else {
                 throw SpatialBasisProbeError.render("renderOffline failed")
             }
             for i in 0..<Int(out.frameLength) {
@@ -252,13 +292,10 @@ public enum SpatialCalibration {
         var s = cleanSettings(layout: abs(azimuthDeg) <= 90 ? .directStereo : .adaptive, backend: backend)
         let scaled = mono.map { $0 * gain }
         if abs(azimuthDeg) <= 90 {
-            let isCenter = abs(azimuthDeg) < 1.5
-            s.sideAzimuthDeg = isCenter ? 30 : max(1, abs(azimuthDeg))
+            s.sideAzimuthDeg = abs(azimuthDeg)
             s.normalize()
             var l = [Float](repeating: 0, count: frames), r = [Float](repeating: 0, count: frames)
-            if isCenter {
-                for i in 0..<scaled.count { l[i] = scaled[i]; r[i] = scaled[i] }
-            } else if azimuthDeg < 0 { for i in 0..<scaled.count { l[i] = scaled[i] } }
+            if azimuthDeg < 0 { for i in 0..<scaled.count { l[i] = scaled[i] } }
             else { for i in 0..<scaled.count { r[i] = scaled[i] } }
             let out = try render(front: [l, r], settings: s, frames: frames, rate: sampleRate)
             return (out.left.map(Float.init), out.right.map(Float.init))
@@ -331,32 +368,19 @@ public enum SpatialCalibration {
     }
 
     private static func equivalentAzimuth(fromIld ild: Double, basis: [SpatialDirectionBasisPoint]) -> Double? {
-        let sorted = basis.filter { abs($0.yawDeg) < 0.01 }.sorted { $0.azimuthDeg < $1.azimuthDeg }
-        guard sorted.count >= 2 else { return nil }
-        // ILD decreases monotonically overall from left (+) to right (-).
-        for i in 0..<(sorted.count - 1) {
-            let a = sorted[i], b = sorted[i+1]
-            let hi = max(a.ildDb, b.ildDb), lo = min(a.ildDb, b.ildDb)
-            if ild >= lo - 0.5 && ild <= hi + 0.5 {
-                let denom = b.ildDb - a.ildDb
-                guard abs(denom) > 1e-6 else { continue }
-                let t = (ild - a.ildDb)/denom
-                if t >= -0.05 && t <= 1.05 { return a.azimuthDeg + t*(b.azimuthDeg - a.azimuthDeg) }
-            }
-        }
-        // Clamp to nearest endpoint when beyond basis.
-        return abs(ild - sorted.first!.ildDb) < abs(ild - sorted.last!.ildDb) ? sorted.first!.azimuthDeg : sorted.last!.azimuthDeg
+        SpatialProbePlan.inverseFrontILD(ild, points: basis.filter { $0.route == "front" && abs($0.yawDeg) < 0.01 }
+            .map { ($0.azimuthDeg, $0.ildDb) })
     }
 
     /// Run full or quick spatial basis calibration. Never fabricates numbers:
     /// when Spatial Mixer is absent, returns `available = false` and empty arrays.
     public static func run(_ request: SpatialCalibrationRequest) -> SpatialCalibrationReport {
         let build = SpatialBasisProbe.currentOSBuild
-        let fp = SpatialCalibrationReport.contextKey(backend: request.backend, sampleRate: request.sampleRate, osBuild: build)
+        let fp = SpatialCalibrationReport.contextKey(backend: request.backend, sampleRate: request.sampleRate, osBuild: build, quick: request.quick)
         let stamp = ISO8601DateFormatter().string(from: Date())
         func empty(_ reason: String) -> SpatialCalibrationReport {
-            SpatialCalibrationReport(available: false, unavailableReason: reason, osBuild: build,
-                osVersion: ProcessInfo.processInfo.operatingSystemVersionString, architecture: "arm64",
+            SpatialCalibrationReport(quick: request.quick, available: false, unavailableReason: reason, osBuild: build,
+                osVersion: ProcessInfo.processInfo.operatingSystemVersionString, architecture: SpatialCalibrationReport.hostArchitecture,
                 backendRaw: request.backend.rawValue, sampleRate: request.sampleRate, contextFingerprint: fp,
                 createdAt: stamp, directionBasis: [], panningRows: [], panningSummaries: [], frontPannerComparison: nil,
                 decorrelation: [], externalizationPoints: [], recommendedExternalization: [],
@@ -366,18 +390,22 @@ public enum SpatialCalibration {
         guard request.backend == .hrtfHQ || request.backend == .automatic else {
             return empty("空间基标定只支持 Apple HRTF HQ / Apple Auto，拒绝 PHASE")
         }
+        guard SpatialProbePlan.rates.contains(request.sampleRate) else { return empty("不支持的测量采样率") }
         let rate = request.sampleRate
         let frames = 32_768, start = 8_192
         var notes: [String] = []
+        var failures = 0
         func attempt(_ label: String, _ work: () throws -> (left: [Double], right: [Double], evidence: String)?) -> (left: [Double], right: [Double], evidence: String)? {
-            do { return try work() }
-            catch { notes.append("标定渲染失败 [\(label)]: \(error)"); return nil }
+            do {
+                guard let result = try work(), SpatialSignalDSP.energy(result.left) > 1e-20,
+                      SpatialSignalDSP.energy(result.right) > 1e-20 else { throw SpatialBasisProbeError.silent }
+                return result
+            }
+            catch { failures += 1; notes.append("标定渲染失败 [\(label)]: \(error)"); return nil }
         }
 
         // 1. Direction basis (-90...+90 step 5 plus side-rear points, plus yaw=0 only).
-        var angles: [Double] = stride(from: -90.0, through: 90.0, by: request.quick ? 15.0 : 5.0).map { $0 }
-        for extra in [110.0, 120.0, 135.0] { angles.append(extra) }
-        angles.sort()
+        let angles = SpatialProbePlan.angles(quick: request.quick)
         var basis: [SpatialDirectionBasisPoint] = []
         for az in angles {
             autoreleasepool {
@@ -385,7 +413,7 @@ public enum SpatialCalibration {
                 var front = [[Float](repeating: 0, count: frames), [Float](repeating: 0, count: frames)]
                 var routed = [[Float](repeating: 0, count: frames), [Float](repeating: 0, count: frames)]
                 if abs(az) <= 90 {
-                    s.sideAzimuthDeg = max(1, abs(az)); s.normalize()
+                    s.sideAzimuthDeg = abs(az); s.normalize()
                     if az < 0 { front[0][start] = 0.25 } else { front[1][start] = 0.25 }
                 } else {
                     s.layout = .adaptive; s.next.ambient = .points; s.next.ambientAngle = abs(az); s.normalize()
@@ -398,24 +426,24 @@ public enum SpatialCalibration {
                 let tUs = SpatialSignalDSP.thresholdITDMicroseconds(dl, dr, sampleRate: rate)
                 let unc: Double? = (xUs != nil && tUs != nil) ? abs(xUs! - tUs!) : nil
                 let iacc = SpatialSignalDSP.iacc(dl, dr, maxLagSeconds: 0.001, sampleRate: rate)
-                let bandIld: [Double] = bandEdges4.map { pair in
-                    let lo = pair.0, hi = pair.1
-                    let el = SpatialSignalDSP.bandPower(dl, lo: lo, hi: hi, sampleRate: rate)
-                    let er = SpatialSignalDSP.bandPower(dr, lo: lo, hi: hi, sampleRate: rate)
-                    return 10.0 * log10(max(1e-24, el) / max(1e-24, er))
+                guard let spectrum = ProbeSpectrum.measure(dl, dr, rate: rate, impulse: 0.25) else {
+                    failures += 1
+                    notes.append("方向频响未测得，方位 \(az)°")
+                    return
                 }
-                let inEnergy = 0.25*0.25
-                let gainDb = 10*log10(max(1e-24, SpatialSignalDSP.energy(dl) + SpatialSignalDSP.energy(dr))/inEnergy)
+                let bandIld = spectrum.bandIldDb
+                let gainDb = spectrum.gainDb
                 let proxy = PostHRTFProxies.analyze(left: res.left, right: res.right, sampleRate: rate, impulseStartSample: start)
                 basis.append(SpatialDirectionBasisPoint(
                     azimuthDeg: az, yawDeg: 0, route: abs(az) <= 90 ? "front" : "ambientPoint",
                     ildDb: SpatialSignalDSP.ildDb(dl, dr), itdCrossCorrelationUs: xUs, itdThresholdUs: tUs,
                     itdUncertaintyUs: unc, iacc: iacc, bandIldsDb: bandIld, outputGainDb: gainDb,
-                    combResidualDb: proxy.combResidualDb, deepestNotchDb: proxy.deepestNotchDb))
+                    combResidualDb: proxy.combResidualDb, deepestNotchDb: proxy.deepestNotchDb, spectrum: spectrum))
             }
         }
         notes.append("方向基：ILD 为左减右 dB；ITD 互相关正号表示右耳延迟，同时给出 15% 阈值首达 ITD 与两者差作不确定度。")
 
+        guard !basis.isEmpty else { return empty(notes.first ?? "未采集到有效方向响应") }
         // 2. Panning law combinations through real graph.
         var panRows: [SpatialPanningProbeRow] = []
         var panSummaries: [SpatialPanningSchemeSummary] = []
@@ -434,11 +462,7 @@ public enum SpatialCalibration {
             case "恒定功率正弦":
                 return [cos(.pi/2*u), sin(.pi/2*u)]
             case "正切定律":
-                // Exact tangent law: r = tan(theta)/tan(alpha), wL = 1/(1+r), wR = r/(1+r).
-                if target <= -alpha { return [1, 0] }
-                if target >= alpha { return [0, 1] }
-                let r = max(0, tan(target * .pi/180) / tan(alpha * .pi/180))
-                return [1/(1 + r), r/(1 + r)]
+                return SpatialProbePlan.pair(tangent: true, target: target, alpha: alpha)
             default:
                 return [1 - u, u]
             }
@@ -453,9 +477,7 @@ public enum SpatialCalibration {
         }
         // 3-point and 5-point schemes at alpha=45 (pair topology uses adaptive five-front buses with silent unused buses).
         candidates.append(Candidate(scheme: "三向线性对", topology: "three3", baseAngle: 45, busAngles: [-45, 45, 0], weightFn: { target in
-            let t = max(-1, min(1, target/45)) // -1 left ... +1 right, 0 center
-            if t < 0 { let u = t + 1; return [u, 0, 1 - u] }
-            return [0, 1 - t, t]
+            SpatialProbePlan.three(target: target, alpha: 45)
         }, label: "三向线性 45°"))
         candidates.append(Candidate(scheme: "三向正弦", topology: "three3", baseAngle: 45, busAngles: [-45, 45, 0], weightFn: { target in
             // Bus angles order [-45, 45, 0] (left, right, center).
@@ -502,7 +524,7 @@ public enum SpatialCalibration {
                     let targetAz = -cand.baseAngle*0.8 + frac*(1.6*cand.baseAngle)
                     let weights = cand.weightFn(targetAz)
                     guard weights.count == slotMap.count else { continue }
-                    let noise = burstBuffer(count: frames, start: 2048, length: 12_288, seed: UInt64(7000 + ti*31 + Int(cand.baseAngle)), amplitude: 0.2)
+                    let noise = burstBuffer(count: frames, start: 2048, length: 12_288, seed: 7000, amplitude: 0.2)
                     var front = [[Float]](repeating: [Float](repeating: 0, count: frames), count: 5)
                     for j in 0..<weights.count where slotMap[j] < 5 {
                         let w = weights[j]
@@ -529,7 +551,8 @@ public enum SpatialCalibration {
                 }
                 guard !schemeRows.isEmpty else { return }
                 let errs = schemeRows.compactMap(\.azimuthErrorDeg).map(abs)
-                let meanErr = errs.reduce(0, +)/Double(max(1, errs.count))
+                guard !errs.isEmpty else { notes.append(cand.label + " 无单值 ILD 对照，跳过排名"); return }
+                let meanErr = errs.reduce(0, +)/Double(errs.count)
                 let maxErr = errs.max() ?? 0
                 let meanComb = schemeRows.map(\.combResidualDb).reduce(0, +)/Double(schemeRows.count)
                 let ilds = schemeRows.map(\.measuredIldDb)
@@ -539,7 +562,7 @@ public enum SpatialCalibration {
                 panSummaries.append(SpatialPanningSchemeSummary(scheme: cand.scheme, topology: cand.topology,
                     baseAngleDeg: cand.baseAngle, meanAbsAzimuthErrorDeg: meanErr, maxAbsAzimuthErrorDeg: maxErr,
                     meanCombResidualDb: meanComb, ildMonotonic: mono,
-                    weightTableDescription: cand.label + "：目标方位扫描 [-0.8α, +0.8α]"))
+                    weightTableDescription: cand.label + "：目标方位扫描 [-0.8α, +0.8α]", matchedTargets: errs.count, totalTargets: targetCount))
             }
         }
 
@@ -571,7 +594,8 @@ public enum SpatialCalibration {
                 }
                 var s = cleanSettings(layout: .adaptive, backend: request.backend)
                 s.next.fiveDirections = true; s.sideAzimuthDeg = 30; s.next.ambient = .points; s.next.ambientAngle = 110; s.normalize()
-                // Measure each bus's HRTF impulse response ONCE and convolve linearly? Render 5 buses jointly
+                // Only compare targets resolved by both methods.
+                var pair: [(comb: Double, error: Double, iacc: Double)] = []
                 // (buses are independent signals here so single joint render equals linear sum of separate renders).
                 for (isParam, bufs) in [(false, runPanner(parametric: false)), (true, runPanner(parametric: true))] {
                     let front = bufs.map { b -> [Float] in
@@ -582,14 +606,14 @@ public enum SpatialCalibration {
                     let sumL = res.left, sumR = res.right
                     let comb = PostHRTFProxies.analyze(left: sumL, right: sumR, sampleRate: rate).combResidualDb
                     let ild = SpatialSignalDSP.ildDb(sumL, sumR)
-                    let eq = equivalentAzimuth(fromIld: ild, basis: basis)
+                    guard let eq = equivalentAzimuth(fromIld: ild, basis: basis) else { continue }
                     let earlyEnd = min(n, 8192)
                     let iacc = SpatialSignalDSP.iacc(Array(sumL[0..<earlyEnd]), Array(sumR[0..<earlyEnd]), maxLagSeconds: 0.001, sampleRate: rate)
-                    if isParam {
-                        paraComb.append(comb); paraErr.append(eq.map { abs($0 - targetAz) } ?? 45); paraIacc.append(iacc)
-                    } else {
-                        legacyComb.append(comb); legacyErr.append(eq.map { abs($0 - targetAz) } ?? 45); legacyIacc.append(iacc)
-                    }
+                    pair.append((comb, abs(eq - targetAz), iacc))
+                }
+                if pair.count == 2 {
+                    legacyComb.append(pair[0].comb); legacyErr.append(pair[0].error); legacyIacc.append(pair[0].iacc)
+                    paraComb.append(pair[1].comb); paraErr.append(pair[1].error); paraIacc.append(pair[1].iacc)
                 }
             }
             if !legacyComb.isEmpty, !paraComb.isEmpty {
@@ -655,7 +679,9 @@ public enum SpatialCalibration {
                 let cfg = SpatialPrepConfig(settings: cfgSettings)
                 if let pcm = makeStereo(lF, rF, rate: rate, length: decoLength),
                    let mapper = SpatialScene.Mapper(pcm, config: cfg) {
-                    _ = mapper.fill(0..<decoLength, cancelled: { false })
+                    guard mapper.fill(0..<decoLength, cancelled: { false }) else {
+                        failures += 1; notes.append("四向扩散信号生成失败"); continue
+                    }
                     let routedArrays: [[Float]] = mapper.buffers.map { b in
                         guard let ptr = b.floatChannelData?[0] else { return [Float](repeating: 0, count: decoLength) }
                         return Array(UnsafeBufferPointer(start: ptr, count: decoLength))
@@ -669,7 +695,11 @@ public enum SpatialCalibration {
                     }
                 }
             }
-            _ = sBed // silence unused warning if path skipped
+            let measured = decoRows.filter { $0.targetGammaIn == gammaIn }
+            if measured.filter({ $0.route.hasPrefix("diffuse4") }).count != 2 {
+                notes.append("四向扩散路径不完整，输入相关系数 " + String(gammaIn))
+                if failures == 0 { failures += 1 }
+            }
         }
 
         // 4. Distance / externalization grid and 3 recommended presets.
@@ -693,9 +723,12 @@ public enum SpatialCalibration {
                 }
             }
         }
+        // Capture the full 640 ms energy window at every supported sample rate.
+        let roomFrames = ((start + Int(0.75*rate) + 2047)/2048)*2048
         for spec in specs {
             autoreleasepool {
                 var s = cleanSettings(layout: .adaptive, backend: request.backend)
+                let frames = roomFrames
                 s.sideAzimuthDeg = 30
                 s.speakerRadiusMeters = 1.2*spec.distFactor
                 s.distanceReferenceMeters = spec.refDist
@@ -713,7 +746,9 @@ public enum SpatialCalibration {
                 guard let res = attempt("externalization \(spec.label)", { try render(front: [fl, fr], settings: s, frames: frames, rate: rate) }) else { return }
                 let l = res.left, r = res.right
                 let winPeak = (start..<min(frames, start + 16_384)).map { max(abs(l[$0]), abs(r[$0])) }.max() ?? 0
-                guard winPeak > 1e-6 else { return }
+                guard winPeak > 1e-6 else {
+                    failures += 1; notes.append("房间响应过低 " + spec.label); return
+                }
                 var onset = start
                 for i in start..<min(frames, start + 4_096) where max(abs(l[i]), abs(r[i])) >= winPeak*0.1 { onset = i; break }
                 func energyBetween(_ aMs: Double, _ bMs: Double) -> Double {
@@ -724,7 +759,10 @@ public enum SpatialCalibration {
                     return sL
                 }
                 let eDir = energyBetween(-0.5, 5), eEarly = energyBetween(5, 80), eLate = energyBetween(80, 640)
-                let drr = 10*log10(max(1e-24, eDir)/max(1e-24, eLate))
+                guard eDir > 1e-20, eLate > 1e-20 else {
+                    failures += 1; notes.append("缺少可测直达或晚场能量 " + spec.label); return
+                }
+                let drr = 10*log10(eDir/(eEarly + eLate))
                 let earlyLate = 10*log10(max(1e-24, eEarly)/max(1e-24, eLate))
                 let c80 = 10*log10(max(1e-24, eDir + eEarly)/max(1e-24, eLate))
                 // Schroeder backward energy integration for RT60 fit on [-5, -25] dB.
@@ -779,18 +817,19 @@ public enum SpatialCalibration {
         // actual achievable externalization range of the Apple graph.
         struct ProfileTarget { let name: String; let drr: Double; let c80: Double; let lateIacc: Double; let rt: Double }
         let sortedDRR = extPoints.map(\.drrDb).sorted()
-        func quantile(_ q: Double) -> Double {
-            guard !sortedDRR.isEmpty else { return 10 }
-            let pos = q*Double(sortedDRR.count - 1)
+        let sortedC80 = extPoints.map(\.c80Db).sorted()
+        func quantile(_ q: Double, _ values: [Double]) -> Double {
+            guard !values.isEmpty else { return 10 }
+            let pos = q*Double(values.count - 1)
             let i = Int(pos.rounded(.down))
-            return sortedDRR[min(sortedDRR.count - 1, i)]
+            return values[i] + (pos - Double(i)) * (values[min(i+1,values.count-1)] - values[i])
         }
         let profiles: [ProfileTarget]
         if sortedDRR.count >= 6 {
             profiles = [
-                ProfileTarget(name: "近场监听（高直达声、低晚场扩散）", drr: quantile(0.85), c80: quantile(0.85), lateIacc: 0.2, rt: 0.4),
-                ProfileTarget(name: "自然外化（中等 DRR 与自然厅堂衰减）", drr: quantile(0.5), c80: quantile(0.5), lateIacc: 0.4, rt: 0.9),
-                ProfileTarget(name: "远景厅堂（深远湿声与长混响）", drr: quantile(0.15), c80: quantile(0.15), lateIacc: 0.6, rt: 2.2)
+                ProfileTarget(name: "近场监听（高直达声、低晚场扩散）", drr: quantile(0.85, sortedDRR), c80: quantile(0.85, sortedC80), lateIacc: 0.2, rt: 0.4),
+                ProfileTarget(name: "自然外化（中等 DRR 与自然厅堂衰减）", drr: quantile(0.5, sortedDRR), c80: quantile(0.5, sortedC80), lateIacc: 0.4, rt: 0.9),
+                ProfileTarget(name: "远景厅堂（深远湿声与长混响）", drr: quantile(0.15, sortedDRR), c80: quantile(0.15, sortedC80), lateIacc: 0.6, rt: 2.2)
             ]
         } else {
             profiles = [
@@ -816,12 +855,12 @@ public enum SpatialCalibration {
                 recommended.append(row)
             }
         }
-        notes.append("外部化指标：DRR = 直达 0–5 ms 能量 / 晚场 >80 ms 能量；C80 以 80 ms 分界近似；RT60 由 Schroeder 后向积分 [-5,-25] dB 区间线性拟合，区间不足时返回空值。")
-        if pannerComparison == nil { notes.append("当前为 quick 模式，未执行完整 FrontPanner 5 路逐总线对比。") }
+        notes.append("外部化指标：DRR 为窗口估计，首达前 0.5 至后 5 ms 能量 / 5–640 ms 能量；C80 以 80 ms 分界近似；RT60 由 Schroeder 后向积分 [-5,-25] dB 区间线性拟合，区间不足时返回空值。")
+        if request.quick { notes.append("当前为 quick 模式，未执行完整 FrontPanner 5 路逐总线对比。") }
 
         return SpatialCalibrationReport(
-            available: true, unavailableReason: nil, osBuild: build,
-            osVersion: ProcessInfo.processInfo.operatingSystemVersionString, architecture: "arm64",
+            quick: request.quick, failedRenders: failures, available: true, unavailableReason: nil, osBuild: build,
+            osVersion: ProcessInfo.processInfo.operatingSystemVersionString, architecture: SpatialCalibrationReport.hostArchitecture,
             backendRaw: request.backend.rawValue, sampleRate: rate, contextFingerprint: fp, createdAt: stamp,
             directionBasis: basis, panningRows: panRows, panningSummaries: panSummaries,
             frontPannerComparison: pannerComparison, decorrelation: decoRows,
@@ -838,13 +877,17 @@ public enum SpatialCalibration {
                                                blockFrames: Int = 480) throws -> (timesSeconds: [Double], ildDb: [Double], itdUs: [Double], ildRmseDb: Double) {
         guard AppleCapabilities.spatialMixer else { throw SpatialBasisProbeError.unavailable }
         let rate = sampleRate
-        let frames = max(blockFrames, Int(durationSeconds*rate/Double(blockFrames).rounded())*blockFrames)
+        guard (1...2048).contains(blockFrames), (8000...192000).contains(rate),
+              durationSeconds > 0, durationSeconds <= 60, abs(azimuthDeg) <= 90 else {
+            throw SpatialBasisProbeError.invalidParameter("head motion grid")
+        }
+        let frames = max(blockFrames, Int(durationSeconds*rate/Double(blockFrames))*blockFrames)
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: false),
               let monoFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false) else {
             throw SpatialBasisProbeError.render("format")
         }
         var s = cleanSettings(layout: .directStereo, backend: .hrtfHQ)
-        s.sideAzimuthDeg = max(1, abs(azimuthDeg)); s.normalize()
+        s.sideAzimuthDeg = abs(azimuthDeg); s.normalize()
         let engine = AVAudioEngine()
         let renderer = SpatialRenderer(engine: engine)
         defer { renderer.stop(); engine.stop(); renderer.disconnect() }
@@ -867,19 +910,29 @@ public enum SpatialCalibration {
             throw SpatialBasisProbeError.render("out")
         }
         var times: [Double] = [], ilds: [Double] = [], itds: [Double] = []
+        // Scoped to one trajectory, rate and renderer. Keep fractional angles.
+        var controls: [Double: Double] = [:]
         var sqErr = 0.0
         let totalBlocks = frames/blockFrames
         for b in 0..<totalBlocks {
             let tMid = Double(b*blockFrames + blockFrames/2)/rate
             let yaw = yawTrajectory(tMid)
+            let relAz = azimuthDeg - yaw
+            guard abs(yaw) <= 180, abs(relAz) <= 90 else {
+                throw SpatialBasisProbeError.invalidParameter("trajectory outside front reference")
+            }
             renderer.setManualListener(yawDegrees: yaw)
             guard try engine.renderOffline(AVAudioFrameCount(blockFrames), to: out) == .success, let d = out.floatChannelData else {
                 throw SpatialBasisProbeError.render("offline step")
             }
             let ol = (0..<Int(out.frameLength)).map { Double(d[0][$0]) }, or = (0..<Int(out.frameLength)).map { Double(d[1][$0]) }
             // Reference ILD is measured from static renders at the relative azimuth (never approximated).
-            let relAz = azimuthDeg - yaw
-            let expectedIld = try measuredStaticIld(relativeAzimuth: relAz, sampleRate: rate)
+            let expectedIld: Double
+            if let value = controls[relAz] { expectedIld = value }
+            else {
+                expectedIld = try measuredStaticIld(relativeAzimuth: relAz, sampleRate: rate)
+                controls[relAz] = expectedIld
+            }
             let ild = SpatialSignalDSP.ildDb(ol, or)
             times.append(tMid); ilds.append(ild); itds.append(SpatialSignalDSP.itdMicroseconds(ol, or, sampleRate: rate) ?? 0)
             sqErr += (ild - expectedIld)*(ild - expectedIld)
@@ -887,21 +940,16 @@ public enum SpatialCalibration {
         return (times, ilds, itds, sqrt(sqErr/Double(max(1, totalBlocks))))
     }
 
-    private static var staticIldCache: [Int: Double] = [:]
-
     private static func measuredStaticIld(relativeAzimuth: Double, sampleRate: Double) throws -> Double {
-        let key = Int(relativeAzimuth.rounded())
-        if let cached = staticIldCache[key] { return cached }
-        let az = max(-80, min(80, Double(key)))
+        let az = relativeAzimuth
         let frames = 16_384, start = 4_096
         var s = cleanSettings(layout: .directStereo, backend: .hrtfHQ)
-        s.sideAzimuthDeg = max(1, abs(az)); s.normalize()
+        s.sideAzimuthDeg = abs(az); s.normalize()
         var l = [Float](repeating: 0, count: frames), r = l
         if az < 0 { l[start] = 0.25 } else { r[start] = 0.25 }
         let res = try render(front: [l, r], settings: s, frames: frames, rate: sampleRate)
         let wEnd = min(frames, start + Int(0.05*sampleRate))
         let ild = SpatialSignalDSP.ildDb(Array(res.left[start..<wEnd]), Array(res.right[start..<wEnd]))
-        staticIldCache[key] = ild
         return ild
     }
 }

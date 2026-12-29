@@ -20,6 +20,7 @@ private func basisContextFingerprint(for request: SpatialBasisRequest, base: Spa
 
 @MainActor
 func checkSpatialBasisProbe() async throws {
+    try checkProbeAnalysis()
     // 1. Pure parameter and backend boundaries.
     try expectBasisRejected(SpatialBasisRequest(backend: .phase, azimuthDeg: 30), label: "PHASE backend")
     try expectBasisRejected(SpatialBasisRequest(backend: .hrtfHQ, sampleRate: .nan, azimuthDeg: 30), label: "NaN rate")
@@ -214,4 +215,91 @@ func checkSpatialBasisProbe() async throws {
                    "JacketAnalyzer subprocess disagreed with in-process Apple HRTF probe")
     }
     print("PASS Spatial basis probe: Apple HRTF/Auto live basis, yaw equivariance, repeatability and isolated worker")
+}
+
+private func checkProbeAnalysis() throws {
+    let build = "fixture"
+    var keys = Set<String>()
+    for rate in SpatialProbePlan.rates {
+        var left = [Double](repeating: 0, count: 16384), right = left
+        left[8192] = 0.25
+        right[8201] = 0.125
+        let result = try require(ProbeSpectrum.measure(left,right,rate:rate,impulse:0.25),"probe response")
+        try expect(result.centersHz.count == 37 && result.bandIldDb.count == 4, "response band counts")
+        try expect(result.leftDb.allSatisfy { abs($0) < 1e-7 } &&
+                   result.rightDb.allSatisfy { abs($0+6.020599913) < 1e-6 } &&
+                   result.bandIldDb.allSatisfy { abs($0-6.020599913) < 1e-6 }, "delay contaminated magnitude")
+        try expect(abs(result.gainDb - 10*log10(1.25)) < 1e-7, "impulse gain normalization")
+        try expect(abs((result.thresholdITDUs ?? 0) - 9e6/rate) < 1e-7, "ITD sign or scaling")
+        let mirror = try require(ProbeSpectrum.measure(right,left,rate:rate,impulse:0.25),"mirrored probe")
+        try expect(mirror.leftDb == result.rightDb && mirror.rightDb == result.leftDb &&
+                   mirror.thresholdITDUs == -(result.thresholdITDUs ?? 0), "ear swap")
+        try expect(result.trebleDip(left: true) == nil && result.trebleDip(left:false) == nil,"false notch")
+        let json = try JSONEncoder().encode(result)
+        let restored = try JSONDecoder().decode(ProbeSpectrum.self, from:json)
+        try expect(restored == result,"spectrum JSON")
+        let request = SpatialBasisRequest(sampleRate: rate, azimuthDeg: 0)
+        let context = SpatialBasisProbe.makeContext(for:request, settings:try SpatialBasisProbe.makeSettings(for:request),
+                                                    placedAzimuthDeg:0, osBuild:build)
+        func object<T: Encodable>(_ value: T) throws -> Any {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        }
+        var row: [String:Any] = ["request":try object(request), "context":try object(context), "graphEvidence":"fixture",
+                              "frontNodeCount":2, "ambientPointNodeCount":0, "mirrorPathCount":0, "latePointNodeCount":0,
+                              "peakAbs":0.25, "peakDbFS":-12.04, "truePeakDbTP":-12.04, "nonSilent":true,
+                              "ildDb":6.0206, "iacc":1, "spectrum":try object(result)]
+        func sweep(_ rows: [[String:Any]]) throws -> Data {
+            try JSONSerialization.data(withJSONObject:["schemaVersion":2, "spatialMixerAvailable":true,
+                "osBuild":build, "osVersion":build, "samples":rows, "errors":[]])
+        }
+        let imported = try SpatialBasisScanReport.readSweep(sweep([row]))
+        try expect(imported.samples.first?.spectrum == result,"valid probe scan rejected")
+        let duplicate = try sweep([row,row])
+        var broken = try object(result) as! [String:Any]
+        broken["rightDb"] = [0]
+        row["spectrum"] = broken
+        for invalid in [duplicate,try sweep([row]),Data(count:2_097_153)] {
+            let decoded = try? SpatialBasisScanReport.readSweep(invalid)
+            try expect(decoded == nil,"invalid scan accepted")
+        }
+        for backend in [SpatialBackend.hrtfHQ, .automatic] {
+            for quick in [true,false] {
+                keys.insert(SpatialCalibrationReport.contextKey(backend:backend,sampleRate:rate,osBuild:build,quick:quick))
+                var settings = SpatialSettings.adaptiveReference
+                settings.sideAzimuthDeg = 27.5
+                let plan = SpatialProbePlan.sweep(base:settings,backend:backend,rate:rate,quick:quick,yaw:30)
+                let controls = SpatialProbePlan.yawControls(for: plan.requests[0])
+                try expect(controls.map(\.azimuthDeg) == [-60,-30,0] &&
+                           controls.allSatisfy { $0.yawDeg == 0 && $0.backend == backend && $0.sampleRate == rate } &&
+                           SpatialProbePlan.yawControls(for: controls[0]).isEmpty,"incorrect yaw controls")
+                let angles = plan.requests.map(\.azimuthDeg)
+                try expect(Set(angles).count == angles.count && angles == angles.reversed().map { -$0 }
+                           && angles.contains(0) && angles.contains(27.5) && angles.contains(-135), "incomplete/split scan")
+                for request in plan.requests {
+                    try request.validate()
+                    let s = try SpatialBasisProbe.makeSettings(for: request, base:settings)
+                    try expect(request.yawDeg == 30 && s.effectiveBackend == backend && !s.effectiveRoomEnabled,"probe isolation")
+                    if request.azimuthDeg == 0 { try expect(s.frontAngle == 0,"center not at zero") }
+                }
+            }
+        }
+    }
+    try expect(keys.count == 16 && SpatialCalibrationReport.linkedSDK > 0, "calibration key collision or SDK missing")
+    try expect(ProbeSpectrum.measure([Double](repeating:0,count:100),[Double](repeating:0,count:100),rate:48000,impulse:0.25) == nil, "silent input")
+    try expect(SpatialProbePlan.three(target:0,alpha:45) == [0,0,1] &&
+               SpatialProbePlan.three(target:-45,alpha:45) == [1,0,0] &&
+               SpatialProbePlan.three(target:45,alpha:45) == [0,1,0], "three point routing")
+    for a in [30.0,45,60] {
+        for az in stride(from:0.0,through:a,by:1) {
+            let p = SpatialProbePlan.pair(tangent:true,target:az,alpha:a)
+            let m = SpatialProbePlan.pair(tangent:true,target:-az,alpha:a)
+            try expect(abs(p[0]-m[1]) < 1e-12 && abs(p[0]+p[1]-1) < 1e-12 && p[0] <= p[1],"tangent weights")
+        }
+    }
+    let curve: [(Double,Double)] = [(-30,10),(0,0),(30,-10),(135,0)]
+    try expect(SpatialProbePlan.inverseFrontILD(5,points:curve) == -15 &&
+               SpatialProbePlan.inverseFrontILD(0,points:curve) == 0 &&
+               SpatialProbePlan.inverseFrontILD(12,points:curve) == nil &&
+               SpatialProbePlan.inverseFrontILD(-5,points:curve+[(60,0)]) == nil, "ambiguous ILD inverse")
+    print("PASS Spatial probe: validated scan import, yaw controls, ear-swap, four rates, 37 frequency points, 6.0206 dB ILD, 9-sample ITD, 16 cache keys, panning and inverse ambiguity")
 }

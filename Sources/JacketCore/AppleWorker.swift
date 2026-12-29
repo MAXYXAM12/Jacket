@@ -4,7 +4,7 @@ import Foundation
 /// analysis on the player process. Failed or cancelled jobs own no audio nodes.
 public enum AppleWorker {
     private enum Failure: Error { case missing, failed(Int32), timeout }
-    private static func run(_ args: [String]) async throws -> Data {
+    private static func run(_ args: [String], timeout: Double = 120) async throws -> Data {
         guard let base = Bundle.main.executableURL?.deletingLastPathComponent() else { throw Failure.missing }
         let binary = base.appendingPathComponent("JacketAnalyzer")
         guard FileManager.default.isExecutableFile(atPath:binary.path) else { throw Failure.missing }
@@ -23,7 +23,7 @@ public enum AppleWorker {
         do {
             while p.isRunning {
                 try await Task.sleep(nanoseconds:100_000_000)
-                if ProcessInfo.processInfo.systemUptime-start > 120 { throw Failure.timeout }
+                if ProcessInfo.processInfo.systemUptime-start > timeout { throw Failure.timeout }
             }
         } catch {
             if p.isRunning { p.terminate() }
@@ -106,7 +106,7 @@ public enum AppleWorker {
     /// manual rendering only, never touches output device or playback state).
     public static func spatialCalibration(_ job: SpatialCalibrationJob) async throws -> SpatialCalibrationReport {
         let payload = try JSONEncoder().encode(job).base64EncodedString()
-        let data = try await run(["spatial-calibration", payload])
+        let data = try await run(["spatial-calibration", payload], timeout: job.request.quick ? 180 : 600)
         return try JSONDecoder().decode(SpatialCalibrationReport.self, from: data)
     }
 

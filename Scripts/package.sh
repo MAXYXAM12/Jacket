@@ -53,11 +53,24 @@ name="Jacket"
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :JacketLocalExperiment' Resources/Info.plist 2>/dev/null || true)" == true ]]; then
     name="Jacket ${version} Lab"
 fi
+if [[ "${JACKET_PROBE_LAB:-0}" == 1 ]]; then
+    name="Jacket Probe Lab"
+    version="0.16.4-Probe-Lab"
+fi
 app="$stage/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/Jacket" "$bin/JacketAnalyzer" "$contents/MacOS/"
 cp Resources/Info.plist "$contents/"
+if [[ "${JACKET_PROBE_LAB:-0}" == 1 ]]; then
+    plist="$contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string app.jacket.audio.probelab "$plist"
+    plutil -replace CFBundleName -string "$name" "$plist"
+    plutil -replace CFBundleDisplayName -string "$name" "$plist"
+    plutil -replace CFBundleShortVersionString -string 0.16.4 "$plist"
+    plutil -replace CFBundleVersion -string 81 "$plist"
+    plutil -replace JacketLocalExperiment -bool true "$plist"
+fi
 cp Resources/AppIcon.icns THIRD_PARTY_NOTICES.md Docs/Listening.md "$contents/Resources/"
 cp LICENSE "$contents/Resources/LICENSE.txt"
 cp NOTICE "$contents/Resources/NOTICE.txt"

@@ -20,8 +20,7 @@ struct SpatialSettingsView: View {
     @ViewState private var measurements = ""
     @ViewState private var audit: SpatialAudit?
     @ViewState private var confirmReset = false
-    @ViewState private var calibrating = false
-    @ViewState private var calibrationReport: SpatialCalibrationReport?
+    @StateObject private var probeSession = SpatialProbeSession()
 
     private enum ListeningPose: String, CaseIterable, Identifiable {
         case fixed, tracking, manual
@@ -149,7 +148,9 @@ struct SpatialSettingsView: View {
                 case .room: roomSection
                 case .renderer: engineSection
                 case .pose: trackingSection
-                case .diagnostics: diagnosticsSection
+                case .diagnostics:
+                    SpatialProbeView(session: probeSession, settings: draft, apply: applyExternalizationDraft)
+                    diagnosticsSection
                 }
             }
             .id(panel)
@@ -500,98 +501,16 @@ struct SpatialSettingsView: View {
                     Text(measurements).font(.system(size:10,design:.monospaced)).textSelection(.enabled)
                 }.frame(height:140)
             }
-            calibrationSection
         } header: { Label("测量与诊断",systemImage:"chart.xyaxis.line") }
         footer: { if draft.canUsePhase && !draft.usesPhase { Text("在「房间 → 分频镜像」中可按声源测量 ETC 和分频带 IACC。") } }
     }
 
-    @ViewBuilder private var calibrationSection: some View {
-        Divider()
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Button("全量 Apple HRTF 空间基标定（子进程离线渲染）") {
-                    runSpatialCalibration()
-                }.disabled(calibrating || !AppleCapabilities.spatialMixer)
-                if calibrating {
-                    ProgressView().controlSize(.small)
-                    Text("正在子进程渲染方向基、声像律、去相关与外部化网格…").font(.caption).foregroundStyle(.secondary)
-                }
-                if calibrationReport != nil {
-                    Button("导出标定 JSON…") { exportCalibrationJSON() }
-                }
-            }
-            Text("以 HRTF HQ 通用曲线离线渲染，不占用声卡、不弹头追权限。完成后自动缓存；结果只在你点击下面按钮时才写入设置草稿。")
-                .font(.caption).foregroundStyle(.secondary)
-            if let report = calibrationReport {
-                if !report.available {
-                    Text(report.unavailableReason ?? "当前系统不可用").font(.caption).foregroundStyle(JacketTheme.accentWarm)
-                } else {
-                    Text("macOS \(report.osBuild) · \(Int(report.sampleRate)) Hz · 方向基 \(report.directionBasis.count) 点 · 去相关 \(report.decorrelation.count) 行 · 外部化网格 \(report.externalizationPoints.count) 点")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let zero = report.directionBasis.first(where: { abs($0.azimuthDeg) < 0.01 }),
-                       let left30 = report.directionBasis.first(where: { abs($0.azimuthDeg + 30) < 0.01 }),
-                       let right30 = report.directionBasis.first(where: { abs($0.azimuthDeg - 30) < 0.01 }) {
-                        Text(String(format: "方向基抽检：0° ILD %.2f dB，−30° ILD %.2f dB / ITD %@，+30° ILD %.2f dB",
-                                    zero.ildDb, left30.ildDb,
-                                    left30.itdCrossCorrelationUs.map { String(format: "%.0f µs", $0) } ?? "—", right30.ildDb))
-                            .font(.caption).textSelection(.enabled)
-                    }
-                    if let pc = report.frontPannerComparison {
-                        Text(String(format: "FrontPanner 对比：梳状残差 旧 %.2f / 参数化 %.2f dB；等效方位误差 旧 %.1f° / 参数化 %.1f°",
-                                    pc.legacyMeanCombDb, pc.parametricMeanCombDb,
-                                    pc.legacyMeanAbsErrorDeg, pc.parametricMeanAbsErrorDeg))
-                            .font(.caption).textSelection(.enabled)
-                    }
-                    if let best = report.panningSummaries.sorted(by: { $0.meanAbsAzimuthErrorDeg < $1.meanAbsAzimuthErrorDeg }).first {
-                        Text("方向误差最小声像方案：\(best.weightTableDescription)（平均误差 \(String(format: "%.1f", best.meanAbsAzimuthErrorDeg))°，梳状残差 \(String(format: "%.2f", best.meanCombResidualDb)) dB）")
-                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    ForEach(Array(report.recommendedExternalization.enumerated()), id: \.offset) { _, row in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.presetLabel).font(.caption).fontWeight(.medium)
-                                Text(String(format: "DRR %.1f dB · C80 %.1f dB · RT60 %@ · 晚场 IACC %.2f · 混响 %@ / %.0f dB · 发送 %.2f",
-                                            row.drrDb, row.c80Db,
-                                            row.rt60Seconds.map { String(format: "%.2f s", $0) } ?? "未测得",
-                                            row.lateIaccMid, row.reverbPresetRaw, row.reverbLevelDb, row.sideReverbSend))
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("写入草稿") { applyExternalizationDraft(row) }
-                                .font(.caption)
-                        }
-                    }
-                    if let msg = actionMessage {
-                        Text(msg).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-    }
-
-    private func runSpatialCalibration() {
-        calibrating = true
-        let store = SpatialCalibrationStore()
-        let fingerprint = SpatialCalibrationReport.contextKey(backend: .hrtfHQ, sampleRate: 48_000, osBuild: SpatialBasisProbe.currentOSBuild)
-        if let cached = store.load(fingerprint: fingerprint), cached.available {
-            calibrationReport = cached
-            calibrating = false
-            actionMessage = "已载入本机缓存的全量标定结果。"
-            return
-        }
-        Task {
-            do {
-                let report = try await AppleWorker.spatialCalibration(SpatialCalibrationJob(request: SpatialCalibrationRequest(backend: .hrtfHQ, sampleRate: 48_000)))
-                if report.available { try? store.save(report) }
-                await MainActor.run { calibrationReport = report; calibrating = false }
-            } catch {
-                await MainActor.run { calibrating = false; actionMessage = "标定子进程未完成：\(error.localizedDescription)" }
-            }
-        }
-    }
-
     private func applyExternalizationDraft(_ row: SpatialExternalizationPoint) {
         edit { s in
+            s.sideAzimuthDeg = 30
+            s.layoutAzimuths.set(30, for: s.layout)
+            s.sideDistanceFactor = 1
+            s.sideElevationMeters = 0
             s.speakerRadiusMeters = 1.2 * row.distanceFactor
             s.distanceReferenceMeters = row.referenceDistanceMeters
             s.distanceRolloffFactor = row.rolloffFactor
@@ -603,22 +522,7 @@ struct SpatialSettingsView: View {
             s.sideReverbBlend = row.sideReverbSend
             s.centerReverbBlend = row.sideReverbSend
         }
-        actionMessage = "已将「\(row.presetLabel)」的距离与 Apple 混响参数写入草稿，确认后请点击「应用」生效（不自动启用 P/A 或改变模型版本）。"
-    }
-
-    private func exportCalibrationJSON() {
-        guard let report = calibrationReport else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "Jacket-Apple-HRTF-标定.json"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try enc.encode(report).write(to: url, options: .atomic)
-            actionMessage = "标定 JSON 已导出。"
-        } catch {
-            actionMessage = "导出失败：\(error.localizedDescription)"
-        }
+        probeSession.status = "已将「\(row.presetLabel)」写入草稿，请确认后应用。"
     }
 
     private var limiterControls: some View {

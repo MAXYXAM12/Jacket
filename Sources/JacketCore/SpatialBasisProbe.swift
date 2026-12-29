@@ -115,6 +115,7 @@ public struct SpatialBasisSample: Codable, Equatable, Sendable {
     public var onsetMilliseconds: Double?
     /// Energy in the 5 ms onset window vs the following 40 ms, in dB.
     public var directToTailRatioDb: Double?
+    public var spectrum: ProbeSpectrum? = nil
 }
 
 public struct SpatialBasisFailure: Codable, Equatable, Sendable {
@@ -123,13 +124,15 @@ public struct SpatialBasisFailure: Codable, Equatable, Sendable {
 }
 
 public struct SpatialBasisScanReport: Codable, Equatable, Sendable {
-    public var schemaVersion = 1
+    public var schemaVersion = 2
     public var spatialMixerAvailable: Bool
     public var unavailableReason: String?
     public var osVersion: String
     public var osBuild: String
     public var samples: [SpatialBasisSample]
     public var errors: [SpatialBasisFailure]
+    public var yawControls: [SpatialBasisSample]? = nil
+    public var yawControlErrors: [SpatialBasisFailure]? = nil
 }
 
 public enum SpatialBasisProbeError: Error, Equatable, CustomStringConvertible {
@@ -364,7 +367,8 @@ public enum SpatialBasisProbe {
             nonSilent: peak > 1e-6,
             itdMicroseconds: metrics.itdSeconds.map { $0 * 1e6 },
             ildDb: metrics.ildDb, iacc: metrics.iacc,
-            onsetMilliseconds: onsetMs, directToTailRatioDb: directTailDb
+            onsetMilliseconds: onsetMs, directToTailRatioDb: directTailDb,
+            spectrum: ProbeSpectrum.measure(l, r, rate: rate, impulse: Double(impulse))
         )
     }
 
