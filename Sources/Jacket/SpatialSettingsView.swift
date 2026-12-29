@@ -20,7 +20,10 @@ struct SpatialSettingsView: View {
     @ViewState private var measurements = ""
     @ViewState private var audit: SpatialAudit?
     @ViewState private var confirmReset = false
-    @StateObject private var probeSession = SpatialProbeSession()
+    @Binding var page: String
+    @ObservedObject var probeSession: SpatialProbeSession
+    private var isProbe: Bool { page == "probe" }
+    @ViewState private var checkMessage: String?
 
     private enum ListeningPose: String, CaseIterable, Identifiable {
         case fixed, tracking, manual
@@ -36,26 +39,16 @@ struct SpatialSettingsView: View {
 
     private var customLabel: String? { player.customRendererLabel(for:draft) }
     private var dirty: Bool { draft != player.spatialSettings }
-    private enum Panel: String, Identifiable {
-        case overview = "概览", analysis = "P/A 分解", bands = "M/S 分频", scene = "声场", room = "房间", renderer = "渲染", pose = "头动", diagnostics = "测量"
-        var id: Self { self }
-    }
+    private typealias Panel = SpatialSettingsPanel
+    @Binding var requestedPanel: SpatialSettingsPanel?
+    @ViewState private var unavailablePanel: SpatialSettingsPanel?
     @ViewState private var panel: Panel = .overview
     @ViewState private var quickOriginals: [SpatialQuickControl: SpatialSettings] = [:]
     @ViewState private var showAlgorithm = false
-    @ViewState private var showPrimaryProtection = true
+    @ViewState private var showPrimaryProtection = false
     @ViewState private var showEnvAdvanced = false
     @ViewState private var showModelExperiments = false
-    private var panels: [Panel] {
-        guard draft.enabled else { return [.overview] }
-        var items = [Panel.overview]
-        if draft.layout == .adaptive { items.append(.analysis) }
-        if draft.layout == .msThree { items.append(.bands) }
-        if draft.layout.hasPointSources { items.append(.scene) }
-        if draft.layout.supportsRoom { items.append(.room) }
-        if draft.layout.usesHeadTracking { items += [.renderer,.pose,.diagnostics] }
-        return items
-    }
+    private var panels: [Panel] { Panel.visible(in:draft) }
     private var draftPlan: PlaybackPlan { startupPlan(for: draft) }
     private var appliedPlan: PlaybackPlan { startupPlan(for: player.spatialSettings) }
     private func startupPlan(for settings: SpatialSettings) -> PlaybackPlan {
@@ -109,57 +102,98 @@ struct SpatialSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment:.leading,spacing:10) {
-                HStack {
-                    Toggle("空间音频",isOn:binding(\.enabled)).toggleStyle(.switch)
-                    Spacer()
-                    if draft.enabled {
-                        Picker("方案",selection: Binding(get: { draft.layout }, set: { value in edit { $0.selectLayout(value) } })) {
-                            ForEach(activeModes) { mode in Text(mode.title).tag(mode) }
-                        }.labelsHidden().frame(maxWidth:230)
+            if isProbe {
+                Picker("测量任务", selection: $probeSession.tab) {
+                    ForEach(SpatialProbeTab.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
+                }.pickerStyle(.segmented).labelsHidden()
+                    .padding(.horizontal,20).padding(.vertical,12)
+                    .disabled(probeSession.running || measuring)
+            } else {
+                VStack(alignment:.leading,spacing:10) {
+                    HStack {
+                        Toggle("空间音频",isOn:binding(\.enabled)).toggleStyle(.switch)
+                        Spacer()
+                        if draft.enabled {
+                            Picker("方案",selection: Binding(get: { draft.layout }, set: { value in edit { $0.selectLayout(value) } })) {
+                                ForEach(activeModes) { mode in Text(mode.title).tag(mode) }
+                            }.labelsHidden().frame(maxWidth:230)
+                        }
+                    }
+                    if panels.count > 1 {
+                        Picker("空间设置",selection:$panel) {
+                            ForEach(panels) { item in Text(item.rawValue).tag(item) }
+                        }.labelsHidden().pickerStyle(.segmented)
                     }
                 }
-                if panels.count > 1 {
-                    Picker("空间设置",selection:$panel) {
-                        ForEach(panels) { item in Text(item.rawValue).tag(item) }
-                    }.labelsHidden().pickerStyle(.segmented)
-                }
+                .padding(.horizontal,20).padding(.vertical,12)
             }
-            .padding(.horizontal,20).padding(.vertical,12)
             Divider()
             Form {
-                switch panel {
-                case .overview:
-                    if draft.enabled {
-                        overviewSection
-                        if draft.layout.hasPointSources { quickSection }
+                if isProbe {
+                    if probeSession.tab == .audit {
+                        diagnosticsSection
+                    } else {
+                        SpatialProbeView(session:probeSession,settings:draft,apply:applyExternalizationDraft)
                     }
-                    if draft.enabled && draft.layout.usesCrossfeed { crossfeedSection }
-                    startupSection
-                    statusSection
-                    resetSection
-                case .analysis:
-                    analysisSection
-                case .scene:
-                    stageSection
-                    geometrySection
-                    if draft.layout == .adaptive { routingSection; sendSection }
-                case .bands: bandsSection
-                case .room: roomSection
-                case .renderer: engineSection
-                case .pose: trackingSection
-                case .diagnostics:
-                    SpatialProbeView(session: probeSession, settings: draft, apply: applyExternalizationDraft)
-                    diagnosticsSection
+                } else {
+                    switch panel {
+                    case .overview:
+                        if let target = unavailablePanel {
+                            Section {
+                                HStack {
+                                    let mode = target == .bands ? "M/S 三路" :
+                                        (target == .analysis || target == .ambient ? "自适应空间增强" : "虚拟双音箱等空间方案")
+                                    Text("查看「" + target.rawValue + "」请先开启空间音频，选择" + mode + "。")
+                                        .font(.callout)
+                                    Spacer()
+                                    Button("关闭提示") { unavailablePanel = nil }.controlSize(.small)
+                                }
+                            }
+                        }
+                        if draft.enabled {
+                            overviewSection
+                            if draft.layout.hasPointSources { quickSection }
+                        }
+                        if draft.enabled && draft.layout.usesCrossfeed { crossfeedSection }
+                        startupSection
+                        statusSection
+                        resetSection
+                    case .analysis:
+                        analysisSection
+                    case .scene:
+                        stageSection
+                        geometrySection
+                    case .ambient:
+                        sendSection
+                        if draft.hasPA { routingSection }
+                    case .bands: bandsSection
+                    case .room: roomSection
+                    case .renderer: engineSection
+                    case .pose: trackingSection
+                    }
                 }
             }
-            .id(panel)
+            .id(isProbe ? probeSession.tab.rawValue : panel.rawValue)
             .formStyle(.grouped)
             .onChange(of:panels) { _, choices in
-                if !choices.contains(panel) { panel = .overview }
+                if let target = unavailablePanel, choices.contains(target) {
+                    unavailablePanel = nil
+                    panel = target
+                } else if !choices.contains(panel) { panel = .overview }
             }
-            Divider()
-            actionBar
+            .onChange(of:requestedPanel) { _, target in
+                guard let target else { return }
+                unavailablePanel = panels.contains(target) ? nil : target
+                panel = panels.contains(target) ? target : .overview
+                requestedPanel = nil
+            }
+            .onChange(of:panel) { _, next in
+                if next != .overview { unavailablePanel = nil }
+            }
+            if !isProbe {
+                Divider()
+                actionBar
+            }
         }
         .frame(width: 640, height: snapshotHeight)
         .tint(JacketTheme.accent)
@@ -204,18 +238,6 @@ struct SpatialSettingsView: View {
         .background(.regularMaterial)
     }
 
-    private func setAnalysis(refine: Bool, understand: Bool) {
-        let before = draft
-        edit {
-            $0.next.refinement = refine ? .combined : .off
-            $0.next.understand = understand
-        }
-        var changes: [String] = []
-        if before.next.refinement != draft.next.refinement { changes.append("精修 → \(draft.next.refinement.label)") }
-        if before.next.understand != draft.next.understand { changes.append("乐器辅助 → \(understand ? "开" : "关")") }
-        actionMessage = changes.isEmpty ? "已使用这组精修设置，草稿参数未变化。" : "精修设置已更新：" + changes.joined(separator: "；") + "。点击「应用更改」生效。"
-    }
-
     private var overviewSection: some View {
         Section {
             Text(draft.layout.detail).font(.callout)
@@ -223,8 +245,8 @@ struct SpatialSettingsView: View {
                 SpatialStage(settings:draft,custom:customLabel)
             }
             if draft.layout.usesHeadTracking {
-                HStack(spacing:6) {
-                    ForEach(panels.filter { $0 != .overview && $0 != .diagnostics },id:\.self) { item in
+                LazyVGrid(columns: Array(repeating:GridItem(.flexible(),spacing:8),count:3), spacing:8) {
+                    ForEach(panels.filter { $0 != .overview },id:\.self) { item in
                         Button { panel = item } label: {
                             VStack(alignment:.leading,spacing:5) {
                                 Text(item.rawValue).font(.caption).foregroundStyle(.secondary)
@@ -428,11 +450,13 @@ struct SpatialSettingsView: View {
         } header: { Label("双耳渲染", systemImage:"waveform.circle") }
     }
 
-    private var diagnosticsSection: some View {
+    @ViewBuilder private var diagnosticsSection: some View {
         Section {
-            if draft.layout == .adaptive && draft.adaptiveAmbientBlend > 0 {
+            if draft.hasPA {
+                Text("当前草稿 · " + draft.activeAnalysisStages.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("分析 P/A 与房间发送") {
+                        checkMessage = nil
                         let snapshot = draft
                         measuring = true
                         Task {
@@ -440,7 +464,7 @@ struct SpatialSettingsView: View {
                             guard draft == snapshot else { measuring = false; audit = nil; return }
                             audit = report
                             measuring = false
-                            if report == nil { actionMessage = "分析未完成" }
+                            if report == nil { checkMessage = "分析未完成" }
                         }
                     }.disabled(measuring)
                     if let audit {
@@ -453,7 +477,7 @@ struct SpatialSettingsView: View {
                                     let encoder = JSONEncoder()
                                     encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
                                     try encoder.encode(audit).write(to:url,options:.atomic)
-                                } catch { actionMessage = error.localizedDescription }
+                                } catch { checkMessage = error.localizedDescription }
                             }
                         }
                     }
@@ -477,17 +501,23 @@ struct SpatialSettingsView: View {
                         }
                     }
                 }
+                if let checkMessage { Text(checkMessage).font(.caption).foregroundStyle(.orange) }
+            } else {
+                Text("分析主声与环境声发送需要自适应模式，并将环境声总发送量调至大于 0。")
+                Button("前往空间音频") { page = "advanced"; panel = draft.enabled && draft.layout == .adaptive ? .ambient : .overview }
             }
+        } header: { Label("双耳渲染前 · 草稿检查",systemImage:"waveform.path") }
+        Section {
             HStack {
-                Button("离线测量 Apple 双耳输出") {
+                Button("运行 Apple 标准脉冲测试") {
                     measuring = true
                     Task {
                         measurements = await AppleWorker.measure()
                         measuring = false
                     }
-                }.disabled(measuring)
+                }.disabled(measuring || !AppleCapabilities.spatialMixer)
                 if measuring { ProgressView().controlSize(.small) }
-                Text("固定脉冲 · 不播放声音").font(.caption).foregroundStyle(.secondary)
+                Text(AppleCapabilities.spatialMixer ? "固定参数 · 不播放声音" : "Spatial Mixer 不可用").font(.caption).foregroundStyle(.secondary)
                 if !measurements.isEmpty {
                     Spacer()
                     Button("复制结果") {
@@ -501,7 +531,7 @@ struct SpatialSettingsView: View {
                     Text(measurements).font(.system(size:10,design:.monospaced)).textSelection(.enabled)
                 }.frame(height:140)
             }
-        } header: { Label("测量与诊断",systemImage:"chart.xyaxis.line") }
+        } header: { Label("双耳渲染后 · 固定参考",systemImage:"chart.xyaxis.line") }
         footer: { if draft.canUsePhase && !draft.usesPhase { Text("在「房间 → 分频镜像」中可按声源测量 ETC 和分频带 IACC。") } }
     }
 
@@ -522,6 +552,8 @@ struct SpatialSettingsView: View {
             s.sideReverbBlend = row.sideReverbSend
             s.centerReverbBlend = row.sideReverbSend
         }
+        panel = draft.enabled ? .room : .overview
+        page = "advanced"
         probeSession.status = "已将「\(row.presetLabel)」写入草稿，请确认后应用。"
     }
 
@@ -588,9 +620,6 @@ struct SpatialSettingsView: View {
 
     private var routingSection: some View {
         Section {
-            if !draft.hasPA {
-                Text("需要在「P/A 分解」页启用非零总环境发送强度；已保存的声场偏好保留。").font(.caption).foregroundStyle(.secondary)
-            }
             Group {
                 Picker("环境形态",selection:binding(\.next.ambient)) {
                     ForEach(mainAmbientChoices,id:\.self) { item in Text(ambientChoiceTitle(item)).tag(item) }
@@ -654,7 +683,7 @@ struct SpatialSettingsView: View {
             if !sendStage && draft.effectiveModelVersion != SpatialModelVersion.legacy {
                 Text("实验模型仅支持分频发送级协方差。残余级偏好已保留。").font(.caption)
             }
-            Toggle("在分频环境发送级应用目标协方差（实验）",
+            Toggle("在分频发送时去相关（实验）",
                    isOn:binding(\.next.directionalSendCovarianceEnabled))
                 .disabled(!draft.canUseDirectionalSendCovariance)
             if !draft.canUseDirectionalSendCovariance {
@@ -696,31 +725,26 @@ struct SpatialSettingsView: View {
 
     private var sendSection: some View {
         Section {
-            Group {
-                let mid = draft.effectiveAmbientMidSend
-                let side = draft.effectiveAmbientSideSend
-                effectiveSendRow("Mid 有效发送（乐器辅助前）", "直接设置送往环境声道的比例，另一侧保持不变", effectiveMidSendBinding)
-                effectiveSendRow("Side 有效发送（乐器辅助前）", "未发送部分保留在前方主声", effectiveSideSendBinding)
-                VStack(alignment:.leading,spacing:6) {
-                    Text("乐器辅助前的有效发送").font(.caption).foregroundStyle(.secondary)
-                    ForEach(["Mid","Side"],id:\.self) { name in
-                        let amount = name == "Mid" ? mid : side
-                        HStack {
-                            Text(name).frame(width:36,alignment:.leading)
-                            ProgressView(value:amount).tint(name == "Mid" ? JacketTheme.accent : .teal)
-                            Text(amount,format:.percent.precision(.fractionLength(1))).monospacedDigit()
-                        }
-                    }
+            numberRow("总环境发送量","调至 0 会旁路 P/A。非零时同步缩放 Mid 和 Side。",\.adaptiveAmbientBlend)
+            Slider(value:binding(\.adaptiveAmbientBlend),in:0...1,step:0.01)
+            if draft.hasPA {
+                effectiveSendRow("Mid · 共同成分", "将估计环境声的左右共同成分送往环境声源", effectiveMidSendBinding)
+                effectiveSendRow("Side · 差异成分", "将左右差异成分送往环境声源，其余保留在前方", effectiveSideSendBinding)
+                if draft.effectiveAmbientMidSend == 0 && draft.effectiveAmbientSideSend == 0 {
+                    Label("两个发送量均为零。分解仍运行，当前没有环境声发送。",systemImage:"info.circle")
+                        .font(.caption).foregroundStyle(.orange)
                 }
+            } else {
+                Text("当前保留原始双声道。调高总量即可恢复分解和环境声源设置。").font(.callout)
             }
-            .disabled(!draft.hasPA)
-        } header: { Label("M/S 环境分配",systemImage:"arrow.triangle.branch") }
-        footer: { Text("滑块直接设置有效发送量（替代旧版“分解强度 × 发送比例”的嵌套滑块）；调低不会关闭 P/A 分解。总环境发送强度仍可在「P/A 分解」页等比缩放两侧。仅作用于估计的环境声，系数不表示整首歌的能量占比。") }
+        } header: { Label("环境声分配",systemImage:"arrow.triangle.branch") }
+        footer: { Text("Mid 和 Side 显示乐器辅助前的有效发送量。调整任一项会保留另一项，必要时总量会随之提高。两个数值只作用于估计的环境声。") }
     }
 
     private func stageValue(_ page:Panel) -> String {
         switch page {
-        case .analysis: return draft.effectivePAModelTitle
+        case .analysis: return draft.hasPA ? draft.effectivePAModelTitle : "旁路"
+        case .ambient: return draft.hasPA ? String(format:"M %.0f%% · S %.0f%%",draft.effectiveAmbientMidSend*100,draft.effectiveAmbientSideSend*100) : "关闭"
         case .scene: return draft.layout == .msThree ? "三路" : draft.frontLayout.rawValue
         case .room: return draft.roomLabel
         case .renderer: return customLabel ?? draft.effectiveBackend.rawValue
@@ -819,92 +843,111 @@ struct SpatialSettingsView: View {
         }
     }
 
-    private var analysisSection: some View {
+    @ViewBuilder private var analysisSection: some View {
         Section {
-                analysisModelPicker
-                if draft.primaryAmbientAlgorithm == .covarianceModel && draft.hasPA {
-                    HStack {
-                        Button("仅基础分解") { setAnalysis(refine:false,understand:false) }
-                        Button("NMF + WPE") { setAnalysis(refine:true,understand:false) }
-                        Button("NMF + WPE + 乐器") { setAnalysis(refine:true,understand:true) }
-                            .disabled(!AppleCapabilities.music)
-                    }.buttonStyle(.bordered)
-                    Text("快捷组合仅改变精修与乐器辅助，保留上方模型及环境发送量。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if let actionMessage {
-                    Text(actionMessage).font(.caption).foregroundStyle(JacketTheme.accentWarm)
-                }
-                numberRow("总环境发送强度","设为 0 时跳过 P/A，保留原立体声；非零值等比缩放两侧有效环境发送，不改变分解掩膜",\.adaptiveAmbientBlend)
-                Slider(value:binding(\.adaptiveAmbientBlend),in:0...1)
-                Text("本地文件配置 · " + draft.activeAnalysisStages.joined(separator: " · "))
+            analysisModelPicker
+            if draft.hasPA {
+                Text(draft.activeAnalysisStages.joined(separator:" · "))
                     .font(.caption).foregroundStyle(.secondary)
-                Text(player.liveInput.busy
-                    ? "实时输入沿用启动时的因果单窗分析。切换本地模型不会切换正在运行的实时算法。"
-                    : "实时输入使用因果单窗分析，跳过本地模型版本、离线精修与乐器辅助。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if draft.adaptiveAmbientBlend > 0 {
-                    if draft.primaryAmbientAlgorithm == .covarianceModel {
-                        if SpatialModelVersion.known.contains(draft.modelVersion), draft.modelVersion != draft.effectiveModelVersion {
-                            Text("当前保存了实验版本偏好，但实际生效版本为 \(SpatialModelVersion.title(draft.effectiveModelVersion))。")
-                                .font(.caption).foregroundStyle(JacketTheme.accentWarm)
-                        }
-                        DisclosureGroup("模型整合与连续性实验",isExpanded:$showModelExperiments) {
-                            Toggle("分块环境先验与精修初始化（实验）",isOn:experimentBinding(\.refineContinuity))
-                            if draft.experiments.refineContinuity {
-                                LabeledContent("分块环境先验权重",value:String(format:"%.2f",draft.experiments.crossWindowPriorBlend))
-                                    .font(.caption)
-                                Slider(value:experimentBinding(\.crossWindowPriorBlend),in:0...1,step:0.05)
-                            }
-                            Toggle("E7 状态空间子带先验平滑",isOn:experimentBinding(\.stateSpacePrior))
-                            Text("仅本地分解。v1 和 P2 平滑八个频带的相干度，APES 调节方向修正量。开启后需额外分析。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    DisclosureGroup("主声保护（低频 / 起音 / 中央）",isExpanded:$showPrimaryProtection) {
-                        Toggle("稳定中央声像", isOn: binding(\.stabilizeCenter))
-                        Text("仅在左右高度相关、接近居中时，减少环境分配带来的偏移。")
-                            .font(.caption).foregroundStyle(.secondary)
-                        if draft.primaryAmbientAlgorithm != .classic {
-                            numberRow("主声瞬态保留", "保护检测到的起音，减少鼓点和辅音被误分到环境床。", \.primaryTransientProtection, digits: 2)
-                            Slider(value: binding(\.primaryTransientProtection), in: 0...1)
-                            numberRow("分解低频环境保留", "将 80 Hz 以下部分估计残余保留在前方，至 220 Hz 平滑退出；不强制单声道（与 M/S 页低频单声道化不同）。", \.primaryBassProtection, digits: 2)
-                            Slider(value: binding(\.primaryBassProtection), in: 0...1)
-                        }
-                        if draft.primaryAmbientAlgorithm == .covarianceModel {
-                            if draft.effectiveModelVersion == SpatialModelVersion.legacy {
-                            Toggle("主声置信保护（实验）",isOn:binding(\.next.confidenceProtectionEnabled))
-                            Text("在约 120–800 Hz 优先保留稳定方向、中央、硬声像和起音；低置信时减少环境发送。")
-                                .font(.caption).foregroundStyle(.secondary)
-                            }
-                            if draft.effectiveModelVersion == SpatialModelVersion.legacy || draft.next.refinement != .off {
-                            numberRow("方向聚焦", String(format: "当前有效值 %.3f = 滑块 × (1 − 声像保真²)。0 关闭；声像保真为 1 时停用。", draft.directionalFocus * (1 - draft.primaryImagePreservation * draft.primaryImagePreservation)), \.directionalFocus, digits: 2)
-                                .disabled(draft.primaryImagePreservation >= 1)
-                            Slider(value: binding(\.directionalFocus), in: 0...1)
-                                .disabled(draft.primaryImagePreservation >= 1)
-                            }
-                        }
-                    }
-                    if draft.primaryAmbientAlgorithm == .covarianceModel {
-                        if draft.effectiveModelVersion == SpatialModelVersion.legacy {
+            } else {
+                Text("总环境发送量为 0，当前旁路分解。模型选择会保留。")
+                    .font(.callout).foregroundStyle(.orange)
+            }
+            Button { panel = .ambient } label: {
+                HStack {
+                    Text("环境声发送与扩散")
+                    Spacer()
+                    Text(stageValue(.ambient)).monospacedDigit().foregroundStyle(.secondary)
+                    Image(systemName:"chevron.right").font(.caption)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        } header: { Label("本地分解",systemImage:"waveform") }
+        footer: { Text(player.liveInput.busy
+            ? "外部输入正按启动时的设置处理。实时路径使用因果单窗分析，跳过本地精修与乐器辅助。"
+            : "外部输入使用因果单窗分析，跳过本地模型版本、精修与乐器辅助。") }
+        if draft.hasPA {
+            if draft.primaryAmbientAlgorithm == .covarianceModel {
+                Section {
+                    if draft.effectiveModelVersion == SpatialModelVersion.legacy {
                         Toggle("多分辨率分析",isOn:binding(\.next.multiResolution))
                         if draft.next.multiResolution {
                             Text("长窗估计低频方向，短窗跟踪高频瞬态。整曲和分块分析会增加计算量，实时输入仍使用因果单窗。")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        } else {
-                            Text("实验模型不使用经典模型的多分辨率和主声置信保护。方向聚焦仅在精修时生效。").font(.caption)
+                    } else {
+                        Text("实验模型不使用经典模型的多分辨率和主声置信保护。方向聚焦仅在精修时生效。").font(.caption)
+                    }
+                    Toggle("NMF / EM 空间精修", isOn: binding(\.next.nmfEnabled))
+                    Toggle("WPE 晚期能量抑制", isOn: binding(\.next.wpeEnabled))
+                    if draft.next.wpeEnabled {
+                        Toggle("保护持续音（实验）", isOn: binding(\.next.sustainProtectionEnabled))
+                            .help("降低 WPE 对稳定延音的抑制，部分混响也可能被保留。")
+                    }
+                    Text("NMF 优化主声分配，WPE 减少晚期能量。两者可独立启用。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } header: { Label("分析与精修",systemImage:"slider.horizontal.3") }
+            }
+            Section {
+                Toggle("使用 Apple Music Understanding",isOn:binding(\.next.understand))
+                    .disabled(!AppleCapabilities.music && !draft.next.understand)
+                if let reason = AppleCapabilities.musicUnavailableReason {
+                    Text(reason + (draft.next.understand ? "。已保存开启偏好，当前仅用 DSP。" : "。"))
+                        .font(.caption).foregroundStyle(JacketTheme.accentWarm)
+                } else if player.liveInput.busy || !draft.hasPA {
+                    Text("仅本地文件启用 P/A 时使用。实时输入与 P/A 旁路均跳过乐器辅助。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("可用。人声、鼓和贝斯的活动曲线用于调节环境发送。分析失败时自动回退纯 DSP。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !dirty && draft.next.understand && !player.guidanceStatus.isEmpty {
+                        Text("当前播放 · " + player.guidanceStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if draft.next.understand && AppleCapabilities.music {
+                    Toggle("先用 DSP 起播，乐器曲线就绪后淡入（实验）",isOn:experimentBinding(\.nonBlockingMusicPrior))
+                    Toggle("缓存乐器时间线，重播时复用",isOn:experimentBinding(\.persistMusicPrior))
+                }
+            } header: { Label("乐器辅助",systemImage:"music.note") }
+            Section {
+                DisclosureGroup("主声保护（低频 / 起音 / 中央）",isExpanded:$showPrimaryProtection) {
+                    Toggle("稳定中央声像", isOn: binding(\.stabilizeCenter))
+                    Text("仅在左右高度相关、接近居中时，减少环境分配带来的偏移。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if draft.primaryAmbientAlgorithm != .classic {
+                        numberRow("主声瞬态保留", "保护检测到的起音，减少鼓点和辅音被误分到环境床。", \.primaryTransientProtection, digits: 2)
+                        Slider(value: binding(\.primaryTransientProtection), in: 0...1)
+                        numberRow("分解低频环境保留", "将 80 Hz 以下部分估计残余保留在前方，至 220 Hz 平滑退出；不强制单声道（与 M/S 页低频单声道化不同）。", \.primaryBassProtection, digits: 2)
+                        Slider(value: binding(\.primaryBassProtection), in: 0...1)
+                    }
+                    if draft.primaryAmbientAlgorithm == .covarianceModel {
+                        if draft.effectiveModelVersion == SpatialModelVersion.legacy {
+                            Toggle("主声置信保护（实验）",isOn:binding(\.next.confidenceProtectionEnabled))
+                            Text("在约 120–800 Hz 优先保留稳定方向、中央、硬声像和起音；低置信时减少环境发送。")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                        Toggle("NMF / EM 空间精修", isOn: binding(\.next.nmfEnabled))
-                        Toggle("WPE 晚期能量抑制", isOn: binding(\.next.wpeEnabled))
-                        if draft.next.wpeEnabled {
-                            Toggle("保护持续音（实验）", isOn: binding(\.next.sustainProtectionEnabled))
-                                .help("降低 WPE 对稳定延音的抑制，部分混响也可能被保留。")
+                        if draft.effectiveModelVersion == SpatialModelVersion.legacy || draft.next.refinement != .off {
+                            numberRow("方向聚焦", String(format: "当前有效值 %.3f = 滑块 × (1 − 声像保真²)。0 关闭；声像保真为 1 时停用。", draft.directionalFocus * (1 - draft.primaryImagePreservation * draft.primaryImagePreservation)), \.directionalFocus, digits: 2)
+                                .disabled(draft.primaryImagePreservation >= 1)
+                            Slider(value: binding(\.directionalFocus), in: 0...1)
+                                .disabled(draft.primaryImagePreservation >= 1)
                         }
-                        Text("NMF 与 WPE 仅对协方差模型生效，可独立启用。外部实时输入会跳过两项精修。")
+                    }
+                }
+                if draft.primaryAmbientAlgorithm == .covarianceModel {
+                    DisclosureGroup("跨窗口连续性（实验）",isExpanded:$showModelExperiments) {
+                        Toggle("分块环境先验与精修初始化（实验）",isOn:experimentBinding(\.refineContinuity))
+                        if draft.experiments.refineContinuity {
+                            LabeledContent("分块环境先验权重",value:String(format:"%.2f",draft.experiments.crossWindowPriorBlend))
+                                .font(.caption)
+                            Slider(value:experimentBinding(\.crossWindowPriorBlend),in:0...1,step:0.05)
+                        }
+                        Toggle("E7 状态空间子带先验平滑",isOn:experimentBinding(\.stateSpacePrior))
+                        Text("仅本地分解。v1 和 P2 平滑八个频带的相干度，APES 调节方向修正量。开启后需额外分析。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    DisclosureGroup("纯算法高级参数",isExpanded:$showAlgorithm) {
+                }
+                if draft.primaryAmbientAlgorithm != .classic {
+                    DisclosureGroup("分解模型参数",isExpanded:$showAlgorithm) {
                         if draft.primaryAmbientAlgorithm == .enhanced {
                             numberRow("声道不平衡约束", "降低不相关但左右能量不等的信号被判为主要成分的概率；不是左右平衡。", \.primaryImbalanceConstraint, digits: 2)
                             Slider(value: binding(\.primaryImbalanceConstraint), in: 0...1)
@@ -928,30 +971,8 @@ struct SpatialSettingsView: View {
                         }
                     }
                 }
-                Toggle("Apple Music Understanding 乐器辅助",isOn:binding(\.next.understand))
-                    .disabled(!AppleCapabilities.music && !draft.next.understand)
-                if let reason = AppleCapabilities.musicUnavailableReason {
-                    Text(reason + (draft.next.understand ? "。已保存开启偏好，当前仅用 DSP。" : "。"))
-                        .font(.caption).foregroundStyle(JacketTheme.accentWarm)
-                } else if player.liveInput.busy || !draft.hasPA {
-                    Text("仅本地文件启用 P/A 时使用。实时输入与 P/A 旁路均跳过乐器辅助。")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("可用。人声、鼓和贝斯的活动曲线用于调节环境发送。分析失败时自动回退纯 DSP。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if !dirty && draft.next.understand && !player.guidanceStatus.isEmpty {
-                        Text("当前播放 · " + player.guidanceStatus).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if draft.next.understand && AppleCapabilities.music {
-                    Toggle("先用 DSP 起播，乐器曲线就绪后淡入（实验）",isOn:experimentBinding(\.nonBlockingMusicPrior))
-                    Toggle("持久化乐器时间线磁盘缓存（重播免重算、逐样本可复现）",isOn:experimentBinding(\.persistMusicPrior))
-                }
-                if draft.layout == .adaptive || draft.effectiveRoomEnabled {
-                    Text("清晰度保护摘要：" + draft.clarityProtectionSummary)
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-        } header: { Label("主声与环境声分解",systemImage:"waveform") }
+            } header: { Label("主声保护与模型参数",systemImage:"shield") }
+        }
     }
 
     private var crossfeedSection: some View {
@@ -1107,7 +1128,7 @@ struct SpatialSettingsView: View {
                 if draft.usesPhase {
                     Text("PHASE 使用自己的房间。要选 Jacket，请在「渲染」切换至 Apple Auto 或 HRTF HQ。").font(.callout).foregroundStyle(.secondary)
                 } else if draft.layout == .adaptive {
-                    Text("仅处理前方主声。分解出的环境声仍按「声场」中的设置独立发送。").font(.callout).foregroundStyle(.secondary)
+                    Text("仅处理前方主声。分解出的环境声仍按「环境声」中的设置独立发送。").font(.callout).foregroundStyle(.secondary)
                 }
                 Picker(draft.usesPhase || draft.effectiveRoomEngine == .apple || draft.effectiveRoomEngine == .rays ? "房间预设" : "房间尺度", selection: binding(\.erPreset)) {
                     ForEach(SpatialReverbPreset.selectableScales) { preset in

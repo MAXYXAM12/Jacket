@@ -21,6 +21,30 @@ private func basisContextFingerprint(for request: SpatialBasisRequest, base: Spa
 @MainActor
 func checkSpatialBasisProbe() async throws {
     try checkProbeAnalysis()
+    typealias Page = SpatialSettingsPanel
+    var draft = SpatialSettings.adaptiveReference
+    draft.enabled = false
+    try expect(Page.visible(in:draft) == [.overview], "disabled mode exposes audio settings")
+    draft.enabled = true
+    for layout in SpatialLayout.selectableModes {
+        draft.selectLayout(layout)
+        let pages = Page.visible(in:draft)
+        try expect(pages.first == .overview && Set(pages).count == pages.count &&
+                   pages.contains(.analysis) == (layout == .adaptive) &&
+                   pages.contains(.ambient) == (layout == .adaptive) &&
+                   pages.contains(.bands) == (layout == .msThree) &&
+                   pages.contains(.room) == layout.supportsRoom &&
+                   pages.contains(.pose) == layout.usesHeadTracking &&
+                   pages.contains(.renderer) == layout.usesHeadTracking &&
+                   pages.contains(.scene) == layout.hasPointSources, "wrong settings for " + layout.title)
+    }
+    draft.selectLayout(.adaptive)
+    draft.adaptiveAmbientBlend = 0
+    try expect(Page.visible(in:draft).contains(.ambient) && !draft.hasPA, "bypass hides the re-enable control")
+    try expect(Page.matching("wpe") == .analysis && Page.matching("空间 扩散") == .ambient &&
+               Page.matching("头动") == .pose && Page.matching("HRIR") == .renderer &&
+               Page.matching("M/S") == .bands && Page.matching("") == nil,"search routes")
+    print("PASS Settings: 5 layout routes, bypass recovery and keyword navigation")
     // 1. Pure parameter and backend boundaries.
     try expectBasisRejected(SpatialBasisRequest(backend: .phase, azimuthDeg: 30), label: "PHASE backend")
     try expectBasisRejected(SpatialBasisRequest(backend: .hrtfHQ, sampleRate: .nan, azimuthDeg: 30), label: "NaN rate")

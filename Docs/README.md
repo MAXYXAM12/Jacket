@@ -1,11 +1,12 @@
 # Jacket 技术文档 / Documentation
 
-当前源码的技术入口，按处理层级组织。历史版本说明保留在 GitHub Releases、版本标签及 Git 历史，不再堆在当前文档目录。
+当前源码的技术入口，按处理层级组织。版本记录见 [GitHub Releases](https://github.com/MAXYXAM12/Jacket/releases)。
 
 | 主题 | 文档 |
 | --- | --- |
 | 设置与实际执行路径 | [参数与执行链审计](PipelineAudit.md) · [设置思维导图](Jacket-Settings-Mindmap.html) · [0.15.4 复审处置](Review-0.15.4.md) · [0.15.3 复审处置](Review-0.15.3.md) |
 | 输入与采样率 | [外部输入](ExternalInput.md) · [SRC](SRC.md) |
+| 空间探针 | [方向扫描、转头对照与房间标定](Spatial-Probe.md) |
 | 空间分析 | [P/A 基础模型](PrimaryAmbientModel.md) · [P/A 实验](PrimaryAmbientLab.md) · [环境扩散](AdaptiveDiffusion.md) |
 | 房间、双耳与头动 | [方向房间](DirectionalRoom.md) · [Spatial controls](Spatial14.md) · [SOFA / HRIR / BRIR](SOFA-HRIR-Reference.md) |
 | 试听与性能 | [试听](Listening.md) · [验证范围](Validation.md) · [性能](Performance.md) |

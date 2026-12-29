@@ -4,6 +4,10 @@ import JacketCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum SpatialProbeTab: String, CaseIterable {
+    case direction = "方向扫描", grid = "声场与房间标定", audit = "链路检查"
+}
+
 /// Kept by the settings window, outside the tab's identity. Leaving the tab
 /// therefore doesn't discard the reference when adjusting speaker geometry.
 @MainActor final class SpatialProbeSession: ObservableObject {
@@ -15,7 +19,12 @@ import UniformTypeIdentifiers
     @Published var imported = false
     @Published var baseline: SpatialBasisScanReport?
     @Published var grid: SpatialCalibrationReport?
-    @Published var status = ""
+    @Published var tab = SpatialProbeTab.direction
+    @Published private var messages: [SpatialProbeTab:String] = [:]
+    var status: String {
+        get { messages[tab] ?? "" }
+        set { messages[tab] = newValue }
+    }
     @Published var running = false
     private var task: Task<Void, Never>?
     private var token = UUID()
@@ -167,59 +176,88 @@ struct SpatialProbeView: View {
                     Text("精细 · 5°").tag(false)
                 }
             }.disabled(session.running)
-            HStack {
-                Text("模拟头向")
-                Slider(value: $session.yaw, in: -60...60, step: 5)
-                Text(String(format: "%+.0f°",session.yaw)).monospacedDigit().frame(width: 50)
-                Button("回正") { session.yaw = 0 }
-            }.disabled(session.running)
-            Text("方向扫描沿用草稿的距离、高度和衰减。正角向右，模拟转头不影响播放。隔离 P/A、房间与限幅，不使用摄像头或声卡。")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("扫描方向") { session.start(settings, gridMode: false) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!AppleCapabilities.spatialMixer || session.running)
-                Button("打开扫描…") { session.readScan() }.disabled(session.running)
-                if session.running {
-                    ProgressView().controlSize(.small)
-                    Button("取消") { session.stop() }
+            if session.tab == .direction {
+                HStack {
+                    Text("模拟头向")
+                    Slider(value:$session.yaw, in:-60...60, step:5)
+                    Text(String(format:"%+.0f°",session.yaw)).monospacedDigit().frame(width:50)
+                    Button("回正") { session.yaw = 0 }
+                }.disabled(session.running)
+                Text(String(format:"草稿几何 · 水平 %.2f m · 高度 %.2f m · 右转为正。测量时隔离分解、房间和限幅。",
+                            settings.speakerRadiusMeters * settings.sideDistanceFactor, settings.sideElevationMeters))
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("扫描方向") { session.start(settings,gridMode:false) }.buttonStyle(.borderedProminent)
+                        .disabled(!AppleCapabilities.spatialMixer || session.running)
+                    Button("打开扫描…") { session.readScan() }.disabled(session.running)
+                    Spacer()
+                    cancelButton
                 }
-                Text(session.status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            } else {
+                Text("固定头向 0°，使用标准布局。比较声像分配、环境去相关和 Apple 混响。不会自动改变播放参数。")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("载入或运行标定") { session.start(settings,gridMode:true) }
+                        .buttonStyle(.borderedProminent).disabled(session.running || !AppleCapabilities.spatialMixer)
+                    Button("重新标定") { session.start(settings, gridMode:true, refresh:true) }
+                        .disabled(session.running || !AppleCapabilities.spatialMixer)
+                    Spacer()
+                    cancelButton
+                }
+            }
+            if !session.status.isEmpty {
+                Text(session.status).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if !AppleCapabilities.spatialMixer {
-                Text("系统未提供 Apple Spatial Mixer。可打开已有扫描进行对照。").foregroundStyle(.orange)
+                Label(session.tab == .direction ? "Spatial Mixer 不可用。仍可打开已有扫描。" : "Spatial Mixer 不可用，无法运行标定。",systemImage:"info.circle")
+                    .font(.callout).foregroundStyle(.orange)
             }
-            if let scan = session.scan {
-                if !scan.samples.isEmpty { directionResult(scan) }
-                if !scan.errors.isEmpty {
-                    DisclosureGroup("未测得的方向（\(scan.errors.count)）") {
-                        ForEach(scan.errors.indices, id: \.self) { i in
-                            Text("\(Int(scan.errors[i].request.azimuthDeg))° · " + scan.errors[i].message)
+        } header: { Label("离线测量条件",systemImage:"slider.horizontal.3") }
+        footer: { Text("仅测量 Apple 渲染器的数字输出，不播放声音。无法测出耳机频响、主观头外感或个性化 HRTF 加载状态。") }
+        if session.tab == .direction {
+            Section {
+                if let scan = session.scan {
+                    if !scan.samples.isEmpty { directionResult(scan) }
+                    if !scan.errors.isEmpty {
+                        DisclosureGroup("未测得的方向（\(scan.errors.count)）") {
+                            ForEach(scan.errors.indices, id: \.self) { i in
+                                Text("\(Int(scan.errors[i].request.azimuthDeg))° · " + scan.errors[i].message)
+                            }
                         }
                     }
+                    HStack {
+                        Button("设为对照") { session.baseline = scan }.disabled(scan.samples.isEmpty)
+                        if session.baseline != nil { Button("清除对照") { session.baseline = nil } }
+                        Spacer()
+                        Button("导出扫描 JSON…") { session.export(scan, name: "Directions") }
+                    }
+                } else {
+                    Label("先扫描或打开一份方向报告，设为对照后再改变头向、后端或几何。",systemImage:"chart.xyaxis.line")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-                HStack {
-                    Button("设为对照") { session.baseline = scan }.disabled(scan.samples.isEmpty)
-                    if session.baseline != nil { Button("清除对照") { session.baseline = nil } }
-                    Spacer()
-                    Button("导出扫描 JSON…") { session.export(scan, name: "Directions") }
+            } header: { Label("双耳响应",systemImage:"waveform.path") }
+        } else if let grid = session.grid {
+            Section {
+                if !matches(grid) {
+                    Text("测量条件已改变，下方保留上次结果。请重新标定后再写入草稿。")
+                        .font(.callout).foregroundStyle(.orange)
                 }
-            }
-        } header: { Label("空间探针", systemImage: "scope") }
-        footer: { Text("仅测量 Apple 渲染图的数字输出。结果不包含实际耳机频响，也不能确定听到的角度、头外感或个人 HRTF 是否加载。") }
-        Section {
-            Text("使用上方后端、采样率与密度。参考网格固定头向 0°，单独比较声像分配、环境去相关和 Apple 混响，不使用草稿几何。")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("载入或运行标定") { session.start(settings, gridMode: true) }
-                Button("重新标定") { session.start(settings, gridMode: true, refresh: true) }
-                Spacer()
-                if let grid = session.grid {
-                    Button("导出标定 JSON…") { session.export(grid, name: "Calibration") }
-                }
-            }.disabled(session.running || !AppleCapabilities.spatialMixer)
-            if let grid = session.grid { gridResult(grid) }
-        } header: { Label("参考布局与房间标定", systemImage:"square.grid.3x3") }
+                gridResult(grid)
+                Button("导出标定 JSON…") { session.export(grid,name:"Calibration") }
+                    .disabled(session.running)
+            } header: { Label("参考布局与房间",systemImage:"square.grid.3x3") }
+        }
+    }
+
+    private func matches(_ grid: SpatialCalibrationReport) -> Bool {
+        session.backend.rawValue == grid.backendRaw && session.rate == grid.sampleRate && session.quick == grid.quick
+    }
+
+    @ViewBuilder private var cancelButton: some View {
+        if session.running {
+            ProgressView().controlSize(.small)
+            Button("取消") { session.stop() }
+        }
     }
 
     private func legend(_ sample: SpatialBasisSample) -> String {
@@ -318,10 +356,10 @@ struct SpatialProbeView: View {
                 }
                 Spacer()
                 Button("写入草稿") { apply(row) }
-                    .disabled(grid.failedRenders > 0 || session.running || settings.usesPhase || settings.effectiveBackend.rawValue != grid.backendRaw || ![SpatialLayout.directStereo, .adaptive].contains(settings.layout))
+                    .disabled(!matches(grid) || grid.failedRenders > 0 || session.running || !settings.enabled || settings.usesPhase || settings.effectiveBackend.rawValue != grid.backendRaw || ![SpatialLayout.directStereo, .adaptive].contains(settings.layout))
             }
         }
-        Text("写入会采用参考布局的 ±30°、同高、距离及 Apple 混响参数。请先选择与标定一致的 Apple 后端和虚拟双音箱或自适应布局。应用后才改变播放。")
+        Text("写入会采用参考布局的 ±30°、同高、距离及 Apple 混响参数。请先启用空间音频，选择与标定一致的 Apple 后端和虚拟双音箱或自适应布局。写入后会返回草稿，点击应用才改变播放。")
             .font(.caption).foregroundStyle(.secondary)
         DisclosureGroup("测量说明与异常") {
             Text(grid.notes.joined(separator:"\n")).font(.caption).textSelection(.enabled)

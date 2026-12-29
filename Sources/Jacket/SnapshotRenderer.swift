@@ -27,13 +27,13 @@ enum SnapshotRenderer {
             spec: spec
         ).measurement
 
-        let advanced = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PAGE"] == "advanced"
-        if advanced {
-            UserDefaults.standard.set("advanced", forKey: "jacket.settings.page")
-        } else {
-            UserDefaults.standard.set("basic", forKey: "jacket.settings.page")
-        }
-        let height: CGFloat = advanced ? 1900 : 2260
+        let page = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PAGE"] ?? "basic"
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: jacketSettingsPageKey)
+        defaults.set(page, forKey: jacketSettingsPageKey)
+        defer { defaults.set(previous, forKey: jacketSettingsPageKey) }
+        let height = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_HEIGHT"]
+            .flatMap(Double.init) ?? (page == "advanced" ? 1900 : 2260)
         let root = SettingsView(
             initialResponse: measurement,
             snapshotHeight: height

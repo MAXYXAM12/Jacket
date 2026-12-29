@@ -48,13 +48,19 @@ Start with spatial audio off and play a familiar vocal passage. Under Settings �
 
 **Head tracking** uses a camera or motion sensors in compatible headphones. For camera tracking, face the screen and calibrate. Turn your head slowly and check whether the front speakers seem to stay in place. Calibrate yaw direction per tracking source and optionally enable short-term yaw prediction.
 
+### Settings and measurements
+
+Search settings by keyword. In Adaptive mode, **P/A** estimates foreground and ambience, **Soundstage** places the front sources, and **Ambience** controls the master send, Mid/Side sends and diffusion. A zero master send bypasses P/A. Setting both Mid and Side sends to zero keeps decomposition active.
+
+Open **Settings → Spatial Probe** to measure the digital binaural output offline. Save a reference, change yaw, distance or backend, then compare ear delays, level differences, correlation and frequency response. Direction scans can be exported and reopened as JSON. Room candidates require explicit review and application. Measurements exclude headphone response and perceived location. [Probe guide in Chinese](Docs/Spatial-Probe.md)
+
 [Listening guide and measurements (Chinese)](Docs/Spatial14.md) · [M0–M7 presets](Experiments/014/Presets)
 
 ### Comparing spatial models
 
 Under Adaptive → P/A, choose **Balanced v1** for everyday listening, **Wiener P2** for stronger ambience extraction, or **APES** for direction and phase cues. P2 and APES are experimental. Older presets retain PCA, robust Wiener and the five-class posterior model. External inputs keep a separate causal path.
 
-Refinement and instrument guidance are independent of model selection. On macOS 27 with a compatible build, Music Understanding adjusts ambience sends from vocal, drum and bass activity curves. Playback falls back to DSP if analysis fails. Export Apple binaural scans as JSON and compare the same passage at matched loudness. [Model comparison and reproduction](Docs/PA-Comparison.md) · [Spatial experiments](Docs/Spatial-016.md)
+Refinement and instrument guidance are independent of model selection. On macOS 27 with a compatible build, Music Understanding adjusts ambience sends from vocal, drum and bass activity curves. Playback falls back to DSP if analysis fails. Compare the same passage at matched loudness. [Model comparison and reproduction](Docs/PA-Comparison.md) · [Spatial experiments](Docs/Spatial-016.md)
 
 ### Signal path
 

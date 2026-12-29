@@ -961,24 +961,28 @@ private struct ResponseMetric: View {
 let jacketSettingsPageKey = "jacket.settings.page"
 
 private struct SettingsPage: Identifiable {
-    let id:String
-    let name:String
-    let symbol:String
-    let group:String
-    init(_ id:String,_ name:String,_ symbol:String,_ group:String) {
-        self.id=id; self.name=name; self.symbol=symbol; self.group=group
+    let id, name, symbol, group, terms: String
+    init(_ id:String,_ name:String,_ symbol:String,_ group:String,_ terms:String) {
+        self.id=id; self.name=name; self.symbol=symbol; self.group=group; self.terms=terms
     }
-    static let all:[Self]=[
-        .init("basic","输出设备","headphones","播放"),
-        .init("live","外部输入","arrow.left.arrow.right","播放"),
-        .init("status","播放诊断","waveform.path.ecg","播放"),
-        .init("presets","参数预设","bookmark","声音处理"),
-        .init("src","升频与滤波","waveform","声音处理"),
-        .init("advanced","空间音频","cube.transparent","声音处理"),
-        .init("levels","电平与响度","slider.horizontal.3","声音处理"),
-        .init("appearance","外观","paintpalette","应用"),
-        .init("about","关于 Jacket","info.circle","应用")
+    static let groups = ["播放","声音处理","测量与诊断","应用"]
+    static let all:[Self] = [
+        .init("basic","输出设备","headphones","播放","耳机 DAC 独占 hog 硬件 音量 采样率"),
+        .init("live","外部输入","arrow.left.arrow.right","播放","实时 进程 Tap BlackHole IINA 缓冲 时钟"),
+        .init("presets","参数预设","bookmark","声音处理","保存 搭配 导入 导出 备份"),
+        .init("src","升频与滤波","waveform","声音处理","采样率 SRC Kaiser Apple 相位 FIR 窗 频响"),
+        .init("advanced","空间音频","cube.transparent","声音处理",""),
+        .init("levels","电平与响度","slider.horizontal.3","声音处理","LUFS 峰值 音量 归一化 余量"),
+        .init("probe","空间探针","scope","测量与诊断","HRTF 扫描 ITD ILD IACC 头向 yaw 标定 频响 房间 声像 脉冲 链路检查 报告 JSON"),
+        .init("status","播放诊断","waveform.path.ecg","测量与诊断","链路 管线 耗时 准备 实时 JSON"),
+        .init("appearance","外观","paintpalette","应用","主题 深色 浅色 颜色"),
+        .init("about","关于 Jacket","info.circle","应用","检查 更新 版本 GitHub")
     ]
+    func matches(_ query: String) -> Bool {
+        if id == "advanced", SpatialSettingsPanel.matching(query) != nil { return true }
+        let index = [name,group,terms].joined(separator:" ")
+        return query.split(whereSeparator:\.isWhitespace).allSatisfy { index.localizedCaseInsensitiveContains(String($0)) }
+    }
 }
 
 struct SettingsView: View {
@@ -989,26 +993,76 @@ struct SettingsView: View {
     @ViewState private var draftPending=false
     private var current:SettingsPage { SettingsPage.all.first { $0.id==page } ?? SettingsPage.all[0] }
 
+    @StateObject private var probe = SpatialProbeSession()
+    @ViewState private var query = ""
+    @ViewState private var requestedPanel: SpatialSettingsPanel?
+    private func selectPage(_ id:String) {
+        if id == "advanced", !query.isEmpty { requestedPanel = SpatialSettingsPanel.matching(query) }
+        if id == "probe", !probe.running, !query.isEmpty {
+            let text = query.lowercased()
+            if ["标定","房间","声像"].contains(where:text.contains) { probe.tab = .grid }
+            else if ["检查","脉冲"].contains(where:text.contains) { probe.tab = .audit }
+            else { probe.tab = .direction }
+        }
+        page = id
+        searching = false
+        query = ""
+    }
+    @FocusState private var searching: Bool
+    private var filtered:[SettingsPage] { SettingsPage.all.filter { $0.matches(query) } }
     private var navigation:some View {
-        List(selection:Binding<String?>(get:{current.id},set:{ if let id=$0 { page=id } })) {
-            ForEach(["播放","声音处理","应用"],id:\.self) { group in
-                Section(group) {
-                    ForEach(SettingsPage.all.filter{$0.group==group}) { item in
-                        HStack {
-                            Label(item.name,systemImage:item.symbol)
-                            if item.id=="advanced" && draftPending {
-                                Spacer()
-                                Circle().fill(JacketTheme.accent).frame(width:6,height:6).help("有未应用的更改")
-                            }
-                        }.padding(.vertical,3).tag(item.id)
+        VStack(spacing: 0) {
+            HStack(spacing:6) {
+                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索设置", text:$query)
+                    .textFieldStyle(.plain).focused($searching)
+                    .onSubmit {
+                        if let first = filtered.first { selectPage(first.id) }
                     }
+                    .onExitCommand { query = ""; searching = false }
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }
+                        .buttonStyle(.plain).accessibilityLabel("清除搜索")
                 }
             }
-        }.listStyle(.sidebar).frame(width:176)
+            .padding(7).background(.quaternary,in:RoundedRectangle(cornerRadius:7))
+            .padding(.horizontal,12).frame(height:48)
+            if filtered.isEmpty {
+                Text("没有匹配的设置").font(.callout).foregroundStyle(.secondary).padding(.top,18)
+                Spacer()
+            } else {
+                List(selection:Binding<String?>(get:{current.id},set:{ if let id=$0 { selectPage(id) } })) {
+                    ForEach(SettingsPage.groups,id:\.self) { group in
+                        let items = filtered.filter{$0.group==group}
+                        if !items.isEmpty {
+                            Section(group) {
+                                ForEach(items) { item in
+                                    HStack {
+                                        Label {
+                                            if item.id == "advanced", let hit = SpatialSettingsPanel.matching(query) {
+                                                Text("空间 · " + hit.rawValue).lineLimit(1)
+                                            } else { Text(item.name) }
+                                        } icon: { Image(systemName:item.symbol) }
+                                        if item.id=="advanced" && draftPending {
+                                            Spacer()
+                                            Circle().fill(JacketTheme.accentWarm).frame(width:6,height:6).help("有未应用的更改")
+                                        }
+                                        if item.id=="probe" && probe.running {
+                                            Spacer()
+                                            ProgressView().controlSize(.mini)
+                                        }
+                                    }.padding(.vertical,2).tag(item.id)
+                                }
+                            }
+                        }
+                    }
+                }.listStyle(.sidebar)
+            }
+        }.frame(width:176)
     }
     var body:some View {
         let height = snapshotHeight ?? min(760,max(465,(NSScreen.main?.visibleFrame.height ?? 860)-108))
-        let spatial=current.id=="advanced"
+        let spatial = current.id == "advanced" || current.id == "probe"
         HStack(spacing:0) {
             navigation
             Divider()
@@ -1016,13 +1070,17 @@ struct SettingsView: View {
                 HStack {
                     Text(current.name).font(.title3.weight(.semibold))
                     Spacer()
-                    if draftPending && !spatial {
+                    if current.id == "advanced" {
+                        Button { page = "probe" } label: { Label("空间探针",systemImage:"scope") }.controlSize(.small)
+                    } else if current.id == "probe" {
+                        Button(draftPending ? "查看空间草稿" : "空间音频") { page = "advanced" }.controlSize(.small)
+                    } else if draftPending {
                         Button("查看空间草稿") { page="advanced" }.controlSize(.small)
                     }
                 }.frame(height:48).padding(.horizontal,20)
                 Divider()
                 ZStack {
-                    SpatialSettingsView(snapshotHeight:height-49,draftPending:$draftPending)
+                    SpatialSettingsView(snapshotHeight:height-49, draftPending:$draftPending, page:$page, probeSession:probe,requestedPanel:$requestedPanel)
                         .opacity(spatial ? 1:0).allowsHitTesting(spatial)
                         .disabled(!spatial).accessibilityHidden(!spatial)
                     if current.id=="live" {
