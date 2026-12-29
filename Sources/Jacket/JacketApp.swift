@@ -354,6 +354,10 @@ enum JacketLauncher {
             _ = NSApplication.shared
             exit(SnapshotRenderer.renderRoomCharts(to: CommandLine.arguments[2]) ? 0 : 1)
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--settings-fixture" {
+            _ = NSApplication.shared
+            exit(SnapshotRenderer.renderSettings(to: CommandLine.arguments[2]) ? 0 : 1)
+        }
         if CommandLine.arguments.dropFirst().first == "--spatial-report" {
             Task {
                 let report = await AppleWorker.measure()

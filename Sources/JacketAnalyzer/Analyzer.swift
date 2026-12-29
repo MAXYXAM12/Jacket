@@ -66,6 +66,44 @@ enum Analyzer {
             try encoder.encode(timeline).write(to: file, options: .atomic)
         } else if mode == "measure", args.count == 3 {
             try Data(measure().utf8).write(to:file,options:.atomic)
+        } else if mode == "probe-lab", args.count == 4 {
+            // Become process-group leader first so worker children inherit our PGID and
+            // AppleWorker kill(-pid, SIGKILL) cancels the whole tree at once.
+            _ = setpgid(0, 0)
+            let jobURL = URL(fileURLWithPath: args[2])
+            let progressURL = URL(fileURLWithPath: file.path + ".progress.json")
+            let job = try JSONDecoder().decode(SpatialLabJob.self, from: Data(contentsOf: jobURL))
+            let progressEnc = JSONEncoder()
+            progressEnc.outputFormatting = [.sortedKeys]
+            func writeProgress(_ p: SpatialLabProgress) {
+                if let data = try? progressEnc.encode(p) {
+                    try? data.write(to: progressURL, options: .atomic)
+                }
+            }
+            writeProgress(SpatialLabProgress(stage: "init", stageTitle: "初始化评测", completed: 0, total: max(1, job.candidates.count), message: "probe-lab 启动"))
+            do {
+                let report = try await SpatialLabCoordinator.runCoordinated(job: job, reportURL: file, progressURL: progressURL)
+                let enc = JSONEncoder()
+                enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try enc.encode(report).write(to: file, options: .atomic)
+                writeProgress(SpatialLabProgress(stage: "done", stageTitle: "完成", completed: 1, total: 1, message: "probe-lab 完成"))
+            } catch {
+                writeProgress(SpatialLabProgress(stage: "error", stageTitle: "评测出错", completed: 0, total: 1, message: (error as? LocalizedError)?.errorDescription ?? String(describing: error)))
+                throw error
+            }
+        } else if mode == "probe-lab-worker", args.count == 4 {
+            // Never call setpgid here: worker must stay in coordinator's process group.
+            let sliceURL = URL(fileURLWithPath: args[2])
+            let sliceJob = try JSONDecoder().decode(SpatialWorkerSliceJob.self, from: Data(contentsOf: sliceURL))
+            _ = try await SpatialLabCoordinator.runWorkerSlice(job: sliceJob, outputURL: file)
+        } else if mode == "probe-lab-selftest", args.count == 3 {
+            do {
+                try await SpatialBenchSelfTest.run(outputURL: file)
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("probe-lab-selftest failed: \(String(describing: error))\n".utf8))
+                exit(1)
+            }
         } else { exit(64) }
     }
 

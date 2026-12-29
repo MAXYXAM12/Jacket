@@ -4,6 +4,73 @@ import Foundation
 /// analysis on the player process. Failed or cancelled jobs own no audio nodes.
 public enum AppleWorker {
     private enum Failure: Error { case missing, failed(Int32), timeout }
+
+    /// Runs JacketAnalyzer probe-lab in an isolated process group so cancellable
+    /// multi-worker binaural benchmarks never crash or stall the player process.
+    public static func runSpatialLab(
+        job: SpatialLabJob,
+        timeout: Double = 2400,
+        progress: @escaping @Sendable (SpatialLabProgress) -> Void = { _ in }
+    ) async throws -> SpatialLabReport {
+        guard let base = Bundle.main.executableURL?.deletingLastPathComponent() else { throw Failure.missing }
+        let binary = base.appendingPathComponent("JacketAnalyzer")
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw Failure.missing }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("JacketSpatialLab-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let jobURL = dir.appendingPathComponent("job.json")
+        let result = dir.appendingPathComponent("output")
+        let progressURL = URL(fileURLWithPath: result.path + ".progress.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(job).write(to: jobURL, options: .atomic)
+
+        let p = Process()
+        p.executableURL = binary
+        p.arguments = ["probe-lab", jobURL.path, result.path]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try Task.checkCancellation()
+        try p.run()
+        let pid = p.processIdentifier
+        func killGroup() {
+            _ = Darwin.kill(-pid, SIGKILL)
+            if p.isRunning { p.terminate() }
+            usleep(40_000)
+            _ = Darwin.kill(pid, SIGKILL)
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        var lastProgressData: Data?
+        do {
+            while p.isRunning {
+                try Task.checkCancellation()
+                if let data = try? Data(contentsOf: progressURL), data != lastProgressData {
+                    if let snap = try? JSONDecoder().decode(SpatialLabProgress.self, from: data) {
+                        lastProgressData = data
+                        progress(snap)
+                    }
+                }
+                if ProcessInfo.processInfo.systemUptime - start > timeout {
+                    killGroup()
+                    throw Failure.timeout
+                }
+                try await Task.sleep(nanoseconds: 150_000_000)
+            }
+            if let data = try? Data(contentsOf: progressURL), data != lastProgressData,
+               let snap = try? JSONDecoder().decode(SpatialLabProgress.self, from: data) {
+                progress(snap)
+            }
+        } catch is CancellationError {
+            killGroup()
+            throw CancellationError()
+        } catch {
+            killGroup()
+            throw error
+        }
+        guard p.terminationStatus == 0 else { throw Failure.failed(p.terminationStatus) }
+        return try JSONDecoder().decode(SpatialLabReport.self, from: Data(contentsOf: result))
+    }
+
     private static func run(_ args: [String], timeout: Double = 120) async throws -> Data {
         guard let base = Bundle.main.executableURL?.deletingLastPathComponent() else { throw Failure.missing }
         let binary = base.appendingPathComponent("JacketAnalyzer")

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "mode": "optimize",
+  "candidates": [],
+  "goal": "fidelity",
+  "sampleRate": 48000,
+  "backend": "HRTF HQ",
+  "allowAppleBinaural": true,
+  "optimization": {
+    "goal": "fidelity",
+    "weights": {
+      "imaging": 0.14,
+      "externalization": 0.02,
+      "separation": 0.34,
+      "timbre": 0.44,
+      "stability": 0.06
+    },
+    "budget": "standard",
+    "sampleRate": 48000,
+    "backend": "HRTF HQ",
+    "lockLayout": false,
+    "allowedLayouts": [
+      "adaptive"
+    ],
+    "baseSettings": {
+      "enabled": true,
+      "layout": "adaptive",
+      "sideAzimuthDeg": 30,
+      "next": {
+        "backend": "HRTF HQ",
+        "ambient": "独立侧后方声源",
+        "ambientAngle": 110,
+        "midSend": 0.7,
+        "sideSend": 0.9,
+        "room": "Jacket"
+      },
+      "roomPreference": false,
+      "erEnabled": false,
+      "adaptiveAmbientBlend": 0.5,
+      "primaryAmbientAlgorithm": "covarianceModel",
+      "modelVersion": "spatial-stack-v1"
+    },
+    "baselineCandidates": [],
+    "optimizeSrc": true,
+    "includeRefinement": true,
+    "allowAppleBinaural": true,
+    "workerCount": 4,
+    "maxStage2Candidates": 36,
+    "seed": 20261234
+  }
+}

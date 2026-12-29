@@ -1027,6 +1027,18 @@ if CommandLine.arguments.contains("--spatial-basis") {
         RunLoop.main.run()
     }
 }
+if CommandLine.arguments.contains("--spatial-lab-core") {
+    do { try checkSpatialLabCore(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--spatial-lab-binaural") {
+    MainActor.assumeIsolated {
+        Task { @MainActor in
+            do { try await checkSpatialLabBinaural(); exit(0) }
+            catch { print("FAIL", error); exit(1) }
+        }
+        RunLoop.main.run()
+    }
+}
 if CommandLine.arguments.contains("--nextgen-models") {
     MainActor.assumeIsolated {
         Task { @MainActor in

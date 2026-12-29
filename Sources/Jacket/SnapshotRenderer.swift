@@ -6,20 +6,55 @@ import SwiftUI
 /// screen-recording permission. Enabled only by `JACKET_UI=snapshot`.
 enum SnapshotRenderer {
     @MainActor
-    static func renderSettings(to path: String) {
+    @discardableResult
+    static func renderSettings(to path: String) -> Bool {
+        let env = ProcessInfo.processInfo.environment
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+
+        let protectedKeys = [
+            jacketSettingsPageKey,
+            "jacket.spatial.tier",
+            "spatial.settings.v1",
+            "dsp.design.passbandEdge",
+            "dsp.design.stopbandAttenuation",
+            "dsp.design.passbandRipple",
+            "dsp.design.method",
+            "dsp.design.phase",
+            "dsp.design.interpolation"
+        ]
+        var saved: [String: Any] = [:]
+        var missing = Set<String>()
+        for key in protectedKeys {
+            if let value = defaults.object(forKey: key) {
+                saved[key] = value
+            } else {
+                missing.insert(key)
+            }
+        }
+
         let player = AudioPlayer()
-        let original = player.designSpec
-        // Lets the snapshot exercise the locked-parameter states. The original
-        // spec is restored below so diagnostics never change user settings.
-        if let raw = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_METHOD"],
+        let originalSpec = player.designSpec
+        defer {
+            player.designSpec = originalSpec
+            for key in protectedKeys {
+                if missing.contains(key) {
+                    defaults.removeObject(forKey: key)
+                } else if let value = saved[key] {
+                    defaults.set(value, forKey: key)
+                }
+            }
+            defaults.synchronize()
+        }
+
+        if let raw = env["JACKET_SNAPSHOT_METHOD"],
            let method = DesignMethod.allCases.first(where: { $0.shortName.lowercased() == raw.lowercased() }) {
             player.updateDesignSpec { $0.designMethod = method }
         }
-        if let raw = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PHASE"],
+        if let raw = env["JACKET_SNAPSHOT_PHASE"],
            let phase = PhaseResponse.allCases.first(where: { $0.rawValue.lowercased().contains(raw.lowercased()) }) {
             player.updateDesignSpec { $0.phaseResponse = phase }
         }
-        defer { player.designSpec = original }
         let spec = player.designSpec
         let measurement = FilterDesign.verifiedKernel(
             inputRate: 44_100,
@@ -27,26 +62,110 @@ enum SnapshotRenderer {
             spec: spec
         ).measurement
 
-        let page = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PAGE"] ?? "basic"
-        let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: jacketSettingsPageKey)
-        defaults.set(page, forKey: jacketSettingsPageKey)
-        defer { defaults.set(previous, forKey: jacketSettingsPageKey) }
-        let height = ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_HEIGHT"]
-            .flatMap(Double.init) ?? (page == "advanced" ? 1900 : 2260)
+        let rawPage = env["JACKET_SNAPSHOT_PAGE"] ?? "home"
+        let canonicalPage = SettingsNavItem.canonicalPageID(rawPage)
+        defaults.set(canonicalPage, forKey: jacketSettingsPageKey)
+
+        let anchor = env["JACKET_SNAPSHOT_ANCHOR"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? SettingsNavItem.defaultAnchor(forLegacyID: rawPage)
+
+        func tierFrom(_ raw: String?) -> SpatialSettingsTier? {
+            guard let raw else { return nil }
+            switch raw.lowercased() {
+            case "simple", "简洁": return .simple
+            case "advanced", "进阶": return .advanced
+            case "expert", "专家": return .expert
+            default: return nil
+            }
+        }
+
+        var resolvedTier = tierFrom(env["JACKET_SNAPSHOT_TIER"])
+        if resolvedTier == nil, let anchor {
+            if anchor.hasPrefix("expert:") {
+                resolvedTier = .expert
+            } else if anchor.hasPrefix("tier:") {
+                resolvedTier = tierFrom(String(anchor.dropFirst(5)))
+            }
+        }
+        let startupTier = resolvedTier ?? .simple
+        defaults.set(startupTier.rawValue, forKey: "jacket.spatial.tier")
+
+        var initialDraft: SpatialSettings?
+        if let presetPath = env["JACKET_SNAPSHOT_PRESET"], !presetPath.isEmpty {
+            do {
+                let bytes = try Data(contentsOf: URL(fileURLWithPath: presetPath))
+                let preset = try ListeningPreset.imported(bytes, existing: [])
+                initialDraft = preset.spatial
+            } catch {
+                FileHandle.standardError.write("snapshot preset load failed: \(error.localizedDescription)\n".data(using: .utf8)!)
+            }
+        }
+
+        let fixtureLab = env["JACKET_SNAPSHOT_FIXTURE_LAB"] == "1" ? SpatialLabFixtures.makeReport(player: player) : nil
+        let light = env["JACKET_SNAPSHOT_LIGHT"] == "1"
+        let width = env["JACKET_SNAPSHOT_WIDTH"].flatMap(Double.init) ?? 980
+        let defaultHeight: CGFloat = {
+            switch canonicalPage {
+            case "spatial":
+                return startupTier == .expert ? 2400 : (startupTier == .advanced ? 2100 : 1750)
+            case "lab":
+                if anchor == "lab:audit" { return 2000 }
+                if anchor == "lab:probe" { return 1600 }
+                return 2650
+            case "presets": return 2400
+            case "output": return 1900
+            case "src": return 2500
+            case "live": return 1650
+            case "status": return 1900
+            default: return 1900
+            }
+        }()
+        let height = env["JACKET_SNAPSHOT_HEIGHT"].flatMap(Double.init) ?? defaultHeight
+
         let root = SettingsView(
             initialResponse: measurement,
-            snapshotHeight: height
+            snapshotHeight: height,
+            snapshotWidth: width,
+            initialAnchor: anchor,
+            initialTier: resolvedTier,
+            initialQuery: env["JACKET_SNAPSHOT_QUERY"],
+            initialDraft: initialDraft,
+            fixtureLabReport: fixtureLab
         )
         .environmentObject(player)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(light ? .light : .dark)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+        window.backgroundColor = .windowBackgroundColor
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
 
         let hosting = NSHostingView(rootView: root)
-        hosting.appearance = NSAppearance(named: .darkAqua)
-        hosting.frame = NSRect(x: 0, y: 0, width: 817, height: height)
+        hosting.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        window.contentView = hosting
+        window.setContentSize(NSSize(width: width, height: height))
         hosting.layoutSubtreeIfNeeded()
         hosting.displayIfNeeded()
-        writePNG(of: hosting, to: ProcessInfo.processInfo.environment["JACKET_SNAPSHOT_PATH"] ?? path)
+
+        for _ in 0..<18 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.06))
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+        }
+
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let target = env["JACKET_SNAPSHOT_PATH"] ?? path
+        return writePNG(of: hosting, to: target)
     }
 
     /// Bottom bar only, so the volume readout can be reviewed at both the
@@ -210,21 +329,24 @@ enum SnapshotRenderer {
     }
 
     @MainActor
-    private static func writePNG(of hosting: NSView, to path: String) {
+    @discardableResult
+    private static func writePNG(of hosting: NSView, to path: String) -> Bool {
         guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
             NSLog("snapshot: cannot allocate bitmap")
-            return
+            return false
         }
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else {
             NSLog("snapshot: cannot encode png")
-            return
+            return false
         }
         do {
-            try data.write(to: URL(fileURLWithPath: path))
+            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
             NSLog("snapshot written to \(path)")
+            return FileManager.default.fileExists(atPath: path)
         } catch {
             NSLog("snapshot write failed: \(error)")
+            return false
         }
     }
 }

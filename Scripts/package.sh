@@ -46,6 +46,8 @@ fi
 "$bin/JacketChecks" --nextgen-models
 "$bin/JacketChecks" --pa-metric-selftest
 "$bin/JacketChecks" --apple-music-analysis
+"$bin/JacketChecks" --spatial-lab-core
+"$bin/JacketChecks" --spatial-lab-binaural
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")
@@ -72,6 +74,14 @@ fi
 cp Resources/AppIcon.icns THIRD_PARTY_NOTICES.md Docs/Listening.md "$contents/Resources/"
 cp LICENSE "$contents/Resources/LICENSE.txt"
 cp NOTICE "$contents/Resources/NOTICE.txt"
+typeset -a bundled_presets=(Resources/Presets/*.json(N))
+if (( ${#bundled_presets[@]} > 0 )); then
+    mkdir -p "$contents/Resources/Presets"
+    cp "${bundled_presets[@]}" "$contents/Resources/Presets/"
+    if [[ -f Resources/Presets/README.md ]]; then
+        cp Resources/Presets/README.md "$contents/Resources/Presets/"
+    fi
+fi
 identity="${JACKET_SIGN_IDENTITY:--}"
 sign=(--force --sign "$identity")
 if [[ "$identity" != "-" ]]; then
@@ -98,6 +108,13 @@ if [[ "$1" == "--dmg" ]]; then
     ditto --norsrc --noextattr --noqtn "$app" "$image/$name.app"
     codesign --verify --deep --strict "$image/$name.app"
     ln -s /Applications "$image/Applications"
+    if (( ${#bundled_presets[@]} > 0 )); then
+        mkdir "$image/精选预设"
+        cp "${bundled_presets[@]}" "$image/精选预设/"
+        if [[ -f Resources/Presets/README.md ]]; then
+            cp Resources/Presets/README.md "$image/精选预设/预设说明.md"
+        fi
+    fi
     # makehybrid adds synthetic FinderInfo despite xattr cleanup.
     # Remove only that catalog metadata from the signed app subtree.
     hdiutil makehybrid -quiet -hfs -hfs-volume-name Jacket -o "$stage/source.dmg" "$image"
@@ -132,8 +149,11 @@ if [[ "$1" == "--dmg" ]]; then
     mv "$stage/release.dmg" "$PWD/dist/Jacket-$version.dmg"
     (cd dist && shasum -a 256 "Jacket-$version.dmg" > "Jacket-$version.dmg.sha256")
     presetdir="$stage/presets"
-    "$bin/JacketChecks" --canonicalize-presets "$presetdir" Experiments/014/Presets/M[0-7].json Experiments/015b/Presets/N[67].json Experiments/015/Presets/*.json
+    "$bin/JacketChecks" --canonicalize-presets "$presetdir" Experiments/014/Presets/M[0-7].json Experiments/015b/Presets/N[67].json Experiments/015/Presets/*.json "${bundled_presets[@]}"
     cp Experiments/015/README.md "$presetdir/"
+    if [[ -f Resources/Presets/README.md ]]; then
+        cp Resources/Presets/README.md "$presetdir/Kimi-Presets-README.md"
+    fi
     zip -qj "$stage/presets.zip" "$presetdir"/*
     unzip -t "$stage/presets.zip"
     mv "$stage/presets.zip" "$PWD/dist/Jacket-$version-Presets.zip"
