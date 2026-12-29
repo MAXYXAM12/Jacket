@@ -2,7 +2,9 @@ import Foundation
 import JacketCore
 import SwiftUI
 
-struct RoomDecayPreview: View {
+struct RoomDecayPreview: View, Equatable {
+    static func == (lhs: RoomDecayPreview, rhs: RoomDecayPreview) -> Bool { lhs.settings == rhs.settings }
+
     let settings: SpatialSettings
     @ViewState private var measurement: RoomDecayMeasurement?
     @ViewState private var measuring = false
@@ -136,7 +138,9 @@ struct RoomDecayCharts: View {
 
 /// Both Jacket taps and image-source paths come from the actual processing
 /// configuration. This is deliberately not a prediction of the binaural IR.
-struct EarlyReflectionPreview: View {
+struct EarlyReflectionPreview: View, Equatable {
+    static func == (lhs: EarlyReflectionPreview, rhs: EarlyReflectionPreview) -> Bool { lhs.settings == rhs.settings }
+
     let settings: SpatialSettings
     @ViewState private var channel = 0
 

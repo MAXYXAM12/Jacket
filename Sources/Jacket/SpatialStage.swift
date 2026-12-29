@@ -2,7 +2,7 @@ import SwiftUI
 import JacketCore
 
 /// Top-down source geometry, never a prediction of perceived distance.
-struct SpatialStage: View {
+struct SpatialStage: View, Equatable {
     let settings: SpatialSettings
     var custom: String? = nil
     private var s: SpatialSettings { settings }
@@ -97,7 +97,7 @@ struct SpatialStage: View {
     }
 }
 
-struct SideResponsePreview: View {
+struct SideResponsePreview: View, Equatable {
     let settings: SpatialSettings
 
     var body: some View {

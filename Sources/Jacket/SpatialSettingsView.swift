@@ -15,11 +15,20 @@ private enum StudioListeningPose: String, CaseIterable, Identifiable {
     }
 }
 
-struct SpatialStudioView: View {
-    @EnvironmentObject private var player: AudioPlayer
+struct SpatialStudioView: View, Equatable {
     @ObservedObject var store: SpatialDraftStore
     var navRequest: NavAnchorRequest? = nil
     var navigator: SettingsNavigator = SettingsNavigator(go: { _, _, _ in })
+    var playerBox: SettingsPlayerBox
+    var input: SettingsPlayerReactive
+    private var player: AudioPlayer { playerBox.player }
+
+    static let countBodyCalls = ProcessInfo.processInfo.environment["JACKET_SETTINGS_RESIZE_SELFTEST"] != nil
+    nonisolated(unsafe) static var bodyEvalCount = 0
+
+    static func == (lhs: SpatialStudioView, rhs: SpatialStudioView) -> Bool {
+        lhs.store === rhs.store && lhs.input == rhs.input && lhs.navRequest == rhs.navRequest
+    }
 
     @AppStorage("jacket.spatial.tier") private var tierRaw = SpatialSettingsTier.simple.rawValue
     @ViewState private var expandedStages: Set<SpatialDspStageID> = []
@@ -48,7 +57,7 @@ struct SpatialStudioView: View {
 
     private var draft: SpatialSettings { store.draft }
     private var dirty: Bool { store.draft != player.spatialSettings }
-    private var customLabel: String? { player.customRendererLabel(for: draft) }
+    private var customLabel: String? { input.customLabelForDraft }
     private var customBinauralActive: Bool { customLabel != nil }
 
     private func setTier(_ value: SpatialSettingsTier) {
@@ -151,6 +160,7 @@ struct SpatialStudioView: View {
     }
 
     var body: some View {
+        let _ = { if Self.countBodyCalls { Self.bodyEvalCount += 1 } }()
         let reports = inspectReports()
         let rawReasons = mergedReasons(from: reports)
         ScrollViewReader { proxy in
@@ -158,7 +168,7 @@ struct SpatialStudioView: View {
                 studioHeader(reports: reports, proxy: proxy)
                 Divider()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    SettingsLazyStack(alignment: .leading, spacing: 12) {
                         Color.clear.frame(height: 0).id("studio-top-anchor")
                         switch tier {
                         case .simple:
@@ -172,8 +182,7 @@ struct SpatialStudioView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .id("studio-scroll")
             }
@@ -468,7 +477,7 @@ struct SpatialStudioView: View {
                 }
 
                 if draft.layout.hasPointSources && customLabel == nil {
-                    SpatialStage(settings: draft, custom: customLabel)
+                    SpatialStage(settings: draft, custom: customLabel).equatable()
                 } else if let customLabel {
                     Text("自定义双耳（\(customLabel)）按左右 ±\(String(format: "%.0f°", draft.sideAzimuthDeg)) 静态卷积，不使用点声源距离模型。")
                         .font(.caption)
@@ -691,7 +700,7 @@ struct SpatialStudioView: View {
 
     private func msSimpleCard(reasons raw: [String: String], proxy: ScrollViewProxy) -> some View {
         SettingsCard("M/S 中侧分频调节", subtitle: "Mid 是左右共同成分，Side 是左右差异成分；四段互补分频只改变 Side 能量。", systemImage: "slider.horizontal.3") {
-            SideResponsePreview(settings: draft)
+            SideResponsePreview(settings: draft).equatable()
             DoubleParamRow(descriptor: desc("centerGain"), value: binding(\.centerGain), range: 0...2.5, step: 0.01, unit: "×", inactiveReason: effectiveReason("centerGain", raw: raw), highlighted: highlightedKey == "centerGain")
                 .id("param:centerGain")
             DoubleParamRow(descriptor: desc("sideGain"), value: binding(\.sideGain), range: 0...3, step: 0.01, unit: "×", inactiveReason: effectiveReason("sideGain", raw: raw), highlighted: highlightedKey == "sideGain")
@@ -827,18 +836,7 @@ struct SpatialStudioView: View {
                     .foregroundStyle(.secondary)
 
                 DisclosureGroup("查看当前播放与渲染状态") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        LabeledContent("已应用信号路径", value: player.spatialRenderSummary)
-                            .font(.caption)
-                        LabeledContent("运行状态", value: player.spatialStatusText)
-                            .font(.caption)
-                        if !player.rendererNote.isEmpty { Text(player.rendererNote).font(.caption).foregroundStyle(.secondary) }
-                        if !player.guidanceStatus.isEmpty { Text(player.guidanceStatus).font(.caption).foregroundStyle(.secondary) }
-                        if !player.preparationStage.isEmpty {
-                            LabeledContent("当前准备任务", value: player.preparationStage).font(.caption)
-                            if player.preparedFraction > 0 { ProgressView(value: player.preparedFraction) }
-                        }
-                    }
+                    StudioLiveStatusBlock(player: playerBox.player)
                     .padding(.top, 6)
                 }
                 .font(.callout)
@@ -1177,12 +1175,12 @@ extension SpatialStudioView {
         case .ambienceSend:
             if draft.layout == .msThree {
                 Divider()
-                SideResponsePreview(settings: draft)
+                SideResponsePreview(settings: draft).equatable()
             }
         case .frontAllocation:
             if draft.layout.hasPointSources {
                 Divider()
-                SpatialStage(settings: draft, custom: customLabel)
+                SpatialStage(settings: draft, custom: customLabel).equatable()
             }
             if draft.hasModel && !draft.usesPhase {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1245,12 +1243,12 @@ extension SpatialStudioView {
                 }
             }
             if player.spatialSettings.enabled && player.spatialSettings.layout == .adaptive &&
-                player.spatialSettings.adaptiveAmbientBlend > 0 && !player.liveInput.busy {
+                player.spatialSettings.adaptiveAmbientBlend > 0 && !input.liveInputBusy {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("独听当前播放的路径（会话试听，不改预设）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Picker("独听路径", selection: $player.primaryAmbientAudition) {
+                    Picker("独听路径", selection: Binding(get: { input.primaryAmbientAudition }, set: { v in playerBox.player.primaryAmbientAudition = v })) {
                         ForEach(PrimaryAmbientAudition.allCases) { item in
                             Text(item.title).tag(item)
                         }
@@ -1329,10 +1327,10 @@ extension SpatialStudioView {
                     .foregroundStyle(.secondary)
             }
             if draft.effectiveRoomEngine != .apple || draft.usesRays {
-                EarlyReflectionPreview(settings: draft)
+                EarlyReflectionPreview(settings: draft).equatable()
             }
             if draft.usesLateRoomStage {
-                RoomDecayPreview(settings: draft)
+                RoomDecayPreview(settings: draft).equatable()
             }
             if draft.usesAppleRoomControls {
                 Text("Apple 工厂预设包含自身早反射与晚混响，开关与电平控制整个 Apple 湿声阶段。")
@@ -1483,7 +1481,7 @@ extension SpatialStudioView {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    if let expected = player.expectedCustomHRIROutputSampleRate {
+                    if let expected = input.expectedCustomHRIROutputSampleRate {
                         Text(String(format: "当前输出预期采样率 %.0f Hz（HRIR 采样率需与其一致）", expected))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -1563,7 +1561,7 @@ extension SpatialStudioView {
                             actionMessage = ok ? "校准成功，已保存此姿态来源的方向" : "未取得有效偏航：请先校准正前方，再向右转至少 12° 后重试。"
                         }
                         .controlSize(.small)
-                        .disabled(player.liveInput.busy)
+                        .disabled(input.liveInputBusy)
                         Button("恢复自动方向（草稿）") {
                             edit { $0.next.setYawOverride(nil, for: $0.trackerSource) }
                         }
@@ -1579,7 +1577,7 @@ extension SpatialStudioView {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(player.spatialStatusText)
+            StudioLiveStatusLabel(player: playerBox.player)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let actionMessage {
@@ -1692,8 +1690,8 @@ extension SpatialStudioView {
             Button(title) { player.applyDSPSettingsToCurrentTrack() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .disabled(player.currentTrack == nil || player.liveInput.busy)
-            Text(player.currentTrack == nil ? "当前无本地曲目，随下次播放生效" : "立即重载当前曲目并保留播放位置")
+                .disabled(!input.hasCurrentTrack || input.liveInputBusy)
+            Text(!input.hasCurrentTrack ? "当前无本地曲目，随下次播放生效" : "立即重载当前曲目并保留播放位置")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -1741,7 +1739,7 @@ extension SpatialStudioView {
             return AnyView(VStack(alignment: .leading, spacing: 10) {
                 ParamRowScaffold(descriptor: desc(key), inactiveReason: !player.upsamplingEnabled ? "升频开关已关闭。" : nil, controlDisabled: false, highlighted: highlightedKey == key) {
                     Picker("升频倍率", selection: Binding(
-                        get: { player.effectiveUpsamplingFactor },
+                        get: { input.effectiveUpsamplingFactor },
                         set: { player.upsamplingFactor = $0 }
                     )) {
                         Text("2×（88.2 / 96 kHz）").tag(2)
@@ -2083,7 +2081,7 @@ extension SpatialStudioView {
         case "next.fdnEnabled":
             return tog(key, raw: raw, value: binding(\.next.fdnEnabled), disabled: false,
                        extra: draft.next.fdnEnabled
-                        ? SpatialSettings.fdnCostDescription(durationSeconds: player.currentTrack?.duration, sampleRate: player.currentTrack?.sampleRate ?? 48_000)
+                        ? SpatialSettings.fdnCostDescription(durationSeconds: input.currentTrackDuration, sampleRate: input.currentTrackSampleRate ?? 48_000)
                         : nil)
         case "next.jointRoomBudget":
             return tog(key, raw: raw, value: binding(\.next.jointRoomBudget), disabled: false,
@@ -2246,4 +2244,27 @@ extension SpatialStudioView {
             .foregroundStyle(.secondary)
             .padding(.leading, 10)
     }
+}
+
+private struct StudioLiveStatusBlock: View {
+    @ObservedObject var player: AudioPlayer
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LabeledContent("已应用信号路径", value: player.spatialRenderSummary)
+                .font(.caption)
+            LabeledContent("运行状态", value: player.spatialStatusText)
+                .font(.caption)
+            if !player.rendererNote.isEmpty { Text(player.rendererNote).font(.caption).foregroundStyle(.secondary) }
+            if !player.guidanceStatus.isEmpty { Text(player.guidanceStatus).font(.caption).foregroundStyle(.secondary) }
+            if !player.preparationStage.isEmpty {
+                LabeledContent("当前准备任务", value: player.preparationStage).font(.caption)
+                if player.preparedFraction > 0 { ProgressView(value: player.preparedFraction) }
+            }
+        }
+    }
+}
+
+private struct StudioLiveStatusLabel: View {
+    @ObservedObject var player: AudioPlayer
+    var body: some View { Text(player.spatialStatusText) }
 }

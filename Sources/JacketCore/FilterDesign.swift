@@ -216,7 +216,7 @@ public struct FilterDesignSolution: Sendable {
 
 // MARK: - Measured response of the coefficients actually in use
 
-public struct FilterResponseMeasurement: Sendable {
+public struct FilterResponseMeasurement: Sendable, Equatable {
     public let frequenciesHz: [Double]
     public let magnitudeDb: [Double]
     public let groupDelayMs: [Double]

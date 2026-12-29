@@ -1,10 +1,10 @@
-# Jacket 0.17.0（`kimi` 分支）开发与验证工作报告
+# Jacket 0.17.1（`kimi` 分支，Build 91）开发与验证工作报告
 
 - **项目仓库**：`MAXYXAM12/Jacket`（基于 `main` 最新提交 `3cc11de`，0.16.4 build 81）
 - **分支**：`kimi`（远端地址：`https://github.com/MAXYXAM12/Jacket/tree/kimi`）
-- **可直接测试的本地 DMG**：`/Users/max/Desktop/Jacket-Kimi Code/Jacket-0.17.0.dmg`（大小约 9.6 MB，临时签名 ad-hoc，未经 Apple 公证）
-  - DMG 的 SHA-256：`2086e082eee9581a624e57e55d33f2c81e9767bc9981899e1ef93e052507e576`
-  - 同名校验文件与预设压缩包位于仓库 `dist/`（`Jacket-0.17.0.dmg.sha256`、`Jacket-0.17.0-Presets.zip`）。
+- **可直接测试的本地 DMG**：`/Users/max/Desktop/Jacket-Kimi Code/Jacket-0.17.1.dmg`（大小约 9.6 MB，临时签名 ad-hoc，未经 Apple 公证）
+  - DMG 的 SHA-256：`869fd869c19870a2c7afd5b9bd5c41641aa36adcfec14214f965dbc4b76a6606`
+  - 同名校验文件与预设压缩包位于仓库 `dist/`（`Jacket-0.17.1.dmg.sha256`、`Jacket-0.17.1-Presets.zip`）。
 - **源码预设**：仓库 `Resources/Presets/*.json`（App 内已打包进 `Contents/Resources/Presets`，DMG 根目录也另附「精选预设」文件夹）。
 
 ## 一、交付内容速览
@@ -16,7 +16,7 @@
 | 3. 外部化与算法/保真最优两类 JSON 预设 | 生成 **6 个 JSON 预设**（3 个外部化 `EXT-1..3`、3 个保真 `FID-1..3`），全部由寻优器在留出集验证通过后选出，随包内置并可单独分发 | `Resources/Presets/`、App「参数预设」顶部、DMG「精选预设」文件夹 |
 | 交付 1：GitHub 上传 `kimi` 分支 | 本地与远端分支名均为 `kimi`，提交带项目要求的 DCO `Signed-off-by`，推送不触发发布工作流（`publish.yml` 只在 `main` 运行） | `https://github.com/MAXYXAM12/Jacket/tree/kimi` |
 | 交付 2：工作报告 | 本文（同时放入分支 `Docs/Report-kimi.md` 与本地工作区根目录） | `Docs/Report-kimi.md` |
-| 交付 3：本地 DMG | `Jacket-0.17.0.dmg`（已挂载验证签名校验、内置预设、启动实测） | `/Users/max/Desktop/Jacket-Kimi Code/Jacket-0.17.0.dmg` |
+| 交付 3：本地 DMG | `Jacket-0.17.1.dmg`（已挂载验证签名校验、内置预设、启动实测） | `/Users/max/Desktop/Jacket-Kimi Code/Jacket-0.17.1.dmg` |
 
 ---
 
@@ -223,19 +223,57 @@
 
 ### 5.3 DMG 实测验证
 
-- `zsh Scripts/package.sh --dmg` 退出码 **0**，SDK 链接版本检查 `Jacket SDK: 27.3 (active: 27.3)`，`JacketAnalyzer` 正确链接 `MusicUnderstanding.framework`（系统 27.3 SDK 条件校验通过）。
-- 打包前全部 **26 项离线门禁套件**依次执行并全部 PASS（原有 24 项 + 新增 `--spatial-lab-core`、`--spatial-lab-binaural`），日志 `grep FAIL` 为 0 条。
-- `package.sh` 内置 HFS+ `makehybrid` FinderInfo 清理与 `--verify` 复核、`hdiutil verify` 以及**只读挂载后的 strict 签名校验**均输出 PASS。
-- 本人随后第二次独立挂载该 DMG 复核：根目录含 `Jacket.app`、`Applications -> /Applications` 符号链接以及 `精选预设/` 文件夹（6 个 `.json` 预设 + `预设说明.md`）；App bundle 内 `Contents/Resources/Presets/` 同样包含 6 个预设 JSON 与 `README.md`；`Info.plist` 版本为 **0.17.0 (90)**。
-- 挂载目录中的 `Jacket.app` 与拷出到 `/tmp/Jacket-DMG-Test/Jacket.app` 后的 `Jacket.app` 均通过 `codesign --verify --deep --strict`；SHA-256 校验 `shasum -a 256 -c Jacket-0.17.0.dmg.sha256` 结果 **OK**。
-- **真实 GUI 启动实测**：从 `/tmp/Jacket-DMG-Test/Jacket.app` 用 `open -n` 启动正式 bundle（不使用命令行测试参数），6 秒后确认进程存活且可执行文件路径确为该 bundle 内 `Contents/MacOS/Jacket`，随后 `SIGTERM` 干净退出无残留。（辅助功能权限未授予，未做脚本点击，但所有设置视图均已在 `.app` bundle 内离屏渲染为 PNG 逐张目检。）
-- **App bundle 内子进程与内置预设实测**：直接运行 bundle 内 `Contents/MacOS/JacketAnalyzer probe-lab` 对 bundle 内 `Resources/Presets` 里的预设做真实双耳离线评测，正常返回且安全门通过；从 bundle 二进制渲染「参数预设」页快照，确认 **6 张内置精选预设卡全部显示**（来源路径为 `.app/Contents/Resources/Presets`、标签与专属说明文案正确），且本机原有个人预设完整保留未受影响。
+- `zsh Scripts/package.sh --dmg` 退出码 **0**，SDK 链接版本检查 `Jacket SDK: 27.3 (active: 27.3)`，`JacketAnalyzer` 正确链接 `MusicUnderstanding.framework`。
+- 打包前全部 **26 项离线门禁套件**依次执行并全部 PASS（含 `--spatial-lab-core`、`--spatial-lab-binaural` 与 6 个内置预设 JSON 门禁），日志中无 `FAIL`。
+- `package.sh` 内置 HFS+ FinderInfo 清理、`hdiutil verify` 及**只读挂载后的 strict 签名校验**均输出 PASS。
+- 第二次独立挂载 `Jacket-0.17.1.dmg` 复核：根目录含 `Jacket.app`、`Applications` 链接与 `精选预设/`（6 个 JSON + `预设说明.md`）；`Contents/Resources/Presets/` 内含 6 个预设 JSON 与 `README.md`；版本号确认为 **0.17.1 (91)**。
+- 挂载中及拷出的 `Jacket.app` 均通过 `codesign --verify --deep --strict`；工作区根目录的 `Jacket-0.17.1.dmg` 通过 `shasum -a 256 -c Jacket-0.17.1.dmg.sha256`（结果 OK）。
+- **DMG 二进制实测缩放与风暴隔离自检**：从 DMG 拷出的 `Jacket` 二进制放进独立 Bundle ID 测试包，运行 `JACKET_SETTINGS_RESIZE_SELFTEST`，进程退出码 **0**（`pass = true`）：窗口 `styleMask` 含 `.resizable`、拉大 `1360×900` 与缩小 `940×620` 均精确生效、39 次模拟刷新风暴期间 `SpatialStudioView.body` 重算 **0 次**。
+- **正常 GUI 启动实测**：将 DMG 内 `Jacket.app` 拷到 `/tmp/Jacket0171-DMG-Test/` 后用 `open -n` 正常启动（不带任何测试环境变量），5 秒后确认进程存活且路径为该 bundle 的 `Contents/MacOS/Jacket`，随后 `SIGTERM` 干净退出。
 
-代码与配置变更规模：修改 Swift 源码 9 个文件 + 新增 Swift 源码 16 个文件（`Sources/JacketCore` 9 个、`Sources/Jacket` 6 个、`Tests/JacketTests` 1 个），另更新打包脚本、CI 配置、`Info.plist`、思维导图与多份文档；代码净增约 1.28 万行（新增约 15,374 行 / 删除 2,531 行，不含文档与预设 JSON）。
+### 5.4 0.17.1 热修：设置窗口缩放与滑动流畅度（针对实测反馈）
+
+收到试用 0.17.0（Build 90）后反馈的「设置窗口不能放大缩小」和「滑动变慢」，对正在运行的进程做了只读 `sample` 采样、`top`/`ps -M` 与 `UserDefaults` 核对，定位如下：
+
+1. **主界面曲库代码未被改动**：`ContentView.swift`、`LibraryViews.swift`、`AlbumPageView.swift`、`ArtistPageView.swift`、`PlaybackFacade.swift` 以及 `AudioPlayer.swift` 相对 `origin/main` 的 `git diff` 全部为空。
+2. **采样时进程内的现实负载**：
+   - 被采样的 Jacket（从 `/Volumes/Jacket 1` 启动的 0.17.0）持久化设置里 `trackingEnabled = true`、`trackerSource = visionCamera`——**摄像头 Vision 头动追踪当时正在运行**：`cameracaptured` 占约 18% CPU，进程内有 12 个 `ANEServicesThread` 与 `VNFaceBBoxAligner` 人脸对齐调用栈，进程物理内存约 1.5 GB（峰值 2.1 GB），系统可用物理内存一度降到约 0.8 GB 并伴随 swap 换页。摄像头头追本身在 0.16.4 就有，开启时确实会消耗摄像头与神经网络算力。
+   - 进程 22 分钟累计消耗约 25.9 分钟 CPU 时间（平均超过 1.1 核满载），主线程栈中大量出现 `NSWindow layoutIfNeeded` → `NSHostingView.layout` → `SpatialStudioView` / `SettingsView` / `SpatialStage` / `ParamRowScaffold` / `Picker` 列表布局。
+3. **0.17.0 重做设置页时引入的三个设置页自身问题（本次已全部修复）**：
+   - **窗口固定尺寸**：SwiftUI `Settings` scene 默认偏好窗口策略未开 `.resizable`，内容列又被限制在最大宽 760 pt。
+   - **eager `VStack` 全量实例化**：旧版 `Form` 由 AppKit 懒加载行，而初版重做改成了 `ScrollView { VStack }`；专家层默认展开全部 11 层卡，导致全部 100+ 滑块/输入框/Picker 与房间衰减 Swift Charts 在滚出屏幕后依然全部存活并参与每次布局。
+   - **播放/头动状态刷新扩散**：`AudioPlayer` 播放时以 10 Hz 发布 `currentTime`、每 0.5 s 发布一次 `spatialStatusText`（追踪时含实时角度与预测状态字符串），而 `SettingsView`、`SpatialStudioView` 等都通过 `@EnvironmentObject` 订阅了整个 `player` 的 `objectWillChange`——于是每 0.1 秒把整个设置树全量重算重排一次，抢占主线程，既拖慢设置页本身，也拖慢同进程的主界面滑动。
+
+**修复内容**：
+
+- `Settings` scene 声明 `.windowResizability(.contentMinSize)`，并在 `SettingsView` 加入基于 `viewDidMoveToWindow` 的 `NSWindow` 配置器（`SettingsWindowResizeEnforcer`），通过带防递归保护的 KVO 监听 `styleMask`、`contentMinSize`、`contentMaxSize`：一旦 SwiftUI 偏好窗口控制器把 `.resizable` 剥掉或锁死最大尺寸就立即恢复。默认初始内容尺寸约 1120×780、最小 880×540、最大不限制，并去掉空间调校、探针中心、主页、预设页的 760 pt 宽度上限。
+- 新增 `SettingsLazyStack`：真实交互使用 `LazyVStack`（只实例化视口附近的层级卡），离屏快照时自动退回 `VStack` 保证完整 PNG。
+- 新增 `SettingsPlayerBox`（非观察句柄，按钮动作直接调用 `player` 方法而不订阅 `objectWillChange`）与 `SettingsPlayerReactive`（仅包含行内真正渲染字段的 `Equatable` 快照），给 `SpatialStudioView`、`SoundHomeView`、`SpatialLabCenterView` 与各子表单、`ListeningPresetView` 加 `.equatable()`；高频变化的 `spatialStatusText` 与播放状态块移进极小的局部 `@ObservedObject` 叶子视图；`FilterResponseView`、`SpatialStage`、`SideResponsePreview`、`RoomDecayPreview`、`EarlyReflectionPreview` 加 `.equatable()` 避免播放时无意义重绘图表。
+- 新增环境变量自检钩子 `JACKET_SETTINGS_RESIZE_SELFTEST=<输出.json路径>`（仅设置该环境变量时运行，正常启动与使用完全无感；它会通过主窗口 `@Environment(\.openSettings)` 打开真实 `Settings` scene 窗口，测试窗口缩放与刷新风暴隔离）。
+
+**自检实测（独立 Bundle ID 测试包，运行真实 App `Settings` scene 窗口）**：
+
+| 自检指标 | 实测结果 |
+| --- | --- |
+| `pass` / 进程退出码 | `True` / 0 |
+| 窗口 `styleMask` 含 `.resizable`（风暴结束后复查） | `True`（原始 mask `32779`） |
+| 最小内容尺寸 `minContentSize` / `minSize` | `[880, 540]` / `[880, 540]` |
+| 程序化拉大后实际内容尺寸 | `[1360, 900]`（目标 1360×900） |
+| 程序化缩小后实际内容尺寸 | `[940, 620]`（目标 940×620） |
+| 模拟 `player.objectWillChange` 风暴次数（25 Hz × 1.6 s） | `39` 次 |
+| 风暴期间 `SpatialStudioView.body` 实际重算次数 | **`0` 次**（修复前每次都会重算） |
+| 风暴期间全进程 CPU 时间（含主窗口与全部事件处理） | `373` ms |
+
+关于主界面顺滑度：主界面曲库列表代码确实未改动；但 0.17.0 设置页开着时以 10 Hz 重排整个专家层视图树，会与主界面争夺同一个主线程与 WindowServer 渲染资源（采样中 WindowServer 也占约 36% CPU）。0.17.1 消除这种无效重算后，开着设置也不会用无效布局计算拖慢主窗口。若不需要头动追踪，在「空间调校 → 简洁」把「头动追踪」设为「固定正前方」并点「应用更改」（或在「声音主页」点「宽场外部化」一键目标，内置目标不开启追踪）即可关闭摄像头采集，进一步释放 CPU 与内存。
+
+
+- **GitHub CI 补充说明**：`kimi` 分支代码已正常推送到 GitHub。GitHub Actions `macOS checks` 在推送后两次被触发，但两次都出现 `runner_id = 0`、`steps_count = 0`（在 `macos-26` 队列等待约 15 分钟未分配到任何托管 runner 后被取消，未执行任何代码步骤，非编译或测试失败）。按你的指示不再重试该 CI，改用本机全量门禁与实机测试验证。
 
 ---
 
 ## 六、复现指南与边界说明
+
+累计相对 `origin/main`（不含文档与预设 JSON）变更代码/配置相关文件 39 个（其中新增代码/测试文件 24 个，含本次热修新增的 `SettingsPlayerBridge.swift`），累计新增约 16,479 行、删除约 2,519 行（含测试与基准引擎）。
 
 ### 6.1 常用命令（在仓库根目录执行）
 

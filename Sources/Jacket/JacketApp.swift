@@ -275,6 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // trigger files polled at runtime instead of at launch.
         startDiagnosticWatcher(supportDirectory)
         #endif
+        SettingsResizeSelfTest.scheduleIfRequested()
     }
 
     #if DEBUG
@@ -388,6 +389,7 @@ struct JacketApp: App {
     var body: some Scene {
         WindowGroup("Jacket") {
             ContentView()
+                .background(SettingsSelfTestOpenTrigger())
                 .modifier(SpatialExportPresentation(controller:playback.spatialExport))
                 .environmentObject(library)
                 .environmentObject(playback)
@@ -475,5 +477,6 @@ struct JacketApp: App {
                 .environmentObject(appleMusicRuntime)
                 .preferredColorScheme(preferredAppearance)
         }
+        .windowResizability(.contentMinSize)
     }
 }

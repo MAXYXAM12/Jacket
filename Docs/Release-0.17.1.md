@@ -1,6 +1,12 @@
-# Jacket 0.17.0（Build 90，`kimi` 分支）
+# Jacket 0.17.1（Build 91，`kimi` 分支）
 
 本版本聚焦于三件事：厘清空间音频 DSP 层级并彻底重做设置中心；把「空间探针」扩展为带评测、寻优与留出验证的闭环机制；输出两组经过数字域评测的内置 JSON 预设。
+
+## 0.17.1 热修（窗口缩放与设置/主界面流畅度）
+
+- 设置窗口支持自由拖拽边缘/角落缩放、最大化与全屏（`Settings` scene `.windowResizability(.contentMinSize)` 加 `NSWindow` `styleMask` / 最大最小尺寸 KVO 守护，防止 SwiftUI 偏好窗口控制器剥掉 `.resizable`），默认初始尺寸调大到约 1120×780，最小 880×540；去掉空间调校、探针中心、主页和预设页 760 pt 的最大宽度限制，放大窗口即可同屏看到更多参数与更宽滑块。
+- 修复设置页在播放/头动追踪时卡顿、进而抢占主界面滑动的问题：旧版 `Form` 是 AppKit 懒加载行，新版此前用 eager `ScrollView { VStack }` 一次性实例化全部 11 张层级卡与 100+ 参数行及房间衰减图表；现改为真实交互时 `LazyVStack`（快照模式保留 eager 以输出完整 PNG）。
+- 用非观察句柄 + `Equatable` 反应式快照 + `.equatable()` 隔离 `AudioPlayer` 的 10 Hz `currentTime` 与头动状态发布对 `SpatialStudioView`、`SoundHomeView`、`SpatialLabCenterView` 及其子表单、`ListeningPresetView` 的整树重算；实时状态字符串移到极小的局部订阅叶子视图；`FilterResponseView`、`SpatialStage`、`RoomDecayPreview`、`EarlyReflectionPreview` 等图表视图加 `.equatable()` 避免播放时无意义重绘 Swift Charts。
 
 ## 设置中心重做
 

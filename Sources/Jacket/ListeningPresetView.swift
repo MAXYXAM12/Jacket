@@ -3,12 +3,18 @@ import SwiftUI
 import UniformTypeIdentifiers
 @_spi(Validation) import JacketCore
 
-struct ListeningPresetView: View {
-    @EnvironmentObject private var player: AudioPlayer
+struct ListeningPresetView: View, Equatable {
+    private var player: AudioPlayer { playerBox.player }
     @AppStorage("jacket.presets.v1") private var data = Data()
     @ObservedObject var store: SpatialDraftStore
     var navRequest: NavAnchorRequest? = nil
     var navigator: SettingsNavigator = SettingsNavigator(go: { _, _, _ in })
+    var playerBox: SettingsPlayerBox
+    var input: SettingsPlayerReactive
+
+    static func == (lhs: ListeningPresetView, rhs: ListeningPresetView) -> Bool {
+        lhs.store === rhs.store && lhs.input == rhs.input && lhs.navRequest == rhs.navRequest
+    }
 
     @ViewState private var presets: [ListeningPreset] = []
     @ViewState private var name = ""
@@ -21,13 +27,13 @@ struct ListeningPresetView: View {
     @ViewState private var bundledItems: [BundledPresetItem] = []
 
     private var draftDirty: Bool { store.draft != player.spatialSettings }
-    private var liveBusy: Bool { player.liveInput.busy || player.liveInput.awaitingTapCleanup }
+    private var liveBusy: Bool { input.liveInputBusy || input.liveInputAwaitingCleanup }
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                SettingsLazyStack(alignment: .leading, spacing: 14) {
                     newPresetCard
                     if draftDirty {
                         draftConflictBanner
@@ -41,8 +47,7 @@ struct ListeningPresetView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 16)
-                .frame(maxWidth: 760, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onAppear {
                 reloadLibrary()

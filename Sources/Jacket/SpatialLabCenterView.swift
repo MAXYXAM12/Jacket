@@ -478,13 +478,18 @@ enum LabMetricCatalog {
 
 // MARK: - Lab center container
 
-struct SpatialLabCenterView: View {
-    @EnvironmentObject private var player: AudioPlayer
+struct SpatialLabCenterView: View, Equatable {
     @ObservedObject var probe: SpatialProbeSession
     @ObservedObject var lab: SpatialLabViewModel
     @ObservedObject var draftStore: SpatialDraftStore
     var navRequest: NavAnchorRequest? = nil
     var navigator: SettingsNavigator = SettingsNavigator(go: { _, _, _ in })
+    var playerBox: SettingsPlayerBox
+    var input: SettingsPlayerReactive
+
+    static func == (lhs: SpatialLabCenterView, rhs: SpatialLabCenterView) -> Bool {
+        lhs.probe === rhs.probe && lhs.lab === rhs.lab && lhs.draftStore === rhs.draftStore && lhs.input == rhs.input && lhs.navRequest == rhs.navRequest
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -502,9 +507,9 @@ struct SpatialLabCenterView: View {
 
             switch probe.tab {
             case .checkup:
-                LabCheckupView(lab: lab, draftStore: draftStore, navigator: navigator)
+                LabCheckupView(lab: lab, draftStore: draftStore, navigator: navigator, playerBox: playerBox, input: input).equatable()
             case .optimize:
-                LabOptimizeView(lab: lab, draftStore: draftStore, navigator: navigator)
+                LabOptimizeView(lab: lab, draftStore: draftStore, navigator: navigator, playerBox: playerBox, input: input).equatable()
             case .probe:
                 SpatialProbeView(
                     session: probe,
@@ -513,7 +518,7 @@ struct SpatialLabCenterView: View {
                     onGoSpatial: { navigator.open("spatial", anchor: "tier:simple", tier: .simple) }
                 )
             case .audit:
-                LabAuditView(draftStore: draftStore, navigator: navigator)
+                LabAuditView(draftStore: draftStore, navigator: navigator, playerBox: playerBox, input: input).equatable()
             }
         }
         .tint(JacketTheme.accent)
@@ -564,11 +569,14 @@ struct SpatialLabCenterView: View {
 
 // MARK: - Tab 1: Checkup & comparison
 
-private struct LabCheckupView: View {
-    @EnvironmentObject private var player: AudioPlayer
+private struct LabCheckupView: View, Equatable {
     @ObservedObject var lab: SpatialLabViewModel
     @ObservedObject var draftStore: SpatialDraftStore
     var navigator: SettingsNavigator
+    var playerBox: SettingsPlayerBox
+    var input: SettingsPlayerReactive
+    private var player: AudioPlayer { playerBox.player }
+    static func == (lhs: LabCheckupView, rhs: LabCheckupView) -> Bool { lhs.lab === rhs.lab && lhs.draftStore === rhs.draftStore && lhs.input == rhs.input }
 
     @ViewState private var includeDraft = true
     @ViewState private var includeApplied = true
@@ -623,7 +631,7 @@ private struct LabCheckupView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            SettingsLazyStack(alignment: .leading, spacing: 14) {
                 selectorCard
                 optionsCard
                 runCard
@@ -649,7 +657,7 @@ private struct LabCheckupView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
-            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .onAppear(perform: loadListsIfNeeded)
@@ -1360,11 +1368,14 @@ private struct LabCheckupView: View {
 
 // MARK: - Tab 2: Optimization
 
-private struct LabOptimizeView: View {
-    @EnvironmentObject private var player: AudioPlayer
+private struct LabOptimizeView: View, Equatable {
     @ObservedObject var lab: SpatialLabViewModel
     @ObservedObject var draftStore: SpatialDraftStore
     var navigator: SettingsNavigator
+    var playerBox: SettingsPlayerBox
+    var input: SettingsPlayerReactive
+    private var player: AudioPlayer { playerBox.player }
+    static func == (lhs: LabOptimizeView, rhs: LabOptimizeView) -> Bool { lhs.lab === rhs.lab && lhs.draftStore === rhs.draftStore && lhs.input == rhs.input }
 
     @ViewState private var goal: SpatialLabGoal = .externalization
     @ViewState private var customWeights = SpatialScoreWeights.preset(for: .externalization)
@@ -1410,7 +1421,7 @@ private struct LabOptimizeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            SettingsLazyStack(alignment: .leading, spacing: 14) {
                 methodOverviewCard
                 goalAndWeightsCard
                 scopeAndBudgetCard
@@ -1442,7 +1453,7 @@ private struct LabOptimizeView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
-            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .onChange(of: goal) { _, newGoal in
@@ -2137,10 +2148,13 @@ private struct LabOptimizeView: View {
 
 // MARK: - Tab 4: Chain audit
 
-private struct LabAuditView: View {
-    @EnvironmentObject private var player: AudioPlayer
+private struct LabAuditView: View, Equatable {
     @ObservedObject var draftStore: SpatialDraftStore
     var navigator: SettingsNavigator
+    var playerBox: SettingsPlayerBox
+    var input: SettingsPlayerReactive
+    private var player: AudioPlayer { playerBox.player }
+    static func == (lhs: LabAuditView, rhs: LabAuditView) -> Bool { lhs.draftStore === rhs.draftStore && lhs.input == rhs.input }
 
     @ViewState private var measuringAudit = false
     @ViewState private var audit: SpatialAudit?
@@ -2152,14 +2166,14 @@ private struct LabAuditView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            SettingsLazyStack(alignment: .leading, spacing: 14) {
                 hierarchySummaryCard
                 preBinauralAuditCard
                 appleImpulseCard
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
-            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
     }

@@ -75,7 +75,7 @@ struct BasicSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                SettingsLazyStack(alignment: .leading, spacing: 14) {
                     switch canonicalPanel {
                     case "appearance":
                         appearanceCard
@@ -97,7 +97,7 @@ struct BasicSettingsView: View {
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 18)
-                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: 1120, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .onAppear { applyAnchor(navRequest, proxy: proxy) }
@@ -742,7 +742,7 @@ struct BasicSettingsView: View {
                         passed: true
                     )
                 }
-                FilterResponseView(measurement: response, spec: spec)
+                FilterResponseView(measurement: response, spec: spec).equatable()
                     .opacity(isMeasuring ? 0.4 : 1)
             } else {
                 HStack(spacing: 8) {

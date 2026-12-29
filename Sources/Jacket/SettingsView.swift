@@ -124,7 +124,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        let idealHeight = min(820, max(560, (NSScreen.main?.visibleFrame.height ?? 860) - 100))
+        let idealHeight = min(780, max(560, (NSScreen.main?.visibleFrame.height ?? 860) - 90))
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 200)
@@ -143,10 +143,13 @@ struct SettingsView: View {
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .modifier(SettingsWindowFrameModifier(snapshotHeight: snapshotHeight, snapshotWidth: snapshotWidth, idealHeight: idealHeight))
+        .background(SettingsWindowResizeEnforcer(enabled: snapshotHeight == nil))
+        .environment(\.isSettingsSnapshot, snapshotHeight != nil)
         .tint(JacketTheme.accent)
         .onAppear {
             draftStore.sync(from: player)
             migrateLegacyPageIfNeeded()
+            SelfTestTickBridge.shared.onFire = { [weak player] in player?.objectWillChange.send() }
         }
         .onChange(of: player.spatialSettings) { _, newValue in
             draftStore.syncExternal(newValue)
@@ -168,6 +171,9 @@ struct SettingsView: View {
             }
         }
     }
+
+    private var playerBox: SettingsPlayerBox { SettingsPlayerBox(player) }
+    private var reactiveInput: SettingsPlayerReactive { SettingsPlayerReactive.make(from: player, draft: draftStore.draft) }
 
     // MARK: - Sidebar
 
@@ -430,13 +436,13 @@ struct SettingsView: View {
         } else {
             switch currentPageID {
             case "home":
-                SoundHomeView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator)
+                SoundHomeView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput).equatable()
             case "spatial":
-                SpatialStudioView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator)
+                SpatialStudioView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput).equatable()
             case "lab":
-                SpatialLabCenterView(probe: probeSession, lab: labModel, draftStore: draftStore, navRequest: effectiveNavRequest, navigator: navigator)
+                SpatialLabCenterView(probe: probeSession, lab: labModel, draftStore: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput).equatable()
             case "presets":
-                ListeningPresetView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator)
+                ListeningPresetView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput).equatable()
             case "live":
                 VStack(spacing: 0) {
                     liveInputBanner
@@ -453,7 +459,7 @@ struct SettingsView: View {
                 )
                 .id(currentPageID)
             default:
-                SoundHomeView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator)
+                SoundHomeView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput).equatable()
             }
         }
     }
@@ -543,7 +549,7 @@ private struct SettingsWindowFrameModifier: ViewModifier {
         } else {
             content.frame(
                 minWidth: 880,
-                idealWidth: snapshotWidth ?? 980,
+                idealWidth: snapshotWidth ?? 1120,
                 maxWidth: .infinity,
                 minHeight: 540,
                 idealHeight: idealHeight,

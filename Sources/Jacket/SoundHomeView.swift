@@ -144,11 +144,17 @@ enum SpatialGoalQuickApply {
     }
 }
 
-struct SoundHomeView: View {
-    @EnvironmentObject private var player: AudioPlayer
+struct SoundHomeView: View, Equatable {
     @ObservedObject var store: SpatialDraftStore
     var navRequest: NavAnchorRequest? = nil
     var navigator: SettingsNavigator = SettingsNavigator(go: { _, _, _ in })
+    var playerBox: SettingsPlayerBox
+    var input: SettingsPlayerReactive
+    private var player: AudioPlayer { playerBox.player }
+
+    static func == (lhs: SoundHomeView, rhs: SoundHomeView) -> Bool {
+        lhs.store === rhs.store && lhs.input == rhs.input && lhs.navRequest == rhs.navRequest
+    }
 
     @ViewState private var chainSource = 0
     @ViewState private var highlightedID: String?
@@ -187,7 +193,7 @@ struct SoundHomeView: View {
 
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                SettingsLazyStack(alignment: .leading, spacing: 14) {
                     goalsCard
                     macroCard
                     chainCard(reports: reports)
@@ -195,8 +201,7 @@ struct SoundHomeView: View {
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 20)
-                .frame(maxWidth: 760, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onAppear { applyAnchor(navRequest, proxy: proxy) }
             .onChange(of: navRequest?.id) { _, _ in applyAnchor(navRequest, proxy: proxy) }

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Response plots computed from the *actual* polyphase coefficients used by
 /// the player — not from a re-created "equivalent" filter.
-struct FilterResponseView: View {
+struct FilterResponseView: View, Equatable {
     let measurement: FilterResponseMeasurement
     let spec: FilterDesignSpec
 
