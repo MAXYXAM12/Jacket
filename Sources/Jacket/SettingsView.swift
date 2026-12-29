@@ -135,7 +135,7 @@ struct SettingsView: View {
                 Divider()
                 detailArea
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if draftDirty || currentPageID == "spatial" {
+                if draftDirty || currentPageID == "spatial" || currentPageID == "binaural" {
                     Divider()
                     draftBar
                 }
@@ -336,7 +336,7 @@ struct SettingsView: View {
 
     private func navRow(_ item: SettingsNavItem) -> some View {
         let selected = currentPageID == item.id
-        let showDraftDot = draftDirty && (item.id == "spatial" || item.id == "presets")
+        let showDraftDot = draftDirty && (item.id == "spatial" || item.id == "binaural" || item.id == "presets")
         let showSpinner = item.id == "lab" && (probeSession.running || labModel.running)
         return Button {
             query = ""
@@ -408,7 +408,7 @@ struct SettingsView: View {
                 .controlSize(.small)
             }
 
-            if draftDirty && currentPageID != "spatial" {
+            if draftDirty && currentPageID != "spatial" && currentPageID != "binaural" {
                 Button {
                     selectPage("spatial", anchor: "tier:simple", tier: .simple)
                 } label: {
@@ -438,7 +438,9 @@ struct SettingsView: View {
             case "home":
                 SoundHomeView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput).equatable()
             case "spatial":
-                SpatialStudioView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput).equatable()
+                SpatialStudioView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput, scope: .spatialMain).equatable()
+            case "binaural":
+                SpatialStudioView(store: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput, scope: .binauralHead).equatable()
             case "lab":
                 SpatialLabCenterView(probe: probeSession, lab: labModel, draftStore: draftStore, navRequest: effectiveNavRequest, navigator: navigator, playerBox: playerBox, input: reactiveInput).equatable()
             case "presets":

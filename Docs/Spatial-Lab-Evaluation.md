@@ -92,7 +92,7 @@ Jacket 的空间路由是**交叉淡化叠加**结构，而不是分轨播放器
 以下任一项失败，`safetyGatePassed = false`，加权总分直接为 `0`，UI 显示红底「安全门未通过」并排在排行榜末尾：
 
 - 渲染出现任何非有限采样（`nonfiniteSamples > 0`）或离线渲染抛错；
-- 双耳数字输出真峰超过 `+0.2 dBTP`（`truePeakDbTP > 0.2`）；
+- ~~双耳数字输出真峰超过 `+0.2 dBTP`~~（0.18.0 起移除：链路后级 Core Audio 有充足数字衰减时，超过 0 dBTP 的真峰不再判安全失败，`truePeakDbTP` 仅作参考展示）；
 - P/A 互补重构最大误差超过 `1e-3`；
 - 单声道折叠严重反相抵消（`monoLossDb < -18 dB`）；
 - 静态检查中存在 `.error` 级冲突（例如残余级与发送级协方差同时非零、自定义 HRIR 与头追同时开启等）。
@@ -104,9 +104,9 @@ Jacket 的空间路由是**交叉淡化叠加**结构，而不是分轨播放器
 - **音色保真 `timbre`**：随 `spectrumErrorDb`、超阈值梳状残差/谱谷/斜率误差/8–12 kHz 变化/瞬态 crest 损失递增而扣分。
 - **结像定位 `imaging`**：由方位误差、中置 `|ILD|`、前向 ILD 宽度、±15° 聚焦能量占比加分，并扣 `musicIaccShift`。
 - **外部化与包围 `externalization`**：奖励低晚场 IACC（去相关）、高 `wrapAroundFraction`（侧后环绕能量），DRR 以约 10 dB 适中区间为峰值（纯干超高 DRR 与过湿低 DRR 都不给满分），并惩罚过高梳状染色。
-- **分离纯净 `separation`**：自适应 P/A 激活时按 SDR、A→P / P→A LSR、纯度泄漏、DSR 与 `ambientSendCompleteness` 计算；非自适应方案按 `stereoIsolationDb`（L→R / R→L 串音隔离度）、`musicIaccShift` 与梳状染色计算，并在 `notes` 明确注明口径差异。
+- **分离纯净 `separation`**：自适应 P/A 激活时按 SI-SDR（0.18.0 起替代原始 SDR，避免整体增益差干扰）、A→P / P→A LSR、纯度泄漏、DSR 计算（0.18.0 同时移除了与分离质量无关的 `sendFactor` 奖励）；非自适应方案按 `stereoIsolationDb`（L→R / R→L 串音隔离度）、`musicIaccShift` 与梳状染色计算，并在 `notes` 明确注明口径差异。
 - **空间稳定 `stability`**：主要由单声道抵消惩罚与过大静态衰减偏移决定。
-- **电平安全 `safety`**：通过硬门后按真峰余量与单声道裕量给分；最终加权分 `weightedScore = Σ(w_i · sub_i) × (0.5 + 0.5 · safety/100)`，安全门未通过时返回 `0`。
+- **电平安全 `safety`**：通过硬门后按单声道折叠裕量给分（`100 - max(0, monoLossDb + 3) × 3`），不再检查或奖励真峰余量；最终加权分 `weightedScore = Σ(w_i · sub_i) × (0.5 + 0.5 · safety/100)`，安全门未通过时返回 `0`。
 
 三个内置目标权重（`SpatialScoreWeights.preset(for:)`）：
 

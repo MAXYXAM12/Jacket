@@ -111,32 +111,20 @@ enum BundledPresets {
         }
 
         if prefixMatches("EXT-1") {
-            return (category.isEmpty ? "外部化" : category, "首选外部化",
-                    "Wiener P2 高分离分解配合世界坐标环境床与极轻小房间混响；前方干净、音色透明，宽场与结像兼顾的日常首选。")
+            return (category == "精选" ? "外部化" : category, "稳健环绕外部化",
+                    "稳健 Wiener 高保真分解配合四声道环绕环境床与前角 ±32° 外扩，有效发送 Mid 0.40 / Side 1.00，无房间与精修染色；实测双耳去相关更宽、梳状低，Jacket 2× Halfband 升频。")
         }
         if prefixMatches("EXT-2") {
-            return (category == "精选" ? "外部化" : category, "强头外包裹",
-                    "P2 配合分频扩散、分频镜像反射与低电平独立晚混响；侧后能量与头外包裹感最强，适合现场与影视配乐。")
-        }
-        if prefixMatches("EXT-3") {
-            return (category == "精选" ? "外部化" : category, "瞬态厅堂边界",
-                    "P2 配合分频扩散与克制的小房间 Apple Reverb，高起音保护保留打击与拨弦锐度；适合在意厅堂边界又要求清晰度的录音。")
-        }
-        if key.hasPrefix("EXT") || category == "外部化" {
-            return ("外部化", "外部化精选",
-                    "经留出集验证的数字域评测外部化搭配；建议配合「探针与评测」或等响盲听确认个人偏好。")
+            return (category == "精选" ? "外部化" : category, "P2 清透宽场",
+                    "Wiener P2 强分离内核（环境漏入主声更少）配合四声道环绕环境床，有效发送 Mid 0.35 / Side 0.95、无人工房间；环绕感足同时梳状纹波低，Jacket 2× Halfband 升频。")
         }
         if prefixMatches("FID-1") {
-            return (category == "精选" ? "保真" : category, "保真首选",
-                    "P2 高分离分解配合 ±98° 侧后点声源并关闭人工房间，采用原生采样率直通（不做 SRC）；算法分离驱动的低染色还原。")
+            return (category == "精选" ? "保真" : category, "经典 PCA 保真",
+                    "经典 PCA 分解配合四向扩散参数声源映射（E6）与极低有效发送（Mid 0.12 / Side 0.30），关房间与精修、原生采样率不升频；极低染色、梳状显著低于旧预设。")
         }
         if prefixMatches("FID-2") {
-            return (category == "精选" ? "保真" : category, "温和外推",
-                    "独立 Crossfeed 轻度修正（−20 dB 馈送、0.41 ms 延迟、2.3 kHz 低通）并关闭升频；梳状染色极低，缓解耳机硬偏贴耳。")
-        }
-        if prefixMatches("FID-3") {
-            return (category == "精选" ? "保真" : category, "精细解析",
-                    "P2 干房分解配合低电平世界坐标环境床，原生采样率直通且不开 NMF/WPE；等响频响误差最小、分离与保真双高。")
+            return (category == "精选" ? "保真" : category, "v1 置信保真",
+                    "协方差 v1 开启主声置信保护，配合四向参数扩散与极低有效发送（Mid 0.12 / Side 0.30），关房间、原生采样率直通；在 P/A 真实工作下保持高耳谱与低梳状保真。")
         }
         if key.hasPrefix("FID") || category == "保真" {
             return ("保真", "保真精选",
@@ -225,7 +213,7 @@ func presetSummaryLine(_ p: ListeningPreset) -> String {
     } else if p.normalization {
         peak = String(format: "无整曲峰值余量 · 响度衰减峰值护栏 %.1f dBTP", p.ceilingDB)
     } else {
-        peak = "无整曲峰值余量"
+        peak = "线性输出 · 无整曲峰值余量（Core Audio 后级承担余量）"
     }
     return [p.spatial.signalPath, src, levels, peak].joined(separator: " · ")
 }

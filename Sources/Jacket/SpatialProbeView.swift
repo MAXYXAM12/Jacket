@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 enum SpatialProbeTab: String, CaseIterable, Identifiable {
     case checkup = "体检与对比"
     case optimize = "统筹寻优"
+    case corpus = "曲库实测"
     case probe = "方向与标定"
     case audit = "链路检查"
 
@@ -24,6 +25,7 @@ enum SpatialProbeTab: String, CaseIterable, Identifiable {
     @Published var grid: SpatialCalibrationReport?
     @Published var tab: SpatialProbeTab
     @Published var probeSubMode = 0
+    lazy var corpusBenchModel = LabCorpusViewModel()
     @Published private var messages: [SpatialProbeTab: String] = [:]
     @Published var running = false
 

@@ -7,6 +7,17 @@ public enum SpatialBackend: String, CaseIterable, Codable, Sendable {
 
 public enum AmbientRoute: String, CaseIterable, Codable, Sendable {
     case bed = "双声道环境床", points = "独立侧后方声源", quad = "四声道环境床", diffuse = "四向扩散", multiband = "分频扩散"
+
+    // 常规选择只保留三条物理结构不同、都把环境真实送出正前的路由：
+    // - `.quad`（四声道环绕环境床）：真实 4ch Quad 环绕床格式（front 48%/rear 41%/side 12%），相比侧后两点梳状更低
+    //   （0.85 vs 1.12）、耳谱误差更小（1.28 vs 1.48）、IACC 更低（0.661 vs 0.687），开发/留出集一致。
+    // - `.points`（独立侧后方声源）：离散侧后点位感，虽然参考保真指标低于环绕床，但方向后送真实（rear 53–54%），保留作口味选择。
+    // - `.diffuse`（四向扩散）：四向全通扩散，与参数声源映射（parametricScene）配合在四向扩散上有稳定正收益。
+    // 移出常规选择、仅保留解码兼容的路由：
+    // - `.bed`（双声道环境床）：固定正前 ±30° 立体声床；当前方主声对角度 sideAzimuthDeg 同为 30° 时与 l = x − y_sent 在耳中
+    //   同位相加，l + y_sent = x 把 P/A 完全抵消为纯直通（实测 PCM 与干净直通 SNR 140.6 dB）。
+    // - `.multiband`（分频扩散）：普通发送下被 `.diffuse` + `parametricScene` 支配（保真更低、外部化持平、参数更重）。
+    public static let selectableRoutes: [AmbientRoute] = [.quad, .points, .diffuse]
 }
 
 public enum RoomEngine: String, CaseIterable, Codable, Sendable {
@@ -17,6 +28,9 @@ public enum RoomEngine: String, CaseIterable, Codable, Sendable {
 /// NMF includes the spatial EM update. WPE is an independent prediction stage.
 public enum RefinementMode: String, Codable, CaseIterable, Sendable {
     case off, nmf, wpe, combined
+    // WPE 与 NMF+WPE 在开发集和留出集真实歌曲全链路测试中，在三个模型上都同时拉低 F 与 X；
+    // 保留解码与手动兼容，新选择列表默认只给 `off` 与 `nmf`。
+    public static let selectableRefinements: [RefinementMode] = [.off, .nmf]
     public var usesNMF: Bool { self == .nmf || self == .combined }
     public var usesWPE: Bool { self == .wpe || self == .combined }
     public var label: String {

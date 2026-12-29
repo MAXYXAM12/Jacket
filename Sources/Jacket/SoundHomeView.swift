@@ -43,8 +43,24 @@ enum HomeGoalKind: String, CaseIterable, Identifiable {
 }
 
 enum SpatialGoalQuickApply {
+    private static func goalPreset(for kind: HomeGoalKind) -> ListeningPreset? {
+        switch kind {
+        case .bypass:
+            return nil
+        case .external:
+            return bundledPreset(prefix: "EXT-1", fallbackCategory: "外部化")
+        case .fidelity:
+            return bundledPreset(prefix: "FID-1", fallbackCategory: "保真")
+        case .immersive:
+            return bundledPreset(prefix: "EXT-2", fallbackCategory: "外部化")
+        }
+    }
+
     @MainActor
     static func targetSpatial(for kind: HomeGoalKind, player: AudioPlayer) -> SpatialSettings {
+        if kind != .bypass, let preset = goalPreset(for: kind) {
+            return preset.spatial.preservingYawCalibration(from: player.spatialSettings)
+        }
         switch kind {
         case .bypass:
             var s = player.spatialSettings
@@ -52,9 +68,6 @@ enum SpatialGoalQuickApply {
             s.normalize()
             return s
         case .external:
-            if let preset = bundledPreset(prefix: "EXT-1", fallbackCategory: "外部化") {
-                return preset.spatial.preservingYawCalibration(from: player.spatialSettings)
-            }
             var s = SpatialSettings.adaptiveReference.preservingYawCalibration(from: player.spatialSettings)
             s.enabled = true
             s.selectLayout(.adaptive)
@@ -62,7 +75,7 @@ enum SpatialGoalQuickApply {
             s.next.backend = .hrtfHQ
             s.sideAzimuthDeg = 32
             s.layoutAzimuths.set(32, for: .adaptive)
-            s.next.ambient = .multiband
+            s.next.ambient = .diffuse
             s.next.ambientAngle = 118
             s.next.diffusionAmount = 0.75
             s.adaptiveAmbientBlend = 0.65
@@ -74,9 +87,6 @@ enum SpatialGoalQuickApply {
             s.normalize()
             return s
         case .fidelity:
-            if let preset = bundledPreset(prefix: "FID-1", fallbackCategory: "保真") {
-                return preset.spatial.preservingYawCalibration(from: player.spatialSettings)
-            }
             var s = SpatialSettings.adaptiveReference.preservingYawCalibration(from: player.spatialSettings)
             s.enabled = true
             s.selectLayout(.adaptive)
@@ -90,13 +100,10 @@ enum SpatialGoalQuickApply {
             s.primaryImagePreservation = 0.78
             s.stabilizeCenter = true
             s.roomEnabledAcrossLayouts = false
-            s.outputLimiter = player.spatialSettings.outputLimiter
+            s.outputLimiter = false
             s.normalize()
             return s
         case .immersive:
-            if let preset = bundledPreset(prefix: "EXT-2", fallbackCategory: nil) {
-                return preset.spatial.preservingYawCalibration(from: player.spatialSettings)
-            }
             var s = SpatialSettings.adaptiveReference.preservingYawCalibration(from: player.spatialSettings)
             s.enabled = true
             s.selectLayout(.adaptive)
@@ -107,7 +114,7 @@ enum SpatialGoalQuickApply {
             s.adaptiveAmbientBlend = 0.82
             s.next.midSend = 0.8
             s.next.sideSend = 1.0
-            s.next.ambient = .multiband
+            s.next.ambient = .points
             s.next.ambientAngle = 122
             s.next.diffusionAmount = 0.85
             s.primaryImagePreservation = 0.32
@@ -119,7 +126,7 @@ enum SpatialGoalQuickApply {
             s.next.lateEnabled = true
             s.lateLevelDb = -24
             s.earlyLevelDb = -20
-            s.outputLimiter = player.spatialSettings.outputLimiter
+            s.outputLimiter = false
             s.normalize()
             return s
         }
@@ -138,6 +145,10 @@ enum SpatialGoalQuickApply {
 
     @MainActor
     static func apply(_ kind: HomeGoalKind, to player: AudioPlayer, draftStore: SpatialDraftStore) {
+        if kind != .bypass, let preset = goalPreset(for: kind), (try? player.applyListeningPreset(preset)) != nil {
+            draftStore.revert(from: player)
+            return
+        }
         let target = targetSpatial(for: kind, player: player)
         player.updateSpatialSettings { $0 = target }
         draftStore.revert(from: player)

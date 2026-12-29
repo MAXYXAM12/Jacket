@@ -15,19 +15,25 @@ private enum StudioListeningPose: String, CaseIterable, Identifiable {
     }
 }
 
+enum SpatialStudioScope: Equatable {
+    case spatialMain
+    case binauralHead
+}
+
 struct SpatialStudioView: View, Equatable {
     @ObservedObject var store: SpatialDraftStore
     var navRequest: NavAnchorRequest? = nil
     var navigator: SettingsNavigator = SettingsNavigator(go: { _, _, _ in })
     var playerBox: SettingsPlayerBox
     var input: SettingsPlayerReactive
+    var scope: SpatialStudioScope = .spatialMain
     private var player: AudioPlayer { playerBox.player }
 
     static let countBodyCalls = ProcessInfo.processInfo.environment["JACKET_SETTINGS_RESIZE_SELFTEST"] != nil
     nonisolated(unsafe) static var bodyEvalCount = 0
 
     static func == (lhs: SpatialStudioView, rhs: SpatialStudioView) -> Bool {
-        lhs.store === rhs.store && lhs.input == rhs.input && lhs.navRequest == rhs.navRequest
+        lhs.store === rhs.store && lhs.input == rhs.input && lhs.navRequest == rhs.navRequest && lhs.scope == rhs.scope
     }
 
     @AppStorage("jacket.spatial.tier") private var tierRaw = SpatialSettingsTier.simple.rawValue
@@ -56,6 +62,19 @@ struct SpatialStudioView: View, Equatable {
     }
 
     private var draft: SpatialSettings { store.draft }
+
+    private var scopeStages: [SpatialDspStageID] {
+        switch scope {
+        case .binauralHead:
+            return [.binauralRender, .headTracking]
+        case .spatialMain:
+            return [.paDecomposition, .paRefinement, .ambienceSend, .frontAllocation, .roomAcoustics]
+        }
+    }
+
+    private func scopeReports(_ reports: [SpatialDspStageReport]) -> [SpatialDspStageReport] {
+        reports.filter { scopeStages.contains($0.stageID) }
+    }
     private var dirty: Bool { store.draft != player.spatialSettings }
     private var customLabel: String? { input.customLabelForDraft }
     private var customBinauralActive: Bool { customLabel != nil }
@@ -152,10 +171,10 @@ struct SpatialStudioView: View, Equatable {
         case .simple:
             break
         case .advanced:
-            let reports = inspectReports()
+            let reports = scopeReports(inspectReports())
             expandedStages = Set(reports.filter { $0.state != .bypassed }.map(\.stageID))
         case .expert:
-            expandedStages = Set(SpatialDspStageID.allCases)
+            expandedStages = Set(scopeStages)
         }
     }
 
@@ -165,7 +184,7 @@ struct SpatialStudioView: View, Equatable {
         let rawReasons = mergedReasons(from: reports)
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
-                studioHeader(reports: reports, proxy: proxy)
+                studioHeader(reports: scopeReports(reports), proxy: proxy)
                 Divider()
                 ScrollView {
                     SettingsLazyStack(alignment: .leading, spacing: 12) {
@@ -174,10 +193,10 @@ struct SpatialStudioView: View, Equatable {
                         case .simple:
                             simpleContent(reasons: rawReasons, proxy: proxy)
                         case .advanced:
-                            advancedContent(reports: reports, reasons: rawReasons, proxy: proxy, isExpert: false)
+                            advancedContent(reports: scopeReports(reports), reasons: rawReasons, proxy: proxy, isExpert: false)
                         case .expert:
                             expertIndexBar(proxy: proxy)
-                            advancedContent(reports: reports, reasons: rawReasons, proxy: proxy, isExpert: true)
+                            advancedContent(reports: scopeReports(reports), reasons: rawReasons, proxy: proxy, isExpert: true)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -399,18 +418,25 @@ struct SpatialStudioView: View, Equatable {
 
     @ViewBuilder
     private func simpleContent(reasons raw: [String: String], proxy: ScrollViewProxy) -> some View {
-        layoutAndGeometryCard(reasons: raw)
-            .id("studio-top")
-        if draft.layout == .adaptive {
-            adaptiveSimpleCard(reasons: raw)
+        switch scope {
+        case .spatialMain:
+            layoutAndGeometryCard(reasons: raw)
+                .id("studio-top")
+            if draft.layout == .adaptive {
+                adaptiveSimpleCard(reasons: raw)
+            }
+            if draft.layout == .msThree {
+                msSimpleCard(reasons: raw, proxy: proxy)
+            }
+            if draft.layout.supportsRoom {
+                roomSimpleCard(reasons: raw)
+            }
+            simpleFooterCard
+        case .binauralHead:
+            binauralRenderSimpleCard(reasons: raw, proxy: proxy)
+                .id("studio-top")
+            headTrackingSimpleCard(reasons: raw)
         }
-        if draft.layout == .msThree {
-            msSimpleCard(reasons: raw, proxy: proxy)
-        }
-        if draft.layout.supportsRoom || draft.canUsePhase || draft.layout.usesHeadTracking {
-            roomAndPoseSimpleCard(reasons: raw)
-        }
-        simpleFooterCard
     }
 
     private var layoutOptions: [SpatialLayout] {
@@ -611,44 +637,66 @@ struct SpatialStudioView: View, Equatable {
     }
 
     private var mainAmbientChoices: [AmbientRoute] {
-        var list: [AmbientRoute] = [.bed, .points, .multiband, .diffuse]
-        if draft.next.ambient == .quad { list.append(draft.next.ambient) }
+        var list = AmbientRoute.selectableRoutes
+        if !AmbientRoute.selectableRoutes.contains(draft.next.ambient) { list.append(draft.next.ambient) }
         return list
     }
 
     private func ambientChoiceTitle(_ route: AmbientRoute) -> String {
+        let base: String
         switch route {
-        case .bed: return "环境床（固定世界方向）"
-        case .points: return "侧后独立点声源（±角度可控）"
-        case .multiband: return "分频去相关扩散（包裹感强）"
-        case .diffuse: return "四向全通扩散"
-        case .quad: return "四声道环境床（旧预设兼容）"
+        case .quad: base = "四声道环绕环境床（宽环绕、低梳状，外化首选之一）"
+        case .points: base = "侧后独立点声源（离散侧后包围点位）"
+        case .diffuse: base = "四向全通扩散（可配合参数声源映射）"
+        case .bed: base = "双声道正前环境床（正前 ±30°，30° 前角自我抵消）"
+        case .multiband: base = "分频去相关扩散"
+        default: base = route.rawValue
+        }
+        return AmbientRoute.selectableRoutes.contains(route) ? base : base + "（旧预设保留）"
+    }
+
+    private var refinementChoices: [RefinementMode] {
+        var list = RefinementMode.selectableRefinements
+        if !RefinementMode.selectableRefinements.contains(draft.next.refinement) {
+            list.append(draft.next.refinement)
+        }
+        return list
+    }
+
+    private func refinementChoiceTitle(_ mode: RefinementMode) -> String {
+        switch mode {
+        case .off: return "基础分解（无精修，最快）"
+        case .nmf: return "NMF/EM（保留干声、准备较慢）"
+        default:
+            return RefinementMode.selectableRefinements.contains(mode) ? mode.label : mode.label + "（旧预设保留）"
         }
     }
 
     private func paPlainTitle(_ version: String) -> String {
         switch version {
-        case SpatialModelVersion.paramWiener: return "Wiener P2（环境抽得多）"
-        case SpatialModelVersion.priorAPES: return "方向先验 APES（偏置乐器稳）"
-        case SpatialModelVersion.legacy: return "均衡 v1（声像稳）"
+        case SpatialModelVersion.paramWiener: return "Wiener P2（环境抽取强）"
+        case SpatialModelVersion.priorAPES: return "方向先验 APES（干声保真好）"
+        case SpatialModelVersion.legacy: return "协方差 v1（均衡基线）"
+        case "enhanced": return "稳健 Wiener（宽场与耳谱均衡）"
+        case "classic": return "经典 PCA（极速低染色）"
         default: return SpatialModelVersion.title(version)
         }
     }
 
     private func paProsCons(_ selection: String) -> String {
         if draft.primaryAmbientAlgorithm == .enhanced {
-            return "稳健 Wiener（旧算法）：不区分模型版本，使用声道不平衡约束（在进阶/专家可调）；适合对照旧预设。"
+            return "稳健 Wiener（enhanced）：耳谱保真与环绕宽度兼顾，实测在「四声道环绕环境床」外部化组合中拿到最宽的去相关表现（内置 EXT-1 采用）；CPU 开销低于 P2 / APES。"
         }
         if draft.primaryAmbientAlgorithm == .classic {
-            return "经典 PCA（旧算法）：只读取「稳定中央声像」，不读取起音/低频保护滑块；速度较快但平均分离弱于协方差模型。"
+            return "经典 PCA：最快的分解路线，只读取「稳定中央声像」，不读取起音/低频保护滑块；配合极低环境发送时染色与梳状极低（内置 FID-1 采用）。"
         }
         switch selection {
         case SpatialModelVersion.paramWiener:
-            return "优点：平均分离 SDR 更高、环境份额提取更强。注意：基础掩膜固定不随声像保真改变，主声泄漏平均略高，建议独听环境声检查人声是否被抽走。"
+            return "环境抽取份额更足、正前方环境串音抑制较好，适合外部化推环境；注意会把更多宽干声送进环境、干声染色偏高，且基础声像保真掩膜固定。"
         case SpatialModelVersion.priorAPES:
-            return "优点：用左右幅度比与相位约束修正方向，偏置乐器的方位和宽度更稳。注意：平均 SDR 略低于 v1，方向证据弱时会退回协方差估计。"
+            return "真实曲库测试中干声频谱保真与端到端还原较好，适合保真方向；环境抽取相对克制，方向证据弱时会退回协方差估计。"
         default:
-            return "优点：优先保持原声像，支持多分辨率、主声置信保护与残余级去相关，兼容实时输入公式。注意：平均环境提取量不如 P2 激进。"
+            return "均衡基线，支持主声置信保护等保护与实时输入兼容；整体表现均衡可控，环境抽取不如 P2 激进。"
         }
     }
 
@@ -679,7 +727,10 @@ struct SpatialStudioView: View, Equatable {
                 Text(paPlainTitle(SpatialModelVersion.legacy)).tag(SpatialModelVersion.legacy)
                 Text(paPlainTitle(SpatialModelVersion.paramWiener)).tag(SpatialModelVersion.paramWiener)
                 Text(paPlainTitle(SpatialModelVersion.priorAPES)).tag(SpatialModelVersion.priorAPES)
-                if !SpatialModelVersion.selectable.contains(draft.paSelection) {
+                Text(paPlainTitle("enhanced")).tag("enhanced")
+                Text(paPlainTitle("classic")).tag("classic")
+                if (!SpatialModelVersion.selectable.contains(draft.paSelection) && draft.primaryAmbientAlgorithm == .covarianceModel)
+                    || (draft.primaryAmbientAlgorithm != .covarianceModel && !["enhanced", "classic"].contains(draft.paSelection)) {
                     Text(draft.savedPAModelTitle + "（当前保留）").tag(draft.paSelection)
                 }
             }
@@ -724,32 +775,34 @@ struct SpatialStudioView: View, Equatable {
         }
     }
 
-    private func roomAndPoseSimpleCard(reasons raw: [String: String]) -> some View {
-        SettingsCard("房间空间感、渲染后端与头位", systemImage: "headphones") {
-            if draft.layout.supportsRoom {
-                ParamRowScaffold(descriptor: desc("roomEnabledAcrossLayouts"), titleOverride: "启用房间声学（为前方声源加反射与余韵）", inactiveReason: effectiveReason("roomEnabledAcrossLayouts", raw: raw), controlDisabled: false, inlineInHeader: true, highlighted: highlightedKey == "roomEnabledAcrossLayouts") {
-                    Toggle("启用房间声学", isOn: binding(\.roomEnabledAcrossLayouts)).labelsHidden().toggleStyle(.switch).fixedSize()
-                }
-                .id("param:roomEnabledAcrossLayouts")
-
-                if simpleKeys(in: draft).contains("erPreset") {
-                    ParamRowScaffold(descriptor: desc("erPreset"), inactiveReason: effectiveReason("erPreset", raw: raw), highlighted: highlightedKey == "erPreset") {
-                        Picker("房间尺度", selection: binding(\.erPreset)) {
-                            ForEach(SpatialReverbPreset.selectableScales) { preset in
-                                Text(preset.title).tag(preset)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .frame(width: 280, alignment: .leading)
-                    }
-                    .id("param:erPreset")
-                    DoubleParamRow(descriptor: desc("sideReverbBlend"), value: binding(\.sideReverbBlend), range: 0...1, step: 0.01, inactiveReason: effectiveReason("sideReverbBlend", raw: raw), highlighted: highlightedKey == "sideReverbBlend")
-                        .id("param:sideReverbBlend")
-                }
+    private func roomSimpleCard(reasons raw: [String: String]) -> some View {
+        SettingsCard("房间空间感与混响", subtitle: "只为前方主声添加房间反射与余韵；环境路由在上方设置。", systemImage: "house.lodge") {
+            ParamRowScaffold(descriptor: desc("roomEnabledAcrossLayouts"), titleOverride: "启用房间声学（为前方声源加反射与余韵）", inactiveReason: effectiveReason("roomEnabledAcrossLayouts", raw: raw), controlDisabled: false, inlineInHeader: true, highlighted: highlightedKey == "roomEnabledAcrossLayouts") {
+                Toggle("启用房间声学", isOn: binding(\.roomEnabledAcrossLayouts)).labelsHidden().toggleStyle(.switch).fixedSize()
             }
+            .id("param:roomEnabledAcrossLayouts")
 
-            if simpleKeys(in: draft).contains("next.backend") {
+            if simpleKeys(in: draft).contains("erPreset") {
+                ParamRowScaffold(descriptor: desc("erPreset"), inactiveReason: effectiveReason("erPreset", raw: raw), highlighted: highlightedKey == "erPreset") {
+                    Picker("房间尺度", selection: binding(\.erPreset)) {
+                        ForEach(SpatialReverbPreset.selectableScales) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 280, alignment: .leading)
+                }
+                .id("param:erPreset")
+                DoubleParamRow(descriptor: desc("sideReverbBlend"), value: binding(\.sideReverbBlend), range: 0...1, step: 0.01, inactiveReason: effectiveReason("sideReverbBlend", raw: raw), highlighted: highlightedKey == "sideReverbBlend")
+                    .id("param:sideReverbBlend")
+            }
+        }
+    }
+
+    private func binauralRenderSimpleCard(reasons raw: [String: String], proxy: ScrollViewProxy) -> some View {
+        SettingsCard("双耳渲染", subtitle: "将虚拟声源转换为左右耳听到的声音（L8）", systemImage: "headphones") {
+            do {
                 ParamRowScaffold(descriptor: desc("next.backend"), inactiveReason: effectiveReason("next.backend", raw: raw), highlighted: highlightedKey == "next.backend") {
                     HStack(spacing: 10) {
                         Picker("双耳渲染后端", selection: Binding(
@@ -757,7 +810,7 @@ struct SpatialStudioView: View, Equatable {
                             set: { value in edit { $0.next.backend = value } }
                         )) {
                             Text("HRTF HQ · 高保真双耳").tag(SpatialBackend.hrtfHQ)
-                            Text("Apple Auto · 系统按设备决定").tag(SpatialBackend.automatic)
+                            if draft.effectiveBackend == .automatic { Text("Apple Auto（与 HRTF HQ 等价）").tag(SpatialBackend.automatic) }
                             if draft.canUsePhase {
                                 Text("PHASE · 实验").tag(SpatialBackend.phase)
                             }
@@ -776,6 +829,32 @@ struct SpatialStudioView: View, Equatable {
                 }
             }
 
+            if let customLabel {
+                Text("当前使用自定义双耳数据集（\(customLabel)），按静态左右卷积渲染。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("HRTF HQ 使用 Apple 空间混音组件高保真双耳渲染；原 Apple Auto 选项离线输出与之逐样本等价，已从常规选择精简。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Spacer()
+                Button("自定义 HRIR / 高级渲染参数 → 进阶 L8") {
+                    setTier(.advanced)
+                    setDefaultExpansion(for: .advanced, force: true)
+                    expandedStages.insert(.binauralRender)
+                    scheduleScrollAndHighlight(paramKey: nil, stage: .binauralRender, proxy: proxy)
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func headTrackingSimpleCard(reasons raw: [String: String]) -> some View {
+        SettingsCard("头动与听者姿态", subtitle: "转头时保持声源方位稳定（L9）", systemImage: "person.crop.circle") {
             if draft.layout.usesHeadTracking {
                 ParamRowScaffold(descriptor: desc("listeningPose"), inactiveReason: effectiveReason("listeningPose", raw: raw), highlighted: highlightedKey == "listeningPose") {
                     Picker("头动追踪", selection: Binding(
@@ -798,15 +877,24 @@ struct SpatialStudioView: View, Equatable {
                 .id("param:listeningPose")
 
                 if draft.trackingEnabled && !draft.manualYawEnabled {
-                    Text("追踪来源：\(draft.trackerSource.title)（可在进阶 L9 更换来源、校准方向或调整预测）")
+                    Text("追踪来源：\(draft.trackerSource.title)（可在进阶层更换来源、做方向校准或调整预测）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                if simpleKeys(in: draft).contains("manualYawDeg") {
+                if draft.manualYawEnabled || simpleKeys(in: draft).contains("manualYawDeg") {
                     DoubleParamRow(descriptor: desc("manualYawDeg"), value: binding(\.manualYawDeg), range: -180...180, step: 1, unit: "°", inactiveReason: effectiveReason("manualYawDeg", raw: raw), extraNote: "正数表示听者向右转头，世界固定声源的相对方位随之减小。", highlighted: highlightedKey == "manualYawDeg")
                         .id("param:manualYawDeg")
                 }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle").foregroundStyle(.secondary)
+                    Text("当前空间方案不使用头动追踪（固定双声道布局）。切换到自适应空间增强或虚拟双音箱等方案后，即可启用耳机/摄像头头动追踪与手动偏航。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .id("param:listeningPose")
             }
         }
     }
@@ -859,7 +947,7 @@ extension SpatialStudioView {
     func expertIndexBar(proxy: ScrollViewProxy) -> some View {
         HStack(spacing: 10) {
             Menu {
-                ForEach(SpatialDspStageID.allCases, id: \.self) { stage in
+                ForEach(scopeStages, id: \.self) { stage in
                     Button("\(stage.code) · \(stage.title)") {
                         jumpToStage(stage, proxy: proxy)
                     }
@@ -873,11 +961,11 @@ extension SpatialStudioView {
             Spacer()
 
             Button("全部展开") {
-                expandedStages = Set(SpatialDspStageID.allCases)
+                expandedStages = Set(scopeStages)
             }
             .controlSize(.small)
             Button("仅展开生效层") {
-                expandedStages = Set(inspectReports().filter { $0.state != .bypassed }.map(\.stageID))
+                expandedStages = Set(scopeReports(inspectReports()).filter { $0.state != .bypassed }.map(\.stageID))
             }
             .controlSize(.small)
         }
@@ -901,7 +989,7 @@ extension SpatialStudioView {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("一键修复常见配置陷阱（写入草稿）")
                         .font(.system(size: 12.5, weight: .medium))
-                    Text("修复总发送=0 旁路 P/A、独立中置缺 NMF、声像保真=1 锁死聚焦/去相关，并在零保护时开启整曲峰值余量。需点底部「应用更改」生效。")
+                    Text("修复总发送=0 旁路 P/A、独立中置缺 NMF、声像保真=1 锁死聚焦/去相关；保持当前峰值余量开关不变（线性输出模式不会被打断）。需点底部「应用更改」生效。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1057,7 +1145,7 @@ extension SpatialStudioView {
                         }
                     }
 
-                    stageExtras(stage: report.stageID, reasons: raw, proxy: proxy)
+                    stageExtras(stage: report.stageID, reasons: raw, proxy: proxy, isExpert: isExpert)
                 }
                 .padding(14)
             }
@@ -1138,7 +1226,10 @@ extension SpatialStudioView {
         if stage == .upsampling || stage == .staticLevel {
             keys = all.filter { !$0.isGlobalDSP || $0.tier != .expert }.map(\.key)
         }
-        let filtered = keys.filter { isKeyRelevantInAdvanced($0) || highlightedKey == $0 }
+        let advancedHiddenLCR: Set<String> = ["next.independentCenter", "next.centerAllocation"]
+        let filtered = keys.filter {
+            (!advancedHiddenLCR.contains($0) && isKeyRelevantInAdvanced($0) && SpatialDspHierarchy.descriptor(for: $0)?.tier != .expert) || highlightedKey == $0
+        }
         return filtered
     }
 
@@ -1149,11 +1240,10 @@ extension SpatialStudioView {
             "sideMidGainDb", "sideUpperMidGainDb", "sideHighGainDb"
         ]
         let adaptiveKeys: Set<String> = [
-            "adaptiveAmbientBlend", "effectiveMidSend", "effectiveSideSend", "stabilizeCenter",
+            "effectiveMidSend", "effectiveSideSend", "stabilizeCenter",
             "primaryImagePreservation", "primaryTransientProtection", "primaryBassProtection",
             "modelVersion", "next.refinement", "next.understand", "next.ambient",
-            "next.ambientAngle", "next.diffusionAmount", "next.fiveDirections",
-            "next.independentCenter", "next.centerAllocation"
+            "next.ambientAngle", "next.diffusionAmount", "next.fiveDirections"
         ]
         if crossfeedKeys.contains(key) { return draft.layout.usesCrossfeed }
         if msKeys.contains(key) { return draft.layout == .msThree }
@@ -1165,13 +1255,26 @@ extension SpatialStudioView {
         return true
     }
 
+    private func frontLayoutChoices(isExpert: Bool) -> [FrontLayout] {
+        var list: [FrontLayout] = isExpert ? FrontLayout.allCases : [.pair, .five]
+        if !list.contains(draft.frontLayout) { list.append(draft.frontLayout) }
+        return list
+    }
+
+    private func frontLayoutChoiceTitle(_ layout: FrontLayout, isExpert: Bool) -> String {
+        if layout == .center && !isExpert {
+            return "独立中置 LCR（需 NMF、准备慢，实测增益小）"
+        }
+        return layout.displayTitle
+    }
+
     @ViewBuilder
-    func stageExtras(stage: SpatialDspStageID, reasons raw: [String: String], proxy: ScrollViewProxy) -> some View {
+    func stageExtras(stage: SpatialDspStageID, reasons raw: [String: String], proxy: ScrollViewProxy, isExpert: Bool) -> some View {
         switch stage {
         case .decode:
             startupExtras
         case .paRefinement:
-            refinementExtras
+            refinementExtras(isExpert: isExpert)
         case .ambienceSend:
             if draft.layout == .msThree {
                 Divider()
@@ -1192,17 +1295,20 @@ extension SpatialStudioView {
                             get: { store.draft.frontLayout },
                             set: { choice in edit { s in s.chooseFront(choice) } }
                         )) {
-                            ForEach(FrontLayout.allCases, id: \.self) { layout in
-                                Text(layout.displayTitle).tag(layout)
+                            ForEach(frontLayoutChoices(isExpert: isExpert), id: \.self) { layout in
+                                Text(frontLayoutChoiceTitle(layout, isExpert: isExpert)).tag(layout)
                             }
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
-                        .frame(width: 240, alignment: .trailing)
+                        .frame(width: 320, alignment: .trailing)
                     }
-                    Text("选择「稳定中央（独立中置）」会自动开启 NMF/EM 精修，并在中置分配为 0 时恢复为 50%。")
+                    Text(isExpert
+                         ? "选择「稳定中央（独立中置）」会自动开启 NMF/EM 精修，并在中置分配为 0 时恢复为 50%。"
+                         : "进阶层保留双音箱与五方向；独立中置 LCR 需 NMF、准备慢且实测增益小，已收至专家层（当前已生效时保留显示）。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         case .roomAcoustics:
@@ -1260,9 +1366,9 @@ extension SpatialStudioView {
         }
     }
 
-    private var refinementExtras: some View {
+    private func refinementExtras(isExpert: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if draft.primaryAmbientAlgorithm == .covarianceModel {
+            if isExpert, draft.primaryAmbientAlgorithm == .covarianceModel {
                 Divider()
                 HStack(spacing: 24) {
                     Toggle("NMF / EM 空间精修", isOn: Binding(
@@ -1296,7 +1402,7 @@ extension SpatialStudioView {
                         .foregroundStyle(.secondary)
                 }
             }
-            if draft.experiments.refineContinuity {
+            if draft.experiments.refineContinuity && draft.streamingAnalysis {
                 HStack(spacing: 10) {
                     Text("分块环境先验权重")
                         .font(.system(size: 12))
@@ -1858,15 +1964,21 @@ extension SpatialStudioView {
         // MARK: L4 Refinement
         case "next.refinement":
             return AnyView(ParamRowScaffold(descriptor: desc(key), inactiveReason: effectiveReason(key, raw: raw), highlighted: highlightedKey == key) {
-                Picker("残差精修", selection: Binding(
-                    get: { store.draft.next.refinement },
-                    set: { v in edit { $0.next.refinement = v } }
-                )) {
-                    ForEach(RefinementMode.allCases, id: \.self) { mode in
-                        Text(mode.label).tag(mode)
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("残差精修", selection: Binding(
+                        get: { store.draft.next.refinement },
+                        set: { v in edit { $0.next.refinement = v } }
+                    )) {
+                        ForEach(refinementChoices, id: \.self) { mode in
+                            Text(refinementChoiceTitle(mode)).tag(mode)
+                        }
                     }
+                    .labelsHidden().pickerStyle(.menu).frame(width: 320, alignment: .leading)
+                    Text("真实曲库全链路实测：NMF 主要减少干声漏入环境（约 1–2 dB），但增加数倍前级耗时；WPE 与 NMF+WPE 在多个模型上拉低端到端保真与外部化表现，已从常规选择精简（旧预设仍兼容）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .labelsHidden().pickerStyle(.menu).frame(width: 320, alignment: .leading)
             })
         case "next.sustainProtectionEnabled":
             return tog(key, raw: raw, value: binding(\.next.sustainProtectionEnabled), disabled: false)
@@ -2109,7 +2221,7 @@ extension SpatialStudioView {
                     set: { v in edit { $0.next.backend = v } }
                 )) {
                     Text("HRTF HQ").tag(SpatialBackend.hrtfHQ)
-                    Text("Apple Auto").tag(SpatialBackend.automatic)
+                    if draft.effectiveBackend == .automatic { Text("Apple Auto（与 HRTF HQ 等价）").tag(SpatialBackend.automatic) }
                     if draft.canUsePhase || draft.next.backend == .phase {
                         Text("PHASE · 实验").tag(SpatialBackend.phase)
                     }

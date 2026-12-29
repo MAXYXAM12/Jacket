@@ -434,7 +434,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     /// Unknown versions or unsupported layouts fall back to the legacy stack
     /// so the saved preference never silently changes DSP math elsewhere.
     public var canUseParametricScene: Bool {
-        hasPA && !usesPhase && (usesFiveDirections || effectiveAmbient == .diffuse)
+        hasPA && !usesPhase && effectiveAmbient == .diffuse
     }
 
     public var effectiveModelVersion: String {

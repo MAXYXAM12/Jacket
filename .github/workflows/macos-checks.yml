@@ -33,6 +33,8 @@ jobs:
         run: swift run -c release --skip-build JacketChecks --spatial-lab-core
       - name: Run spatial probe benchmark and optimizer binaural checks
         run: swift run -c release --skip-build JacketChecks --spatial-lab-binaural
+      - name: Run spatial corpus multi-stage self checks
+        run: swift run -c release --skip-build JacketChecks --spatial-corpus-core
       - name: Package tested preview
         if: startsWith(github.ref_name, 'fix/settings-preview') || startsWith(github.ref_name, 'integration/')
         run: |

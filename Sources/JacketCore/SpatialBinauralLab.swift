@@ -744,6 +744,9 @@ public enum SpatialBinauralLab {
                 m.primarySdrDb = pa.primarySdrDb
                 m.ambientSdrDb = pa.ambientSdrDb
                 m.meanSdrDb = pa.meanSdrDb
+                m.primarySiSdrDb = pa.primarySiSdrDb
+                m.ambientSiSdrDb = pa.ambientSiSdrDb
+                m.meanSiSdrDb = pa.meanSiSdrDb
                 m.ambientIntoPrimaryDb = pa.ambientIntoPrimaryDb
                 m.primaryIntoAmbientDb = pa.primaryIntoAmbientDb
                 m.dsrDb = pa.dsrDb
@@ -791,6 +794,9 @@ public enum SpatialBinauralLab {
         m.primarySdrDb = pa.isApplicable ? pa.primarySdrDb : 0
         m.ambientSdrDb = pa.isApplicable ? pa.ambientSdrDb : 0
         m.meanSdrDb = pa.isApplicable ? pa.meanSdrDb : 0
+        m.primarySiSdrDb = pa.isApplicable ? pa.primarySiSdrDb : 0
+        m.ambientSiSdrDb = pa.isApplicable ? pa.ambientSiSdrDb : 0
+        m.meanSiSdrDb = pa.isApplicable ? pa.meanSiSdrDb : 0
         m.ambientIntoPrimaryDb = pa.isApplicable ? pa.ambientIntoPrimaryDb : 0
         m.primaryIntoAmbientDb = pa.isApplicable ? pa.primaryIntoAmbientDb : 0
         m.dsrDb = pa.isApplicable ? pa.dsrDb : 0

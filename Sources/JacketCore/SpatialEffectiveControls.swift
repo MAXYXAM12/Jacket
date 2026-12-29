@@ -4,11 +4,13 @@ import Foundation
 ///
 /// These helpers do not add stored fields. Setters invert the exact product
 /// used by `ResidualRouting.Sender` (`mGain = midSend * amount`) so editing an
-/// effective slider never hides the other side's current send.
+/// effective slider never hides the other side's current send and never lowers
+/// the user's global `adaptiveAmbientBlend` multiplier.
 public extension SpatialSettings {
-    /// Below Float32 sample precision (~1.19e-7); suppresses 1-ulp division
-    /// round-trip churn so UI write-backs never invalidate prepared PCM.
-    private static var ambientSendWriteDeadband: Double { 1e-9 }
+    /// Below Float32 round-trip churn (~1e-13 > a few Double ulps, well below 1e-12):
+    /// suppresses division/multiplication round-trip writes so exact or fixed-point
+    /// write-backs stay bit-identical on stored fields.
+    private static var ambientSendWriteDeadband: Double { 1e-13 }
 
     /// Mid share of the estimated ambient bus sent away from the front,
     /// before Music Understanding modulation.
@@ -22,40 +24,39 @@ public extension SpatialSettings {
         adaptiveAmbientBlend * next.sideSend
     }
 
-    /// Set effective Mid send in [0, 1] while keeping effective Side send
-    /// unchanged. Same-value writes are exact no-ops (no 1-ulp re-preparation),
-    /// and non-finite inputs are rejected. At an all-zero target the stored
-    /// mid/side ratios are unconstrained and retained for later edits.
+    /// Set effective Mid send in [0, 1] while keeping effective Side send and
+    /// `adaptiveAmbientBlend` unchanged whenever `blend` can express the ratio
+    /// (`blend >= target`). Only raises `blend` (never lowers it) when `target`
+    /// exceeds the current `blend`, rescaling stored Side so its effective send
+    /// stays constant. Un-bypasses `blend == 0` only when target > 0.
     mutating func setEffectiveAmbientMidSend(_ value: Double) {
         guard value.isFinite else { return }
         let target = min(1, max(0, value))
-        guard abs(target - effectiveAmbientMidSend) > Self.ambientSendWriteDeadband else { return }
-        let other = min(1, max(0, effectiveAmbientSideSend))
-        let current = min(1, max(0, adaptiveAmbientBlend))
-        let needed = max(target, other)
-        // Keep an already-active blend whenever it can hold both ratios. This
-        // makes setter order converge to one triple and never drops blend to 0
-        // (which would bypass P/A decomposition/refinement entirely).
-        let blend = current > 0 && current >= needed ? current : max(current, needed)
-        adaptiveAmbientBlend = blend
-        guard blend > 0 else { return }
-        next.midSend = target / blend
-        next.sideSend = other / blend
+        let curEffM = effectiveAmbientMidSend
+        let curEffS = effectiveAmbientSideSend
+        guard abs(target - curEffM) > Self.ambientSendWriteDeadband else { return }
+        let b0 = min(1, max(0, adaptiveAmbientBlend))
+        let bNew = min(1, max(b0, target))
+        guard bNew > 0 else { return }
+        adaptiveAmbientBlend = bNew
+        next.midSend = min(1, max(0, target / bNew))
+        next.sideSend = min(1, max(0, curEffS / bNew))
     }
 
-    /// Set effective Side send in [0, 1] while keeping effective Mid send
-    /// unchanged. Same-value writes are exact no-ops.
+    /// Set effective Side send in [0, 1] while keeping effective Mid send and
+    /// `adaptiveAmbientBlend` unchanged whenever `blend` can express the ratio.
+    /// Mirrors `setEffectiveAmbientMidSend`.
     mutating func setEffectiveAmbientSideSend(_ value: Double) {
         guard value.isFinite else { return }
         let target = min(1, max(0, value))
-        guard abs(target - effectiveAmbientSideSend) > Self.ambientSendWriteDeadband else { return }
-        let other = min(1, max(0, effectiveAmbientMidSend))
-        let current = min(1, max(0, adaptiveAmbientBlend))
-        let needed = max(other, target)
-        let blend = current > 0 && current >= needed ? current : max(current, needed)
-        adaptiveAmbientBlend = blend
-        guard blend > 0 else { return }
-        next.midSend = other / blend
-        next.sideSend = target / blend
+        let curEffM = effectiveAmbientMidSend
+        let curEffS = effectiveAmbientSideSend
+        guard abs(target - curEffS) > Self.ambientSendWriteDeadband else { return }
+        let b0 = min(1, max(0, adaptiveAmbientBlend))
+        let bNew = min(1, max(b0, target))
+        guard bNew > 0 else { return }
+        adaptiveAmbientBlend = bNew
+        next.midSend = min(1, max(0, curEffM / bNew))
+        next.sideSend = min(1, max(0, target / bNew))
     }
 }

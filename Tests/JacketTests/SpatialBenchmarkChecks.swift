@@ -189,7 +189,7 @@ func checkSpatialLabCore() throws {
         s4.outputLimiter = false
         var ppFalse = false
         SpatialPresetLinter.repairCommonTraps(&s4, peakProtection: &ppFalse)
-        try sblExpect(ppFalse, "repairCommonTraps must enable peakProtection when limiter also off")
+        try sblExpect(!ppFalse, "repairCommonTraps must preserve intentional linear mode (peakProtection=false)")
     }
 
     // MARK: 2. Parameter catalog integrity
@@ -284,6 +284,21 @@ func checkSpatialLabCore() throws {
     try sblExpect(SettingsNavItem.canonicalPageID("basic") == "output", "canonical basic -> output")
     try sblExpect(SettingsNavItem.canonicalPageID("levels") == "output", "canonical levels -> output")
     try sblExpect(SettingsNavItem.defaultAnchor(forLegacyID: "levels") == "section:levels", "levels default anchor")
+    try sblExpect(SettingsNavItem.canonicalPageID("binaural") == "binaural", "binaural page registered in SettingsNavItem")
+    try sblExpect(SettingsNavItem.all.first(where: { $0.id == "binaural" })?.group == "空间与测量", "binaural page in 空间与测量 group")
+    try sblExpect(SettingsNavItem.anchor(forLegacyPanel: .renderer) == "stage:binauralRender" && SettingsNavItem.anchor(forLegacyPanel: .pose) == "stage:headTracking", "renderer/pose legacy anchors intact")
+    let navSearchCases: [(String, String)] = [
+        ("trackerSource", "binaural"), ("next.backend", "binaural"), ("listeningPose", "binaural"),
+        ("peakProtection", "output"), ("converter", "src")
+    ]
+    for (key, expectedPage) in navSearchCases {
+        guard let d = SpatialDspHierarchy.descriptor(for: key) else {
+            throw NSError(domain: "SpatialLabChecks", code: 91, userInfo: [NSLocalizedDescriptionKey: "missing descriptor \(key)"])
+        }
+        let hits = SettingsSearchEngine.search(d.title)
+        let hit = hits.first(where: { $0.id == "param:\(key)" })
+        try sblExpect(hit != nil && hit!.pageID == expectedPage && hit!.anchor != nil, "search for \(d.title) (\(key)) must route to \(expectedPage) with anchor, got \(String(describing: hit?.pageID))")
+    }
 
     let navIDs = Set(SettingsNavItem.all.map(\.id))
     let queries = ["WPE", "扩散", "人声", "HRTF", "P2", "crossfeed", "寻优", "体检", "yaw", "串音", "BLEND"]
@@ -392,7 +407,7 @@ func checkSpatialLabCore() throws {
     let presetFiles = ((try? FileManager.default.contentsOfDirectory(atPath: presetDir.path)) ?? [])
         .filter { $0.lowercased().hasSuffix(".json") && !$0.hasPrefix(".") }
         .sorted()
-    try sblExpect(presetFiles.count >= 6, "Resources/Presets must contain >= 6 curated preset JSON files, got \(presetFiles.count)")
+    try sblExpect(presetFiles.count == 4, "Resources/Presets must contain exactly 4 curated preset JSON files (2 EXT + 2 FID), got \(presetFiles.count)")
     var extCount = 0, fidCount = 0
     var seenNames = Set<String>()
     for fileName in presetFiles {
@@ -406,7 +421,11 @@ func checkSpatialLabCore() throws {
         try sblExpect(roundTrip.spatial == validated.spatial, "\(fileName) spatial round-trip mismatch")
         try sblExpect(validated.name == roundTrip.name && roundTrip.converter == validated.converter && roundTrip.filter == validated.filter, "\(fileName) non-spatial preset round-trip mismatch")
         try sblExpect(seenNames.insert(validated.name).inserted, "duplicate preset name \(validated.name)")
-        try sblExpect(validated.spatial.enabled && validated.peakProtection, "\(fileName) must enable spatial and peakProtection")
+        try sblExpect(validated.spatial.enabled && !validated.peakProtection && !validated.spatial.outputLimiter, "\(fileName) must enable spatial and run in linear mode (peakProtection=false, outputLimiter=false)")
+        try sblExpect(validated.spatial.layout == .adaptive, "\(fileName) curated presets run adaptive P/A")
+        try sblExpect(AmbientRoute.selectableRoutes.contains(validated.spatial.effectiveAmbient), "\(fileName) must use pruned selectable ambient route")
+        try sblExpect(validated.spatial.next.refinement == .off || validated.spatial.next.refinement == .nmf, "\(fileName) must not use retired WPE/combined refinement")
+        try sblExpect(!validated.spatial.next.multiResolution && !validated.spatial.experiments.stateSpacePrior, "\(fileName) must not use retired multiResolution/stateSpacePrior")
         try sblExpect(validated.spatial.effectiveBackend != .phase, "\(fileName) must not use non-exportable PHASE backend")
         let text = String(data: bytes, encoding: .utf8) ?? ""
         try sblExpect(!text.contains("cameraYawOverride") && !text.contains("motionYawOverride") && !text.contains("roomPreference"), "\(fileName) must be canonical portable JSON")
@@ -416,7 +435,7 @@ func checkSpatialLabCore() throws {
         if upper.hasPrefix("EXT") { extCount += 1 }
         if upper.hasPrefix("FID") { fidCount += 1 }
     }
-    try sblExpect(extCount >= 3 && fidCount >= 3, "need >= 3 externalization and >= 3 fidelity presets, got ext=\(extCount) fid=\(fidCount)")
+    try sblExpect(extCount == 2 && fidCount == 2, "need 2 externalization and 2 fidelity presets, got ext=\(extCount) fid=\(fidCount)")
     print("PASS Bundled preset JSON gate — \(presetFiles.count) presets (EXT \(extCount), FID \(fidCount)) import/export round-trip, canonical keys and safety invariants OK")
 
     let elapsed = ProcessInfo.processInfo.systemUptime - t0

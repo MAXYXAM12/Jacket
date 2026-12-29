@@ -50,6 +50,9 @@ public struct SpatialPAMetrics: Codable, Sendable {
     public var primarySdrDb: Double
     public var ambientSdrDb: Double
     public var meanSdrDb: Double
+    public var primarySiSdrDb: Double
+    public var ambientSiSdrDb: Double
+    public var meanSiSdrDb: Double
     public var ambientIntoPrimaryDb: Double
     public var primaryIntoAmbientDb: Double
     public var dsrDb: Double
@@ -58,7 +61,7 @@ public struct SpatialPAMetrics: Codable, Sendable {
     public var paClosureMaxAbs: Double
     public var processingRatio: Double
 
-    public init(isApplicable: Bool = false, primarySdrDb: Double = 0, ambientSdrDb: Double = 0, meanSdrDb: Double = 0, ambientIntoPrimaryDb: Double = 0, primaryIntoAmbientDb: Double = 0, dsrDb: Double = 0, ambientToFrontLeakDb: Double = 0, dryToAmbientLeakDb: Double = 0, paClosureMaxAbs: Double = 0, processingRatio: Double = 0) {
+    public init(isApplicable: Bool = false, primarySdrDb: Double = 0, ambientSdrDb: Double = 0, meanSdrDb: Double = 0, ambientIntoPrimaryDb: Double = 0, primaryIntoAmbientDb: Double = 0, dsrDb: Double = 0, ambientToFrontLeakDb: Double = 0, dryToAmbientLeakDb: Double = 0, paClosureMaxAbs: Double = 0, processingRatio: Double = 0, primarySiSdrDb: Double = 0, ambientSiSdrDb: Double = 0, meanSiSdrDb: Double = 0) {
         self.isApplicable = isApplicable
         self.primarySdrDb = primarySdrDb
         self.ambientSdrDb = ambientSdrDb
@@ -70,6 +73,22 @@ public struct SpatialPAMetrics: Codable, Sendable {
         self.dryToAmbientLeakDb = dryToAmbientLeakDb
         self.paClosureMaxAbs = paClosureMaxAbs
         self.processingRatio = processingRatio
+        self.primarySiSdrDb = primarySiSdrDb
+        self.ambientSiSdrDb = ambientSiSdrDb
+        self.meanSiSdrDb = meanSiSdrDb
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func d(_ k: CodingKeys, _ fallback: Double = 0) -> Double { (try? c.decodeIfPresent(Double.self, forKey: k)) ?? fallback }
+        self.init(
+            isApplicable: (try? c.decodeIfPresent(Bool.self, forKey: .isApplicable)) ?? false,
+            primarySdrDb: d(.primarySdrDb), ambientSdrDb: d(.ambientSdrDb), meanSdrDb: d(.meanSdrDb),
+            ambientIntoPrimaryDb: d(.ambientIntoPrimaryDb), primaryIntoAmbientDb: d(.primaryIntoAmbientDb),
+            dsrDb: d(.dsrDb), ambientToFrontLeakDb: d(.ambientToFrontLeakDb), dryToAmbientLeakDb: d(.dryToAmbientLeakDb),
+            paClosureMaxAbs: d(.paClosureMaxAbs), processingRatio: d(.processingRatio),
+            primarySiSdrDb: d(.primarySiSdrDb), ambientSiSdrDb: d(.ambientSiSdrDb), meanSiSdrDb: d(.meanSiSdrDb)
+        )
     }
 }
 
@@ -554,6 +573,7 @@ public enum SpatialBenchmark {
         let purity = shortStage1 ? nil : purityStimuli(sampleRate: rate, devSeedOffset: devSeedOffset, seconds: puritySec)
 
         var pSdrList = [Double](), aSdrList = [Double](), meanSdrList = [Double]()
+        var pSiList = [Double](), aSiList = [Double]()
         var lsrAP = [Double](), lsrPA = [Double](), dsrList = [Double]()
         var maxClosure = 0.0
         var procSeconds = 0.0, audioSeconds = 0.0
@@ -595,6 +615,27 @@ public enum SpatialBenchmark {
             pSdrList.append(sP)
             aSdrList.append(sA)
             meanSdrList.append(0.5 * (sP + sA))
+            func sceneSiSdr(_ eL: [Double], _ eR: [Double], _ tL: [Double], _ tR: [Double]) -> Double {
+                var ee = 0.0, cross = 0.0, te = 0.0
+                for i in 0..<tL.count {
+                    ee += eL[i]*eL[i] + eR[i]*eR[i]
+                    cross += eL[i]*tL[i] + eR[i]*tR[i]
+                    te += tL[i]*tL[i] + tR[i]*tR[i]
+                }
+                guard ee > 1e-24 else { return -60 }
+                let alpha = cross / ee
+                var targetE = 0.0, errE = 0.0
+                for i in 0..<tL.count {
+                    let tl = alpha * eL[i], tr = alpha * eR[i]
+                    targetE += tl*tl + tr*tr
+                    let dl = tL[i] - tl, dr = tR[i] - tr
+                    errE += dl*dl + dr*dr
+                }
+                _ = te
+                return 10 * log10(max(1e-30, targetE) / max(1e-30, errE))
+            }
+            pSiList.append(sceneSiSdr(pEL, pER, pTL, pTR))
+            aSiList.append(sceneSiSdr(aEL, aER, aTL, aTR))
 
             if let rep = PrimaryAmbientErrorDecomposition.measure(
                 pTrueL: pTL, pTrueR: pTR, aTrueL: aTL, aTrueR: aTR,
@@ -646,7 +687,10 @@ public enum SpatialBenchmark {
             ambientToFrontLeakDb: ambToFrontLeak.isFinite ? ambToFrontLeak : 0,
             dryToAmbientLeakDb: dryToAmbLeak.isFinite ? dryToAmbLeak : 0,
             paClosureMaxAbs: maxClosure,
-            processingRatio: audioSeconds > 0 ? procSeconds / audioSeconds : 0
+            processingRatio: audioSeconds > 0 ? procSeconds / audioSeconds : 0,
+            primarySiSdrDb: avg(pSiList),
+            ambientSiSdrDb: avg(aSiList),
+            meanSiSdrDb: 0.5 * (avg(pSiList) + avg(aSiList))
         )
         cache.lock.lock()
         cache.metrics[key] = out
@@ -711,6 +755,9 @@ public enum SpatialBenchmark {
             m.primarySdrDb = pa.primarySdrDb
             m.ambientSdrDb = pa.ambientSdrDb
             m.meanSdrDb = pa.meanSdrDb
+            m.primarySiSdrDb = pa.primarySiSdrDb
+            m.ambientSiSdrDb = pa.ambientSiSdrDb
+            m.meanSiSdrDb = pa.meanSiSdrDb
             m.ambientIntoPrimaryDb = pa.ambientIntoPrimaryDb
             m.primaryIntoAmbientDb = pa.primaryIntoAmbientDb
             m.dsrDb = pa.dsrDb
@@ -898,7 +945,7 @@ public enum SpatialBenchmark {
         let baseCard = SpatialScoreCard.make(from: baseM, hasGroundTruthPA: false, staticChecks: [])
         try check(baseCard.safetyGatePassed, "baseline card should pass gate")
         var m1 = baseM; m1.truePeakDbTP = 1.5
-        try check(!SpatialScoreCard.make(from: m1, hasGroundTruthPA: false, staticChecks: []).safetyGatePassed, "truePeak 1.5 must fail gate")
+        try check(SpatialScoreCard.make(from: m1, hasGroundTruthPA: false, staticChecks: []).safetyGatePassed, "truePeak 1.5 must not fail gate (Core Audio downstream attenuation handles peaks)")
         var m2 = baseM; m2.nonfiniteSamples = 2
         try check(!SpatialScoreCard.make(from: m2, hasGroundTruthPA: false, staticChecks: []).safetyGatePassed, "nonfinite 2 must fail gate")
         var m3 = baseM; m3.monoLossDb = -30
@@ -974,6 +1021,10 @@ public enum SpatialBenchmark {
             try check(!(cfg.covarianceStrength > 0 && cfg.directionalSendCovariance > 0), "covariance single-stage invariant violated")
             logs.append("single-stage covariance invariant OK")
         }
+
+        let pmCheck = paMetrics(for: SpatialSettings.adaptiveReference, sampleRate: sampleRate, shortStage1: true)
+        try check(pmCheck.isApplicable && pmCheck.meanSiSdrDb.isFinite && pmCheck.primarySiSdrDb.isFinite && pmCheck.ambientSiSdrDb.isFinite, "paMetrics SI-SDR fields must be finite")
+        logs.append("paMetrics SI-SDR companion fields OK")
 
         let dur = max(0.8, paSeconds)
         let gt = groundTruthScenes(sampleRate: rate, devSeedOffset: 0, seconds: dur).first!

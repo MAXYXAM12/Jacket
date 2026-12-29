@@ -48,6 +48,7 @@ fi
 "$bin/JacketChecks" --apple-music-analysis
 "$bin/JacketChecks" --spatial-lab-core
 "$bin/JacketChecks" --spatial-lab-binaural
+"$bin/JacketChecks" --spatial-corpus-core
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")

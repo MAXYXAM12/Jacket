@@ -131,45 +131,45 @@ public enum SpatialDspHierarchy {
         .init(key: "factor", title: "升频倍率", technical: "upsamplingFactor 2× / 4×", stage: .upsampling, tier: .advanced, minValue: 2, maxValue: 4, plainEffect: "对 44.1 或 48 kHz 家族信号按 2 或 4 倍升频；其它源采样率保持原率。", keywords: "2x 4x 倍率 176.4 192", isGlobalDSP: true),
         .init(key: "designSpec", title: "滤波器规格", technical: "FilterDesignSpec 通带/阻带/纹波/相位/方法", stage: .upsampling, tier: .expert, plainEffect: "控制 FIR 截止边沿、阻带衰减、通带纹波与相位类型。", interaction: "半带与 Apodizing 锁定线性相位；非线性相位或非多相插值不支持 4×。非整数倍率（如固定 96 kHz）自动回退 Kaiser 多相。", keywords: "Kaiser 半带 等波纹 高斯 最小相位 线性相位 阻带 纹波 FIR", isGlobalDSP: true),
 
-        .init(key: "peakProtection", title: "整曲峰值余量", technical: "peakProtection 静态前级衰减", stage: .staticLevel, tier: .advanced, plainEffect: "测量整曲真峰，若超过天花板只做一次性整体衰减（不压缩动态），并为双耳渲染预留 6 dB 余量。", interaction: "开启时会等整曲准备完再播放，关闭渐进起播；关闭后若后级限幅也关闭，热母带可能削波。", keywords: "峰值保护 真峰 true peak 余量 headroom", isGlobalDSP: true),
+        .init(key: "peakProtection", title: "整曲峰值余量", technical: "peakProtection 静态前级衰减", stage: .staticLevel, tier: .advanced, plainEffect: "测量整曲真峰，只做一次性纯线性整体衰减（不压缩动态，实测增益对齐 SNR 143.7 dB），但实测热母带会被压低约 11.85 dB。", interaction: "开启时需整曲准备完才起播（关闭渐进起播）并带来明显响度落差；若 Jacket 之后 Core Audio 已有充足数字衰减，可保持关闭（内置精选预设均关闭）。", keywords: "峰值保护 真峰 true peak 余量 headroom", isGlobalDSP: true),
         .init(key: "ceilingDb", title: "峰值天花板", technical: "ceilingDb 峰值上限 dBTP", stage: .staticLevel, tier: .advanced, unit: " dB", minValue: -6, maxValue: -0.1, plainEffect: "前级峰值余量与自定义 HRIR 限幅的目标上限。Apple 空间图的后级 Peak Limiter 使用组件自身阈值。", keywords: "上限 ceiling 天花板 dBTP", isGlobalDSP: true),
         .init(key: "normalization", title: "响度向下归一", technical: "normalizationEnabled 目标 LUFS", stage: .staticLevel, tier: .advanced, plainEffect: "响度高于目标时整体降到目标 LUFS；比目标安静的曲目保持原样不提升。", keywords: "响度 LUFS 归一化 音量一致", isGlobalDSP: true),
 
-        .init(key: "primaryAmbientAlgorithm", title: "分解算法族", technical: "PrimaryAmbientAlgorithm", stage: .paDecomposition, tier: .expert, plainEffect: "协方差模型（可选版本）、经典 PCA 或稳健 Wiener。", keywords: "PCA Wiener 协方差 分解算法"),
-        .init(key: "modelVersion", title: "分解模型版本", technical: "modelVersion v1 / P2 / APES / E4", stage: .paDecomposition, tier: .advanced, plainEffect: "v1 均衡保声像；Wiener P2 加强环境提取；APES 用声道间方向与相位约束做修正。", interaction: "仅协方差算法且非 PHASE 时生效。P2 的基础声像曲线固定；PHASE 强制回退 v1。实时外部输入忽略此版本统一跑在线 v1 公式。", keywords: "v1 P2 Wiener APES 参数化 模型 pa-param-wiener pa-ase-prior"),
-        .init(key: "adaptiveAmbientBlend", title: "总环境发送量", technical: "adaptiveAmbientBlend P/A 环境总量", stage: .ambienceSend, tier: .advanced, minValue: 0, maxValue: 1, plainEffect: "送入环境总线的总比例；前方会自动保留干声减去实际送出环境的部分（互补重构）。", interaction: "调到 0 会在本地彻底旁路 P/A 分解（前方直接复制干声），但房间仍可能作用于前方。实时输入下即使为 0 也仍有 STFT 延迟。", keywords: "环境量 总发送 blend 旁路 干湿"),
+        .init(key: "primaryAmbientAlgorithm", title: "分解算法族", technical: "PrimaryAmbientAlgorithm", stage: .paDecomposition, tier: .expert, plainEffect: "协方差模型（可选 v1 / P2 / APES 版本）、经典 PCA 或稳健 Wiener；真实曲库开发/留出集实测各有侧重，没有单一算法在保真与外部化上全面最强。", interaction: "协方差 v1 均衡且兼容实时输入；P2 环境抽取份额强、正前方环境串音抑制较好，但会把更多宽干声送进环境、干声频谱染色更高；APES 干声频谱保真较好；经典 PCA 与稳健 Wiener 在开发/留出集上也有各自速度与 X（外部化）特点。", keywords: "PCA Wiener 协方差 分解算法"),
+        .init(key: "modelVersion", title: "分解模型版本", technical: "modelVersion v1 / P2 / APES / E4", stage: .paDecomposition, tier: .advanced, plainEffect: "v1 均衡保声像且兼容实时输入；P2 环境抽取份额强、正前方环境串音抑制较好，但会把更多宽干声送进环境、干声频谱染色更高；APES 用声道间方向与相位约束做修正，干声频谱保真较好。", interaction: "仅协方差算法且非 PHASE 时生效；真实曲库实测各版本在 F（保真）与 X（外部化）上互有取舍，并非某一版本全面领先。P2 的基础声像曲线固定；PHASE 强制回退 v1。实时外部输入忽略此版本统一跑在线 v1 公式。", keywords: "v1 P2 Wiener APES 参数化 模型 pa-param-wiener pa-ase-prior"),
+        .init(key: "adaptiveAmbientBlend", title: "总环境发送系数（内部冗余维度）", technical: "adaptiveAmbientBlend P/A 环境总量因子", stage: .ambienceSend, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "实际环境总线增益由 blend×midSend 与 blend×sideSend 两个乘积决定，因此 blend 与 Mid/Side 比值并非三个独立自由度。", interaction: "调到 0 会彻底旁路 P/A 分解；非零时只与 Mid/Side 发送形成乘积。日常可直接使用两个有效发送滑块：编辑有效发送时保持本系数不变（仅当目标超出当前比值范围时才上调本系数）。", keywords: "环境量 总发送 blend 旁路 干湿"),
         .init(key: "effectiveMidSend", title: "共同成分送入环境比例", technical: "effectiveAmbientMidSend = blend × midSend", stage: .ambienceSend, tier: .simple, minValue: 0, maxValue: 1, plainEffect: "控制环境估计中的中央（Mid）成分有多少被送到环绕/环境声路。调低让人声与环境更容易分开；调高会把更多中央信息推到外围。", interaction: "这是「送往环境」的比例而非音量提升：未送出的部分全部留在前方。与有效 Side 发送共同决定 blend。", keywords: "Mid 中置 人声 中央 环境发送 midSend"),
         .init(key: "effectiveSideSend", title: "差异成分送入环境比例", technical: "effectiveAmbientSideSend = blend × sideSend", stage: .ambienceSend, tier: .simple, minValue: 0, maxValue: 1, plainEffect: "控制环境估计中的侧向（Side）成分送入环境总线的比例，直接影响侧后包围感。", interaction: "Mid 与 Side 同时为 0 时环境总线静音，但分解仍在运行（不触发 P/A 旁路）。", keywords: "Side 侧向 宽度 环境发送 sideSend"),
 
         .init(key: "stabilizeCenter", title: "稳定中央声像", technical: "stabilizeCenter 中央权重保护", stage: .paDecomposition, tier: .advanced, plainEffect: "减少居中声源（通常是人声或主旋律）被当作环境声抽走的倾向。", keywords: "中央 居中 人声 center"),
-        .init(key: "primaryImagePreservation", title: "声像保真", technical: "primaryImagePreservation 矩阵/标量 Wiener 混合系数", stage: .paDecomposition, tier: .simple, minValue: 0, maxValue: 1, plainEffect: "在纯矩阵 Wiener 环境与标量保护之间折中，数值越高越保留原始声像和干声形态。", interaction: "P2 基础掩膜固定，此项只影响后续方向聚焦/去相关（见下方可用性规则）；调到 1 会把方向聚焦、目标协方差去相关全部清零。", keywords: "声像保真 图像保真 人声保护 image preservation"),
-        .init(key: "primaryTransientProtection", title: "起音保护", technical: "primaryTransientProtection 瞬态保护", stage: .paDecomposition, tier: .advanced, minValue: 0, maxValue: 1, plainEffect: "保护鼓点、拨弦起音等瞬态不被误判为环境声抽走，避免敲击感变钝。", keywords: "瞬态 起音 鼓 transient attack"),
-        .init(key: "primaryBassProtection", title: "低频保护", technical: "primaryBassProtection 80–220 Hz 保护", stage: .paDecomposition, tier: .advanced, minValue: 0, maxValue: 1, plainEffect: "保护低频基音与贝斯留在前方，减少低频漏到环绕造成松散感。", keywords: "低频 贝斯 bass 低频泄漏"),
+        .init(key: "primaryImagePreservation", title: "声像保真", technical: "primaryImagePreservation 矩阵/标量 Wiener 混合系数", stage: .paDecomposition, tier: .simple, minValue: 0, maxValue: 1, plainEffect: "在纯矩阵 Wiener 环境与标量保护之间折中，数值越高越保留原始声像和干声形态。仅 v1（spatial-stack-v1）与 APES 分解器读取；Wiener P2、稳健 Wiener 与经典 PCA 不读取。", interaction: "P2 基础掩膜固定且不读此项，P2 下只作用于后续聚焦/发送去相关条件；ip=1 会把方向聚焦、目标协方差去相关全部清零。", keywords: "声像保真 图像保真 人声保护 image preservation"),
+        .init(key: "primaryTransientProtection", title: "起音保护", technical: "primaryTransientProtection 瞬态保护", stage: .paDecomposition, tier: .advanced, minValue: 0, maxValue: 1, plainEffect: "起音保护滑块：真实曲库全链路下在 0.3–0.95 行程内 F 变化小于 0.02 分，属低灵敏度精调项（保留专家微调，不宜指望它大幅改变保真）。", interaction: "协方差模型与稳健 Wiener 读取，经典 PCA 不读取。", keywords: "瞬态 起音 鼓 transient attack"),
+        .init(key: "primaryBassProtection", title: "低频保护", technical: "primaryBassProtection 80–220 Hz 保护", stage: .paDecomposition, tier: .advanced, minValue: 0, maxValue: 1, plainEffect: "低频保护滑块：真实曲库全链路下在 0.25–0.92 行程内 F 变化小于 0.02 分，属低灵敏度精调项（保留专家微调，不宜夸大作用）。", interaction: "协方差模型与稳健 Wiener 读取，经典 PCA 不读取。", keywords: "低频 贝斯 bass 低频泄漏"),
         .init(key: "primaryImbalanceConstraint", title: "声道不平衡约束", technical: "primaryImbalanceConstraint 稳健 Wiener 专用", stage: .paDecomposition, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "仅稳健 Wiener 分解器使用的去偏证据强度。", keywords: "imbalance 不平衡 稳健 Wiener"),
         .init(key: "primaryAmbientLearning", title: "环境协方差学习", technical: "primaryAmbientLearning B(f) 学习权重", stage: .paDecomposition, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "控制从低相干片段学习环境协方差模板 B(f) 的强度；0 退化为单位阵假设。", interaction: "协方差模型族有效；实时在线分析使用 1.5 s 指数滑动学习。", keywords: "学习 协方差 B(f) learning"),
-        .init(key: "primaryStatisticalShrinkage", title: "统计置信收缩", technical: "primaryStatisticalShrinkage 置信收缩", stage: .paDecomposition, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "在统计证据不足的频点上向保守掩膜收缩，减少随机误判带来的水声/金属声伪影。", keywords: "统计 置信 收缩 shrinkage 水声 伪影"),
+        .init(key: "primaryStatisticalShrinkage", title: "统计置信收缩", technical: "primaryStatisticalShrinkage 置信收缩", stage: .paDecomposition, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "在统计证据不足的频点上向保守掩膜收缩，减少随机误判带来的水声/金属声伪影。仅协方差模型族（v1/P2/APES）读取，经典 PCA 与稳健 Wiener 不读取。", interaction: "真实曲库开发/留出集一致显示偏低收缩（0.2–0.4）耳频谱误差更小、保真分更高（约 +3.5），0.9 高收缩反而降低保真。", keywords: "统计 置信 收缩 shrinkage 水声 伪影"),
 
         .init(key: "next.refinement", title: "残差精修", technical: "NMF/EM 与 WPE RefinementMode", stage: .paRefinement, tier: .advanced, plainEffect: "在基础 P/A 之后用空间类别 EM（NMF）或加权预测误差（WPE）进一步提取环境，同时可能带来相位与起音伪影。", interaction: "仅协方差模型本地播放/导出支持；独立中置必须开 NMF；实时输入强制关闭。", keywords: "NMF EM WPE 去混响 精修 refinement"),
         .init(key: "next.sustainProtectionEnabled", title: "持续音保护", technical: "protectSustains WPE 谐波保护", stage: .paRefinement, tier: .expert, plainEffect: "减少 WPE 对持续乐音（弦乐、人声长音）的误削。", keywords: "sustain 持续音 WPE 谐波"),
-        .init(key: "next.multiResolution", title: "多分辨率分析", technical: "next.multiResolution 长短窗协方差", stage: .paRefinement, tier: .expert, plainEffect: "用多档 STFT 窗长分别跟踪低频方向与高频瞬态，改善单一窗长的时频折中。", interaction: "仅 v1（spatial-stack-v1）协方差模型生效；P2/APES 与实时输入不生效。", keywords: "多分辨率 多尺度 multiresolution multiscale"),
+        .init(key: "next.multiResolution", title: "多分辨率分析", technical: "next.multiResolution 长短窗协方差", stage: .paRefinement, tier: .expert, plainEffect: "用多档 STFT 窗长分别跟踪低频方向与高频瞬态；真实曲库测试中 F 下降约 1.5 分、收益不明确。", interaction: "仅 v1（spatial-stack-v1）协方差模型生效（v1 专属）；P2/APES 与实时输入不生效。保留兼容与专家对照，不建议新预设默认开启。", keywords: "多分辨率 多尺度 multiresolution multiscale"),
         .init(key: "next.confidenceProtectionEnabled", title: "主声置信保护", technical: "protectConfidence 120–800 Hz 残余保护", stage: .paRefinement, tier: .expert, plainEffect: "保护 120–800 Hz 中低置信频段，减少中频主体被误抽。", interaction: "仅 v1 协方差模型生效。", keywords: "置信保护 confidence 120 800"),
         .init(key: "directionalFocus", title: "方向聚焦", technical: "directionalFocus jacketFocus", stage: .paRefinement, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "把近似共线的主声残余轻微向共同主轴收拢。", interaction: "实际有效值为 directionalFocus × (1 − 声像保真²)；仅在 v1 或开启精修时生效。", keywords: "方向聚焦 focus 主轴"),
-        .init(key: "next.understand", title: "乐器活动引导", technical: "Music Understanding 人声/鼓/贝斯曲线", stage: .paRefinement, tier: .advanced, plainEffect: "用 Apple 系统乐器活动曲线调节环境发送（不分离音轨）：人声活跃时少抽中央，鼓/贝斯活跃时整体收一点。", interaction: "需要 macOS 27 且构建包含 Music Understanding 与 JacketAnalyzer；只调制发送量。实时输入关闭。", keywords: "乐器 人声 鼓 贝斯 Music Understanding AI 引导"),
-        .init(key: "experiments.stateSpacePrior", title: "状态空间先验（E7）", technical: "stateSpacePrior 三状态 Kalman 平滑", stage: .paRefinement, tier: .expert, plainEffect: "用三状态平滑先验（平衡、相干度、环境占比）调节协方差估计，降低帧间统计抖动。", keywords: "E7 Kalman 状态空间 先验 stateSpacePrior"),
+        .init(key: "next.understand", title: "乐器活动引导", technical: "Music Understanding 人声/鼓/贝斯曲线", stage: .paRefinement, tier: .advanced, plainEffect: "用 Apple 系统乐器活动曲线调节环境发送（不分离音轨）：人声活跃时 Mid 发送最多再降 32%，鼓/贝斯再共同降最多 20%，少抽的部分留在前级主声总线。", interaction: "12 首真实整曲对照实测：开启后平均发送约降 1.3–1.7 dB，但相对「静态把发送降到相同均值」核心频谱/梳状差异多在 0.000–0.003 dB（95% CI 跨 0），没有稳定的动态专属收益，且需整曲乐器分析增加准备耗时。故不进内置预设，仅作个人口味工具；实时输入关闭。", keywords: "乐器 人声 鼓 贝斯 Music Understanding AI 引导"),
+        .init(key: "experiments.stateSpacePrior", title: "状态空间先验（E7）", technical: "stateSpacePrior 三状态 Kalman 平滑", stage: .paRefinement, tier: .expert, plainEffect: "用三状态平滑先验（平衡、相干度、环境占比）调节协方差估计；但真实曲库全链路实测 F 下降约 3.85 分、纯干声漏入环境恶化约 6.7 dB。", interaction: "仅保留旧预设兼容，不建议新预设开启（DSP 仍按存储开关原样传入模型，便于旧预设复现）。", keywords: "E7 Kalman 状态空间 先验 stateSpacePrior"),
         .init(key: "experiments.refineContinuity", title: "跨窗连续性（E3）", technical: "refineContinuity / crossWindowPriorBlend", stage: .paRefinement, tier: .expert, plainEffect: "在分块/精修路径中混合相邻窗口的环境先验与 NMF 字典锚定，减少窗间标签跳变。", keywords: "E3 连续性 跨窗口 接缝"),
         .init(key: "streamingAnalysis", title: "流式分块分析", technical: "streamingAnalysis WindowedPreparation", stage: .paRefinement, tier: .expert, plainEffect: "按重叠窗口局部做 P/A 与精修并边算边播，替代整曲全局统计。", interaction: "需协方差 P/A 激活且非 PHASE；开启整曲峰值余量时会抑制渐进起播。", keywords: "流式 分块 渐进起播 streaming"),
 
         .init(key: "next.midSend", title: "Mid 相对发送比", technical: "next.midSend（0…1）", stage: .ambienceSend, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "总环境发送内部 Mid 与 Side 的相对配比；界面上直接调有效共同成分发送即可。", keywords: "midSend Mid"),
         .init(key: "next.sideSend", title: "Side 相对发送比", technical: "next.sideSend（0…1）", stage: .ambienceSend, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "总环境发送内部 Side 的相对配比；界面上直接调有效差异成分发送即可。", keywords: "sideSend Side"),
-        .init(key: "next.covarianceStrength", title: "目标协方差（去相关）", technical: "covarianceStrength / 目标相干度", stage: .ambienceSend, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "降低残差声道间相关性，让环境听起来更散、更宽、更少像一对点声源。", interaction: "实际乘 (1 − 声像保真)。残余级与分频发送级二选一：开启分频发送协方差时残余级自动清零，绝不重复去相关；非 v1 模型只能走分频发送级。", keywords: "协方差 去相关 相干性 decorrelation IACC covariance"),
-        .init(key: "next.directionalSendCovarianceEnabled", title: "分频发送级去相关", technical: "directionalSendCovarianceEnabled", stage: .ambienceSend, tier: .expert, plainEffect: "把去相关放到分频扩散发送之后处理，而不是直接改分解残余。", interaction: "需分频扩散、扩散量 > 0、声像保真 < 1。", keywords: "发送级去相关 directionalSend"),
-        .init(key: "next.ambient", title: "环境形态", technical: "AmbientRoute 环境路由", stage: .ambienceSend, tier: .advanced, plainEffect: "决定抽出的环境声送往哪里：世界坐标双声道环境床、±侧后独立点声源、四向全通扩散或分频去相关扩散。", interaction: "PHASE 强制两点声源；仅自适应方案的环境路由消费此项。", keywords: "环境形态 路由 扩散 环境床 四向 分频 points diffuse multiband"),
+        .init(key: "next.covarianceStrength", title: "目标协方差（去相关）", technical: "covarianceStrength / 目标相干度", stage: .ambienceSend, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "降低残差声道间相关性；但多模型真实曲库测试中开启协方差去相关对 F/X 影响小于约 0.1 分，实测收益极微。", interaction: "实际乘 (1 − 声像保真)。残余级与分频发送级二选一：开启分频发送协方差时残余级自动清零，绝不重复去相关；非 v1 模型只能走分频发送级。", keywords: "协方差 去相关 相干性 decorrelation IACC covariance"),
+        .init(key: "next.directionalSendCovarianceEnabled", title: "分频发送级去相关", technical: "directionalSendCovarianceEnabled", stage: .ambienceSend, tier: .expert, plainEffect: "把去相关放到分频扩散发送之后处理；多模型真实曲库测试中开启协方差去相关对 F/X 影响小于约 0.1 分，实测收益极微。", interaction: "需分频扩散、扩散量 > 0、声像保真 < 1。", keywords: "发送级去相关 directionalSend"),
+        .init(key: "next.ambient", title: "环境形态", technical: "AmbientRoute 环境路由", stage: .ambienceSend, tier: .advanced, plainEffect: "决定抽出的环境声送往哪里。常规三项：四声道环绕环境床（宽环绕低梳状）、侧后独立点声源（离散侧后点位）、四向扩散（配合参数声源映射）。分频扩散与双声道环境床保留旧预设解码兼容。", interaction: "分频扩散普通发送下被四向扩散+参数映射支配；双声道环境床固定在正前 ±30°，与前方主声对同为 30° 时 l+y_sent=x 把 P/A 完全抵消成纯直通（实测 SNR 140.6 dB），故两者移出常规选择。PHASE 强制两点声源；仅自适应方案消费此项。", keywords: "环境形态 路由 扩散 环境床 四向 分频 points diffuse multiband"),
         .init(key: "next.ambientAngle", title: "侧后环境角", technical: "next.ambientAngle（90–165°）", stage: .ambienceSend, tier: .simple, unit: "°", minValue: 90, maxValue: 165, plainEffect: "第一对环境点声源相对正前方的夹角。角度越大越靠侧后方，通常更容易把头内声像推到头外。", keywords: "环境角 侧后 110 角度 ambientAngle"),
         .init(key: "next.diffusionAmount", title: "扩散强度", technical: "next.diffusionAmount", stage: .ambienceSend, tier: .advanced, minValue: 0, maxValue: 1, plainEffect: "控制分频扩散的强度（在四向扩散+参数化分配下控制目标相干度旋转）。", interaction: "分频扩散下调到 0 会旁路扩散器，只保留第一对侧后方向；同时跳过发送级协方差。", keywords: "扩散 diffusion spread 去相关强度"),
         .init(key: "next.diffusionAdaptive", title: "自适应扩散", technical: "next.diffusionAdaptive", stage: .ambienceSend, tier: .expert, plainEffect: "根据输入相关度自动调整扩散配比，开启瞬态门控避免起音被涂抹。", keywords: "自适应扩散 adaptive"),
         .init(key: "next.diffusionLowMid", title: "中低频扩散上限", technical: "next.diffusionLowMid", stage: .ambienceSend, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "限制低频段的最大扩散量，保护低频紧实度。", keywords: "低频扩散 lowMid"),
         .init(key: "next.diffusionTransient", title: "扩散瞬态保护", technical: "next.diffusionTransient", stage: .ambienceSend, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "起音尖峰时快速收小扩散强度，保留打击乐锐度。", keywords: "扩散瞬态 transient guard"),
-        .init(key: "experiments.parametricScene", title: "参数化声源分配（E6）", technical: "parametricScene 正交矩阵映射", stage: .ambienceSend, tier: .expert, plainEffect: "用正交归一矩阵替代传统五向/四向分配规则，使立体声功率严格守恒、声像映射更平滑。", interaction: "需五方向前方或四向全通扩散路由（分频扩散不走此开关）。", keywords: "E6 参数化 正交 矩阵 parametric"),
+        .init(key: "experiments.parametricScene", title: "参数化声源分配（E6）", technical: "parametricScene 正交矩阵映射", stage: .ambienceSend, tier: .expert, plainEffect: "用正交归一矩阵替代传统分配规则；真实曲库实测在四向扩散路由上显著提升保真（留出集 F 提升约 7 分）。", interaction: "需 P/A 激活、非 PHASE 且环境路由为四向扩散（.diffuse）才在 DSP 生效；单独五方向前方已停用（实测 F 下降约 3–4 分、耳频谱误差增大），分频扩散/环境床/点声源路由不走此开关。存储开关保留不改写，由 canUseParametricScene 自动旁路。", keywords: "E6 参数化 正交 矩阵 parametric"),
 
         .init(key: "sideAzimuthDeg", title: "前方音箱夹角", technical: "sideAzimuthDeg 单侧方位角（±°）", stage: .frontAllocation, tier: .simple, unit: "°", minValue: 0, maxValue: 90, plainEffect: "左右前方虚拟音箱相对正前方的半角，例如 30 表示 ±30° 标准立体声摆位。太小结像挤在中间，太大容易中间塌陷。", keywords: "音箱角度 夹角 方位角 几何 speaker angle"),
         .init(key: "speakerRadiusMeters", title: "声源基准距离", technical: "speakerRadiusMeters（米）", stage: .frontAllocation, tier: .advanced, unit: " m", minValue: 0.3, maxValue: 5, plainEffect: "虚拟音箱离听者的参考半径，影响点声源 HRTF 距离线索与近讲效应。", keywords: "距离 半径 远近 distance radius"),
@@ -214,7 +214,7 @@ public enum SpatialDspHierarchy {
         .init(key: "next.staggeredReflections", title: "微时差错位", technical: "staggeredReflections（timingOffset）", stage: .roomAcoustics, tier: .expert, plainEffect: "给左右侧墙首反射加约 ±0.23/±0.37 ms 的微小不对称时差，降低镜像对称带来的金属染色（不动中置）。", keywords: "微时差 staggered 错位"),
         .init(key: "transientProtection", title: "房间湿声瞬态抑制", technical: "transientProtection（Jacket 内嵌 State 路径）", stage: .roomAcoustics, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "只抑制进入 Jacket 延迟网络的瞬态激励，不改动干声本身。注意分频镜像独立晚场 LateField 不走此门控。", keywords: "房间瞬态 transient"),
 
-        .init(key: "next.backend", title: "双耳渲染后端", technical: "SpatialBackend HRTF HQ / Apple Auto / PHASE", stage: .binauralRender, tier: .simple, plainEffect: "HRTF HQ 强制高保真头相关传递函数双耳渲染；Apple Auto 交给系统按输出设备决定；PHASE 使用 Apple 独立空间引擎。", interaction: "非虚拟双音箱/自适应布局强制显示 HRTF HQ（偏好保留）；PHASE 不支持离线导出与后级 Apple 限幅。", keywords: "渲染器 后端 HRTF PHASE Apple Auto 双耳"),
+        .init(key: "next.backend", title: "双耳渲染后端", technical: "SpatialBackend HRTF HQ / PHASE（Apple Auto 已并入 HRTF HQ）", stage: .binauralRender, tier: .simple, plainEffect: "HRTF HQ 强制高保真头相关传递函数双耳渲染；PHASE 使用 Apple 独立空间引擎。实测 Mac 耳机输出下 Apple Auto（.auto）与 HRTF HQ 逐样本完全相同（maxAbsDiff=0），已从可选列表合并去除。", interaction: "非虚拟双音箱/自适应布局强制显示 HRTF HQ（偏好保留）；PHASE 不支持离线导出与后级 Apple 限幅；旧预设中的 Apple Auto 仍可解码且输出不变。", keywords: "渲染器 后端 HRTF PHASE Apple Auto 双耳"),
         .init(key: "customHRIR", title: "自定义 HRIR / BRIR / HpTF", technical: "会话内参考卷积数据集", stage: .binauralRender, tier: .advanced, plainEffect: "载入自己的 HRIR/SOFA 桥接 JSON、实测音箱 BRIR 和耳机 HpTF 补偿曲线，直接替代 Apple 渲染图做静态卷积。", interaction: "全替代后端：跳过 P/A、M/S、房间、距离衰减与静态空间余量；要求固定正前、房间关、非 PHASE、采样率一致、本地曲目 ≤10 分钟。", keywords: "SOFA HRIR BRIR HpTF 耳机补偿 自定义"),
         .init(key: "outputLimiter", title: "双耳后级限幅", technical: "outputLimiter Apple Peak Limiter / 自定义联动限幅", stage: .spatialOutput, tier: .advanced, plainEffect: "在双耳渲染之后插入动态峰值限制。PHASE 不支持；Crossfeed 不挂；自定义 HRIR 使用 ceilingDb 阈值。", keywords: "限幅 limiter 防爆音 后级"),
         .init(key: "spatialHeadroom", title: "空间静态余量", technical: "SpatialHeadroom 保守峰值求和衰减", stage: .spatialOutput, tier: .expert, plainEffect: "由前级峰值余量自动触发的静态标量：把各空间总线峰值直接相加并预留 6 dB 余量（Crossfeed 不预留 6 dB），乘在环境节点输出音量上。", interaction: "只会衰减不会提升；位于 HRTF 之前，属于保守估计而非最终输出硬保证；与峰值余量共用开关。", keywords: "空间余量 headroom 静态余量", isGlobalDSP: true),
@@ -322,7 +322,11 @@ public enum SpatialDspHierarchy {
             }
         } else {
             if cfg.refinement != .off {
-                l4Reasons["next.sustainProtectionEnabled"] = cfg.protectSustains ? "" : "只有开启 WPE 时持续音保护才生效。"
+                if cfg.protectSustains {
+                    l4Reasons["next.sustainProtectionEnabled"] = ""
+                } else {
+                    l4Reasons["next.sustainProtectionEnabled"] = cfg.refinement.usesWPE ? "持续音保护开关未勾选（WPE 已开启，但未启用持续音保护）。" : "持续音保护只在开启 WPE 去混响时生效。"
+                }
             } else {
                 l4Reasons["next.sustainProtectionEnabled"] = "未开启 WPE 去混响。"
                 l4Reasons["directionalFocus"] = s.effectiveModelVersion == SpatialModelVersion.legacy ? "未开精修时方向聚焦由基础层处理（v1 下仍可生效）。" : "实验模型只在精修开启时使用方向聚焦。"
@@ -336,6 +340,9 @@ public enum SpatialDspHierarchy {
             l4Reasons["next.understand"] = cfg.understand ? "" : (AppleCapabilities.music ? "乐器辅助开关未打开。" : "当前系统或构建不支持 Music Understanding（需 macOS 27 及对应 SDK）。")
             l4Reasons["experiments.stateSpacePrior"] = cfg.stateSpacePrior ? "" : "状态空间先验未开启。"
             l4Reasons["experiments.refineContinuity"] = cfg.refineContinuity ? "" : "跨窗连续性开关未开启。"
+            if cfg.refineContinuity && !cfg.streaming {
+                l4Warn.append("未开流式分块时，跨窗连续仅作用于精修字典空间先验；分块环境先验权重 crossWindowPriorBlend 只在 streamingAnalysis 开启的分块准备路径读取。")
+            }
             l4Reasons["streamingAnalysis"] = cfg.streaming ? "" : (s.streamingAnalysis ? "PHASE 或非模型路径禁用流式分块。" : "流式分块开关未开启。")
             if cfg.refinement == .nmf && s.next.sustainProtectionEnabled { l4Warn.append("持续音保护只在开启 WPE 时生效，当前 NMF 单级不会触发。") }
         }
@@ -376,7 +383,7 @@ public enum SpatialDspHierarchy {
             l5Reasons["next.directionalSendCovarianceEnabled"] = s.canUseDirectionalSendCovariance ? "" : "需分频扩散、扩散量 > 0 且声像保真 < 1。"
             if l5Reasons["next.covarianceStrength"] == "" { l5Reasons.removeValue(forKey: "next.covarianceStrength") }
             if l5Reasons["next.directionalSendCovarianceEnabled"] == "" { l5Reasons.removeValue(forKey: "next.directionalSendCovarianceEnabled") }
-            l5Reasons["experiments.parametricScene"] = s.canUseParametricScene ? "" : "需五方向前方或四向全通扩散路由（分频扩散不使用此开关）。"
+            l5Reasons["experiments.parametricScene"] = s.canUseParametricScene ? "" : "只在四向全通扩散路由生效（P/A 激活且非 PHASE）；单独五方向前方已停用（实测拉低保真约 3–4 分），分频扩散/环境床/点声源不使用此开关。"
             if s.canUseParametricScene && !s.experiments.parametricScene { l5Reasons["experiments.parametricScene"] = "" }
             if l5Reasons["experiments.parametricScene"] == "" { l5Reasons.removeValue(forKey: "experiments.parametricScene") }
             if s.effectiveAmbientMidSend == 0 && s.effectiveAmbientSideSend == 0 && hasPA {
@@ -721,10 +728,10 @@ public enum SpatialPresetLinter {
             add("hrir-tracking-conflict", .error, "自定义 HRIR 与头动追踪冲突", "静态卷积数据集不支持头动，追踪开启会阻止自定义后端生效。")
         }
         if !peakProtection {
-            add("no-peak-protection", .warning, "已关闭整曲峰值余量", "多总线空间叠加和房间湿声可能使输出峰值超过 0 dBFS（特别是未开后级限幅时）。", "日常聆听建议开启整曲峰值余量（纯静态衰减，不压动态）。")
+            add("no-peak-protection", .info, "已关闭整曲峰值余量", "关闭保守的静态峰值累加衰减可避免预设间十几 dB 的响度落差；超出 0 dBTP 的数字余量由 Core Audio 后级衰减承担。")
         }
         if !peakProtection && !s.outputLimiter && !customBinauralActive && s.enabled {
-            add("no-any-limiter", .warning, "整曲峰值余量与后级限幅同时关闭", "这是实验对照预设常见配置，热母带存在削波风险。")
+            add("no-any-limiter", .info, "整曲峰值余量与 Jacket 后级限幅同时关闭", "探针按线性 DSP 路径评测，真峰值仅作信息展示，不作为安全门。")
         }
         if upsampling && factor == 4 && srcMode == .jacket {
             add("upsampling-4x-check", .info, "4× 升频受滤波器结构限制", "最小相位/混合相位或部分设计方法不支持 4× 时会自动回退 2× 或 Kaiser 线性相位。")
@@ -757,9 +764,9 @@ public enum SpatialPresetLinter {
         if s.primaryImagePreservation >= 1 && s.hasModel && (s.directionalFocus > 0 || s.next.covarianceStrength > 0) {
             s.primaryImagePreservation = 0.85
         }
-        if !peakProtection && !s.outputLimiter {
-            peakProtection = true
-        }
+        // Linear output (both peak headroom and limiter off) is an intentional
+        // mode: Core Audio post-stage digital attenuation handles peaks > 0 dBTP.
+        // Do not silently re-enable peakProtection here.
         s.normalize()
     }
 }

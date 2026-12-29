@@ -1,0 +1,3312 @@
+{
+  "schemaVersion": 1,
+  "note": "匿名汇总：只含通用曲风层计数、候选 ID、评分均值与配对置信区间，不含任何用户文件路径或曲目名。F=贴近干净参考的物理保真分（Fidelity），X=外部化/空间展开分（eXternalization：宽度去相关+分离纯度+中央保真约束），由 SpatialCorpusScorecard 固定参考参数计算。",
+  "corpus": {
+    "seed": 20261229,
+    "totalScannedAudioFiles": 2060,
+    "eligibleDurationFiles": 2027,
+    "devTracks": 108,
+    "heldoutTracks": 72,
+    "devHeldoutPathOverlap": 0,
+    "stratumCountsDev": {
+      "试音曲精选": 8,
+      "现场/Live": 2,
+      "宽立体声/低相干": 16,
+      "钢琴/室内乐/古典": 15,
+      "管弦/影视游戏OST": 18,
+      "乐队摇滚/数摇/后摇": 18,
+      "电子/重低音/嘻哈": 15,
+      "人声流行/Anisong": 16
+    },
+    "stratumCountsHeldout": {
+      "试音曲精选": 5,
+      "宽立体声/低相干": 11,
+      "钢琴/室内乐/古典": 10,
+      "管弦/影视游戏OST": 13,
+      "乐队摇滚/数摇/后摇": 12,
+      "电子/重低音/嘻哈": 10,
+      "人声流行/Anisong": 11
+    },
+    "sceneTypes": [
+      "mix（随机 1–3 声源、随机角度含近距对、随机 PAR、随机房间 RT60/预延迟/阻尼/环境相干性）",
+      "dryOnly（纯干声前级纯度）",
+      "ambientOnly（纯环境前级纯度）",
+      "directMaster（真实母带 M/S 宽度对照干净 ±30° HRTF）"
+    ],
+    "referenceKernel": {
+      "hrirConsistencySnrDb": 141.9,
+      "ambientMimoConsistencySnrDb": 141.8,
+      "irStartSample": 1024
+    }
+  },
+  "mechanismProbes": {
+    "bitExactEquivalences": [
+      {
+        "comparison": "backend Apple Auto vs HRTF HQ（自适应 P2 与 directStereo）",
+        "maxAbsDiff": 0.0,
+        "snrDb": 345.4
+      },
+      {
+        "comparison": "adaptiveAmbientBlend*midSend 合并自由度：blend=0.5,mid=0.6,side=0.8 vs blend=1,mid=0.3,side=0.4",
+        "maxAbsDiff": 0.0,
+        "snrDb": 345.4
+      },
+      {
+        "comparison": "房间关闭时 layout.ambienceBed vs layout.directStereo",
+        "maxAbsDiff": 1.788e-07,
+        "relSnrDb": 140.8,
+        "earSpecDeltaMax": 0.0
+      },
+      {
+        "comparison": "peakProtection 开 vs 关（增益对齐后）",
+        "gainOnlySnrDb": 143.7,
+        "bestAlpha": 3.91588,
+        "attenuationDb": 11.85
+      },
+      {
+        "comparison": "outputLimiter 开 vs 关（热信号、无峰值余量）",
+        "maxAbsDiff": 1.156,
+        "bestAlpha": 0.31912,
+        "note": "真实动态限幅压缩"
+      }
+    ],
+    "ambientRouteDirectionDecomposition": {
+      "method": "独立 L/R 去相关白噪声激励环境路由，正延迟 MIMO 互相关 IR 投影到单位能量 11 向 HRTF 基（NNLS 能量权重）",
+      "routes": {
+        "points112": {
+          "front": 0.42,
+          "side": 0.04,
+          "rear": 0.54,
+          "rmsAzDeg": 88,
+          "decorrelatedFieldIacc2k": 0.134,
+          "weights": {
+            "-115": 0.25,
+            "-30": 0.21,
+            "30": 0.21,
+            "115": 0.29
+          }
+        },
+        "points135": {
+          "front": 0.47,
+          "side": 0.0,
+          "rear": 0.53,
+          "rmsAzDeg": 100,
+          "decorrelatedFieldIacc2k": 0.167,
+          "weights": {
+            "-135": 0.27,
+            "-30": 0.24,
+            "30": 0.23,
+            "135": 0.27
+          }
+        },
+        "bed": {
+          "front": 1.0,
+          "side": 0.0,
+          "rear": 0.0,
+          "rmsAzDeg": 30,
+          "decorrelatedFieldIacc2k": 0.303,
+          "weights": {
+            "-30": 0.51,
+            "30": 0.49
+          }
+        },
+        "quad": {
+          "front": 0.48,
+          "side": 0.12,
+          "rear": 0.41,
+          "rmsAzDeg": 91,
+          "decorrelatedFieldIacc2k": 0.161
+        },
+        "multiband": {
+          "front": 0.39,
+          "side": 0.1,
+          "rear": 0.51,
+          "rmsAzDeg": 88,
+          "decorrelatedFieldIacc2k": 0.129
+        }
+      },
+      "dryOnlyFrontBusDryCheck": {
+        "specShapeErrDb": 0.08,
+        "combRippleDb": 0.05,
+        "dryToAmbientAtUnitySendDb": -23.38
+      }
+    },
+    "jointRoomBudget": {
+      "budgetRule": "early/late 非相干功率预算约 -9 dB，仅分频镜像（calibrated）房间生效",
+      "lowMidWet": {
+        "wetTrimDb": 0.0,
+        "maxAbsDiff": 0.0
+      },
+      "extremeWetLateMinus4Db": {
+        "wetTrimDb": -5.43,
+        "maxAbsDiff": 0.2095,
+        "relSnrDb": 9.38
+      }
+    }
+  },
+  "stages": {
+    "paModel": {
+      "devCandidates": {
+        "apes": {
+          "n": 72,
+          "F": 46.2552,
+          "X": 52.0772,
+          "earSpecErrDb": 1.432,
+          "combRippleDb": 1.0751,
+          "midFidelitySnrDb": 7.0886,
+          "monoFoldDb": 1.9877,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "方向先验 APES"
+        },
+        "classic": {
+          "n": 72,
+          "F": 47.141,
+          "X": 51.8578,
+          "earSpecErrDb": 1.4294,
+          "combRippleDb": 1.0344,
+          "midFidelitySnrDb": 7.2078,
+          "monoFoldDb": 1.9752,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "经典 PCA（classic）"
+        },
+        "enhanced": {
+          "n": 72,
+          "F": 47.0321,
+          "X": 52.3351,
+          "earSpecErrDb": 1.4333,
+          "combRippleDb": 1.031,
+          "midFidelitySnrDb": 7.2586,
+          "monoFoldDb": 1.9861,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "稳健 Wiener（enhanced）"
+        },
+        "noDecomp": {
+          "n": 72,
+          "F": 57.441,
+          "X": 55.0974,
+          "earSpecErrDb": 1.0321,
+          "combRippleDb": 0.7538,
+          "midFidelitySnrDb": 23.9061,
+          "monoFoldDb": 2.0214,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "不分解（blend=0 旁路）"
+        },
+        "p2": {
+          "n": 72,
+          "F": 39.8616,
+          "X": 51.4922,
+          "earSpecErrDb": 1.6013,
+          "combRippleDb": 1.2273,
+          "midFidelitySnrDb": 6.5505,
+          "monoFoldDb": 1.9635,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "Wiener P2"
+        },
+        "posteriorWiener": {
+          "n": 72,
+          "F": 45.9703,
+          "X": 47.5498,
+          "earSpecErrDb": 1.5417,
+          "combRippleDb": 0.9864,
+          "midFidelitySnrDb": 7.7246,
+          "monoFoldDb": 1.9156,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "统一后验 Wiener v2（隐藏）"
+        },
+        "v1": {
+          "n": 72,
+          "F": 44.453,
+          "X": 52.1262,
+          "earSpecErrDb": 1.4804,
+          "combRippleDb": 1.1159,
+          "midFidelitySnrDb": 6.9299,
+          "monoFoldDb": 1.9822,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "协方差 v1"
+        }
+      },
+      "heldoutCandidates": {
+        "apes": {
+          "n": 80,
+          "F": 45.2687,
+          "X": 49.879,
+          "earSpecErrDb": 1.4716,
+          "combRippleDb": 1.0732,
+          "midFidelitySnrDb": 7.1276,
+          "monoFoldDb": 2.0017,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 2.4557,
+          "label": "方向先验 APES"
+        },
+        "classic": {
+          "n": 80,
+          "F": 45.642,
+          "X": 49.856,
+          "earSpecErrDb": 1.4739,
+          "combRippleDb": 1.044,
+          "midFidelitySnrDb": 7.1816,
+          "monoFoldDb": 1.9836,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.127,
+          "label": "经典 PCA（classic）"
+        },
+        "enhanced": {
+          "n": 80,
+          "F": 45.5824,
+          "X": 50.3529,
+          "earSpecErrDb": 1.481,
+          "combRippleDb": 1.0433,
+          "midFidelitySnrDb": 7.169,
+          "monoFoldDb": 1.9976,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5317,
+          "label": "稳健 Wiener（enhanced）"
+        },
+        "noDecomp": {
+          "n": 80,
+          "F": 56.2084,
+          "X": 53.846,
+          "earSpecErrDb": 1.0926,
+          "combRippleDb": 0.8086,
+          "midFidelitySnrDb": 18.8597,
+          "monoFoldDb": 2.0365,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.0327,
+          "label": "不分解（blend=0 旁路）"
+        },
+        "p2": {
+          "n": 80,
+          "F": 39.1971,
+          "X": 49.1147,
+          "earSpecErrDb": 1.6352,
+          "combRippleDb": 1.2119,
+          "midFidelitySnrDb": 6.7348,
+          "monoFoldDb": 1.9787,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 2.4909,
+          "label": "Wiener P2"
+        },
+        "posteriorWiener": {
+          "n": 80,
+          "F": 44.3802,
+          "X": 46.6223,
+          "earSpecErrDb": 1.5693,
+          "combRippleDb": 1.0141,
+          "midFidelitySnrDb": 7.4735,
+          "monoFoldDb": 1.9065,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 6.0989,
+          "label": "统一后验 Wiener v2（隐藏）"
+        },
+        "v1": {
+          "n": 80,
+          "F": 43.5103,
+          "X": 49.8487,
+          "earSpecErrDb": 1.5201,
+          "combRippleDb": 1.1114,
+          "midFidelitySnrDb": 7.0169,
+          "monoFoldDb": 1.9971,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.7698,
+          "label": "协方差 v1"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 1.0,
+        "X": 0.8929
+      }
+    },
+    "paFlagsV1": {
+      "devCandidates": {
+        "v1.base": {
+          "n": 56,
+          "F": 43.6857,
+          "X": 50.797,
+          "earSpecErrDb": 1.4945,
+          "combRippleDb": 1.1335,
+          "midFidelitySnrDb": 6.6624,
+          "monoFoldDb": 1.9842,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 基线"
+        },
+        "v1.bass0.25": {
+          "n": 56,
+          "F": 43.6933,
+          "X": 50.5726,
+          "earSpecErrDb": 1.4946,
+          "combRippleDb": 1.1335,
+          "midFidelitySnrDb": 6.6614,
+          "monoFoldDb": 1.9836,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 低频保护 0.25"
+        },
+        "v1.bass0.92": {
+          "n": 56,
+          "F": 43.6783,
+          "X": 51.0241,
+          "earSpecErrDb": 1.4944,
+          "combRippleDb": 1.1335,
+          "midFidelitySnrDb": 6.6633,
+          "monoFoldDb": 1.9848,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 低频保护 0.92"
+        },
+        "v1.confProtect": {
+          "n": 56,
+          "F": 43.9536,
+          "X": 51.4461,
+          "earSpecErrDb": 1.488,
+          "combRippleDb": 1.1304,
+          "midFidelitySnrDb": 6.6989,
+          "monoFoldDb": 2.0148,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 + 主声置信保护"
+        },
+        "v1.focus0.4": {
+          "n": 56,
+          "F": 43.6068,
+          "X": 50.7699,
+          "earSpecErrDb": 1.4957,
+          "combRippleDb": 1.1355,
+          "midFidelitySnrDb": 6.66,
+          "monoFoldDb": 1.9844,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 + 方向聚焦 0.4（ip0.4）"
+        },
+        "v1.multiRes": {
+          "n": 56,
+          "F": 42.1486,
+          "X": 50.5679,
+          "earSpecErrDb": 1.5373,
+          "combRippleDb": 1.1696,
+          "midFidelitySnrDb": 6.5948,
+          "monoFoldDb": 1.9904,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 + 多分辨率"
+        },
+        "v1.noStabilize": {
+          "n": 56,
+          "F": 43.6566,
+          "X": 50.7477,
+          "earSpecErrDb": 1.4955,
+          "combRippleDb": 1.1345,
+          "midFidelitySnrDb": 6.66,
+          "monoFoldDb": 1.9836,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 关闭稳定中央声像"
+        },
+        "v1.shrink0.2": {
+          "n": 56,
+          "F": 47.3682,
+          "X": 51.1391,
+          "earSpecErrDb": 1.3978,
+          "combRippleDb": 1.0394,
+          "midFidelitySnrDb": 7.0169,
+          "monoFoldDb": 1.9974,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 统计收缩 0.2"
+        },
+        "v1.shrink0.9": {
+          "n": 56,
+          "F": 41.6903,
+          "X": 50.5909,
+          "earSpecErrDb": 1.5472,
+          "combRippleDb": 1.1845,
+          "midFidelitySnrDb": 6.4786,
+          "monoFoldDb": 1.976,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 统计收缩 0.9"
+        },
+        "v1.stateSpace": {
+          "n": 56,
+          "F": 39.8429,
+          "X": 50.1157,
+          "earSpecErrDb": 1.6033,
+          "combRippleDb": 1.2134,
+          "midFidelitySnrDb": 6.4556,
+          "monoFoldDb": 1.975,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 + E7 状态空间先验"
+        },
+        "v1.trans0.3": {
+          "n": 56,
+          "F": 43.6767,
+          "X": 50.7905,
+          "earSpecErrDb": 1.4949,
+          "combRippleDb": 1.1339,
+          "midFidelitySnrDb": 6.6609,
+          "monoFoldDb": 1.9842,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 起音保护 0.3"
+        },
+        "v1.trans0.95": {
+          "n": 56,
+          "F": 43.6958,
+          "X": 50.8026,
+          "earSpecErrDb": 1.4941,
+          "combRippleDb": 1.1332,
+          "midFidelitySnrDb": 6.6636,
+          "monoFoldDb": 1.9843,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "v1 起音保护 0.95"
+        }
+      },
+      "heldoutCandidates": {
+        "v1.base": {
+          "n": 56,
+          "F": 43.8396,
+          "X": 49.7439,
+          "earSpecErrDb": 1.5003,
+          "combRippleDb": 1.1441,
+          "midFidelitySnrDb": 6.9715,
+          "monoFoldDb": 1.9944,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8185,
+          "label": "v1 基线"
+        },
+        "v1.bass0.25": {
+          "n": 56,
+          "F": 43.8428,
+          "X": 49.4957,
+          "earSpecErrDb": 1.5005,
+          "combRippleDb": 1.1441,
+          "midFidelitySnrDb": 6.9703,
+          "monoFoldDb": 1.9934,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.832,
+          "label": "v1 低频保护 0.25"
+        },
+        "v1.bass0.92": {
+          "n": 56,
+          "F": 43.8358,
+          "X": 49.9686,
+          "earSpecErrDb": 1.5002,
+          "combRippleDb": 1.1441,
+          "midFidelitySnrDb": 6.9725,
+          "monoFoldDb": 1.9952,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8369,
+          "label": "v1 低频保护 0.92"
+        },
+        "v1.confProtect": {
+          "n": 56,
+          "F": 44.0843,
+          "X": 50.2382,
+          "earSpecErrDb": 1.4964,
+          "combRippleDb": 1.1422,
+          "midFidelitySnrDb": 6.9892,
+          "monoFoldDb": 2.0239,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8275,
+          "label": "v1 + 主声置信保护"
+        },
+        "v1.focus0.4": {
+          "n": 56,
+          "F": 43.7774,
+          "X": 49.7229,
+          "earSpecErrDb": 1.5013,
+          "combRippleDb": 1.1458,
+          "midFidelitySnrDb": 6.9698,
+          "monoFoldDb": 1.9944,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8391,
+          "label": "v1 + 方向聚焦 0.4（ip0.4）"
+        },
+        "v1.multiRes": {
+          "n": 56,
+          "F": 42.1566,
+          "X": 49.5315,
+          "earSpecErrDb": 1.5457,
+          "combRippleDb": 1.1835,
+          "midFidelitySnrDb": 6.8799,
+          "monoFoldDb": 2.0005,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.3665,
+          "label": "v1 + 多分辨率"
+        },
+        "v1.noStabilize": {
+          "n": 56,
+          "F": 43.8091,
+          "X": 49.7056,
+          "earSpecErrDb": 1.5011,
+          "combRippleDb": 1.145,
+          "midFidelitySnrDb": 6.9716,
+          "monoFoldDb": 1.9937,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8136,
+          "label": "v1 关闭稳定中央声像"
+        },
+        "v1.shrink0.2": {
+          "n": 56,
+          "F": 47.3137,
+          "X": 50.0799,
+          "earSpecErrDb": 1.4057,
+          "combRippleDb": 1.0624,
+          "midFidelitySnrDb": 7.2724,
+          "monoFoldDb": 2.0088,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8422,
+          "label": "v1 统计收缩 0.2"
+        },
+        "v1.shrink0.9": {
+          "n": 56,
+          "F": 41.9041,
+          "X": 49.495,
+          "earSpecErrDb": 1.5523,
+          "combRippleDb": 1.1894,
+          "midFidelitySnrDb": 6.8094,
+          "monoFoldDb": 1.9853,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8343,
+          "label": "v1 统计收缩 0.9"
+        },
+        "v1.stateSpace": {
+          "n": 56,
+          "F": 40.1069,
+          "X": 49.2048,
+          "earSpecErrDb": 1.6002,
+          "combRippleDb": 1.2197,
+          "midFidelitySnrDb": 6.7806,
+          "monoFoldDb": 1.9813,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 2.9345,
+          "label": "v1 + E7 状态空间先验"
+        },
+        "v1.trans0.3": {
+          "n": 56,
+          "F": 43.8275,
+          "X": 49.7345,
+          "earSpecErrDb": 1.5007,
+          "combRippleDb": 1.1445,
+          "midFidelitySnrDb": 6.9697,
+          "monoFoldDb": 1.9943,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8249,
+          "label": "v1 起音保护 0.3"
+        },
+        "v1.trans0.95": {
+          "n": 56,
+          "F": 43.85,
+          "X": 49.7518,
+          "earSpecErrDb": 1.4999,
+          "combRippleDb": 1.1438,
+          "midFidelitySnrDb": 6.9729,
+          "monoFoldDb": 1.9944,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.8267,
+          "label": "v1 起音保护 0.95"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 1.0,
+        "X": 0.972
+      }
+    },
+    "refine:v1": {
+      "devCandidates": {
+        "v1.combined": {
+          "n": 40,
+          "F": 42.4523,
+          "X": 49.3888,
+          "earSpecErrDb": 1.576,
+          "combRippleDb": 1.1654,
+          "midFidelitySnrDb": 6.6133,
+          "monoFoldDb": 2.0007,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "V1 NMF+WPE"
+        },
+        "v1.combinedSus": {
+          "n": 40,
+          "F": 42.7073,
+          "X": 49.9783,
+          "earSpecErrDb": 1.5683,
+          "combRippleDb": 1.158,
+          "midFidelitySnrDb": 6.6306,
+          "monoFoldDb": 2.0111,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "V1 NMF+WPE+持续音保护"
+        },
+        "v1.nmf": {
+          "n": 40,
+          "F": 43.9276,
+          "X": 51.8477,
+          "earSpecErrDb": 1.5326,
+          "combRippleDb": 1.1295,
+          "midFidelitySnrDb": 6.6956,
+          "monoFoldDb": 2.0296,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "V1 NMF"
+        },
+        "v1.nmfCont": {
+          "n": 40,
+          "F": 46.0971,
+          "X": 51.5157,
+          "earSpecErrDb": 1.49,
+          "combRippleDb": 1.0566,
+          "midFidelitySnrDb": 6.93,
+          "monoFoldDb": 2.0338,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "V1 NMF+跨窗连续"
+        },
+        "v1.off": {
+          "n": 40,
+          "F": 43.8697,
+          "X": 51.53,
+          "earSpecErrDb": 1.518,
+          "combRippleDb": 1.1564,
+          "midFidelitySnrDb": 6.6507,
+          "monoFoldDb": 2.0184,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "V1 无精修"
+        },
+        "v1.wpe": {
+          "n": 40,
+          "F": 42.465,
+          "X": 49.321,
+          "earSpecErrDb": 1.558,
+          "combRippleDb": 1.1885,
+          "midFidelitySnrDb": 6.577,
+          "monoFoldDb": 1.9922,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "V1 WPE"
+        },
+        "v1.wpeSus": {
+          "n": 40,
+          "F": 42.7454,
+          "X": 49.8745,
+          "earSpecErrDb": 1.5503,
+          "combRippleDb": 1.1808,
+          "midFidelitySnrDb": 6.5941,
+          "monoFoldDb": 2.0024,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "V1 WPE+持续音保护"
+        },
+        "v1.wpeSusCont": {
+          "n": 40,
+          "F": 42.8104,
+          "X": 49.9471,
+          "earSpecErrDb": 1.5486,
+          "combRippleDb": 1.1792,
+          "midFidelitySnrDb": 6.5967,
+          "monoFoldDb": 2.0038,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "V1 WPE+持续保护+跨窗连续"
+        }
+      },
+      "heldoutCandidates": {
+        "v1.combined": {
+          "n": 32,
+          "F": 41.248,
+          "X": 47.9494,
+          "earSpecErrDb": 1.5648,
+          "combRippleDb": 1.1955,
+          "midFidelitySnrDb": 7.2737,
+          "monoFoldDb": 2.1057,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.2179,
+          "label": "V1 NMF+WPE"
+        },
+        "v1.combinedSus": {
+          "n": 32,
+          "F": 41.4654,
+          "X": 48.2085,
+          "earSpecErrDb": 1.5596,
+          "combRippleDb": 1.1869,
+          "midFidelitySnrDb": 7.2793,
+          "monoFoldDb": 2.1175,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.3838,
+          "label": "V1 NMF+WPE+持续音保护"
+        },
+        "v1.nmf": {
+          "n": 32,
+          "F": 42.3908,
+          "X": 49.5365,
+          "earSpecErrDb": 1.5294,
+          "combRippleDb": 1.1666,
+          "midFidelitySnrDb": 7.3647,
+          "monoFoldDb": 2.1362,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 4.4206,
+          "label": "V1 NMF"
+        },
+        "v1.nmfCont": {
+          "n": 32,
+          "F": 44.0457,
+          "X": 49.3749,
+          "earSpecErrDb": 1.4963,
+          "combRippleDb": 1.1144,
+          "midFidelitySnrDb": 7.5666,
+          "monoFoldDb": 2.1402,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 6.4686,
+          "label": "V1 NMF+跨窗连续"
+        },
+        "v1.off": {
+          "n": 32,
+          "F": 42.3117,
+          "X": 49.1408,
+          "earSpecErrDb": 1.51,
+          "combRippleDb": 1.1839,
+          "midFidelitySnrDb": 7.2877,
+          "monoFoldDb": 2.1251,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.6753,
+          "label": "V1 无精修"
+        },
+        "v1.wpe": {
+          "n": 32,
+          "F": 41.1002,
+          "X": 47.8363,
+          "earSpecErrDb": 1.545,
+          "combRippleDb": 1.2118,
+          "midFidelitySnrDb": 7.2075,
+          "monoFoldDb": 2.0972,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.738,
+          "label": "V1 WPE"
+        },
+        "v1.wpeSus": {
+          "n": 32,
+          "F": 41.3781,
+          "X": 48.0431,
+          "earSpecErrDb": 1.5393,
+          "combRippleDb": 1.2029,
+          "midFidelitySnrDb": 7.2127,
+          "monoFoldDb": 2.1088,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.8591,
+          "label": "V1 WPE+持续音保护"
+        },
+        "v1.wpeSusCont": {
+          "n": 32,
+          "F": 41.4227,
+          "X": 48.0625,
+          "earSpecErrDb": 1.5379,
+          "combRippleDb": 1.2016,
+          "midFidelitySnrDb": 7.2145,
+          "monoFoldDb": 2.1105,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 3.9877,
+          "label": "V1 WPE+持续保护+跨窗连续"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 0.9048,
+        "X": 0.9762
+      }
+    },
+    "refine:apes": {
+      "devCandidates": {
+        "apes.combined": {
+          "n": 40,
+          "F": 44.994,
+          "X": 49.2756,
+          "earSpecErrDb": 1.5119,
+          "combRippleDb": 1.102,
+          "midFidelitySnrDb": 6.8238,
+          "monoFoldDb": 2.01,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "APES NMF+WPE"
+        },
+        "apes.combinedSus": {
+          "n": 40,
+          "F": 45.2429,
+          "X": 49.8886,
+          "earSpecErrDb": 1.5042,
+          "combRippleDb": 1.0944,
+          "midFidelitySnrDb": 6.8439,
+          "monoFoldDb": 2.0203,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "APES NMF+WPE+持续音保护"
+        },
+        "apes.nmf": {
+          "n": 40,
+          "F": 46.6002,
+          "X": 51.8789,
+          "earSpecErrDb": 1.4645,
+          "combRippleDb": 1.0616,
+          "midFidelitySnrDb": 6.9204,
+          "monoFoldDb": 2.0391,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "APES NMF"
+        },
+        "apes.nmfCont": {
+          "n": 40,
+          "F": 48.0254,
+          "X": 51.4873,
+          "earSpecErrDb": 1.437,
+          "combRippleDb": 1.0084,
+          "midFidelitySnrDb": 7.0987,
+          "monoFoldDb": 2.0415,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "APES NMF+跨窗连续"
+        },
+        "apes.off": {
+          "n": 40,
+          "F": 45.7309,
+          "X": 51.4938,
+          "earSpecErrDb": 1.4674,
+          "combRippleDb": 1.1137,
+          "midFidelitySnrDb": 6.7894,
+          "monoFoldDb": 2.0241,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "APES 无精修"
+        },
+        "apes.wpe": {
+          "n": 40,
+          "F": 44.2174,
+          "X": 49.1815,
+          "earSpecErrDb": 1.5106,
+          "combRippleDb": 1.1493,
+          "midFidelitySnrDb": 6.7044,
+          "monoFoldDb": 1.9977,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "APES WPE"
+        },
+        "apes.wpeSus": {
+          "n": 40,
+          "F": 44.4859,
+          "X": 49.7537,
+          "earSpecErrDb": 1.503,
+          "combRippleDb": 1.1417,
+          "midFidelitySnrDb": 6.7222,
+          "monoFoldDb": 2.0078,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "APES WPE+持续音保护"
+        },
+        "apes.wpeSusCont": {
+          "n": 40,
+          "F": 44.5491,
+          "X": 49.8268,
+          "earSpecErrDb": 1.5013,
+          "combRippleDb": 1.1399,
+          "midFidelitySnrDb": 6.7252,
+          "monoFoldDb": 2.0092,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "APES WPE+持续保护+跨窗连续"
+        }
+      },
+      "heldoutCandidates": {
+        "apes.combined": {
+          "n": 32,
+          "F": 43.2156,
+          "X": 47.8581,
+          "earSpecErrDb": 1.5129,
+          "combRippleDb": 1.1489,
+          "midFidelitySnrDb": 7.4492,
+          "monoFoldDb": 2.113,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 10.7854,
+          "label": "APES NMF+WPE"
+        },
+        "apes.combinedSus": {
+          "n": 32,
+          "F": 43.4194,
+          "X": 48.1452,
+          "earSpecErrDb": 1.5078,
+          "combRippleDb": 1.1403,
+          "midFidelitySnrDb": 7.4553,
+          "monoFoldDb": 2.1246,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 11.0554,
+          "label": "APES NMF+WPE+持续音保护"
+        },
+        "apes.nmf": {
+          "n": 32,
+          "F": 44.4265,
+          "X": 49.554,
+          "earSpecErrDb": 1.4738,
+          "combRippleDb": 1.1173,
+          "midFidelitySnrDb": 7.5642,
+          "monoFoldDb": 2.1437,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 9.2453,
+          "label": "APES NMF"
+        },
+        "apes.nmfCont": {
+          "n": 32,
+          "F": 45.5206,
+          "X": 49.3224,
+          "earSpecErrDb": 1.4528,
+          "combRippleDb": 1.0799,
+          "midFidelitySnrDb": 7.7227,
+          "monoFoldDb": 2.1465,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 12.3238,
+          "label": "APES NMF+跨窗连续"
+        },
+        "apes.off": {
+          "n": 32,
+          "F": 43.8338,
+          "X": 49.0932,
+          "earSpecErrDb": 1.467,
+          "combRippleDb": 1.1519,
+          "midFidelitySnrDb": 7.4123,
+          "monoFoldDb": 2.1293,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 3.198,
+          "label": "APES 无精修"
+        },
+        "apes.wpe": {
+          "n": 32,
+          "F": 42.5383,
+          "X": 47.7443,
+          "earSpecErrDb": 1.5053,
+          "combRippleDb": 1.1821,
+          "midFidelitySnrDb": 7.3165,
+          "monoFoldDb": 2.1014,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 4.9701,
+          "label": "APES WPE"
+        },
+        "apes.wpeSus": {
+          "n": 32,
+          "F": 42.8027,
+          "X": 47.9692,
+          "earSpecErrDb": 1.4996,
+          "combRippleDb": 1.1732,
+          "midFidelitySnrDb": 7.3219,
+          "monoFoldDb": 2.1128,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.1799,
+          "label": "APES WPE+持续音保护"
+        },
+        "apes.wpeSusCont": {
+          "n": 32,
+          "F": 42.8476,
+          "X": 47.9903,
+          "earSpecErrDb": 1.4981,
+          "combRippleDb": 1.1719,
+          "midFidelitySnrDb": 7.3239,
+          "monoFoldDb": 2.1145,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 8.1211,
+          "label": "APES WPE+持续保护+跨窗连续"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 1.0,
+        "X": 0.9762
+      }
+    },
+    "refine:p2": {
+      "devCandidates": {
+        "p2.combined": {
+          "n": 40,
+          "F": 36.8667,
+          "X": 49.2551,
+          "earSpecErrDb": 1.7205,
+          "combRippleDb": 1.3073,
+          "midFidelitySnrDb": 6.2012,
+          "monoFoldDb": 1.9748,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "P2 NMF+WPE"
+        },
+        "p2.combinedSus": {
+          "n": 40,
+          "F": 37.1301,
+          "X": 49.7733,
+          "earSpecErrDb": 1.7132,
+          "combRippleDb": 1.3013,
+          "midFidelitySnrDb": 6.2146,
+          "monoFoldDb": 1.9848,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "P2 NMF+WPE+持续音保护"
+        },
+        "p2.nmf": {
+          "n": 40,
+          "F": 38.0733,
+          "X": 51.2514,
+          "earSpecErrDb": 1.6855,
+          "combRippleDb": 1.2811,
+          "midFidelitySnrDb": 6.2605,
+          "monoFoldDb": 2.0027,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "P2 NMF"
+        },
+        "p2.nmfCont": {
+          "n": 40,
+          "F": 41.3006,
+          "X": 51.0681,
+          "earSpecErrDb": 1.6128,
+          "combRippleDb": 1.1788,
+          "midFidelitySnrDb": 6.5663,
+          "monoFoldDb": 2.0091,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "P2 NMF+跨窗连续"
+        },
+        "p2.off": {
+          "n": 40,
+          "F": 38.9896,
+          "X": 50.9105,
+          "earSpecErrDb": 1.6445,
+          "combRippleDb": 1.2738,
+          "midFidelitySnrDb": 6.3176,
+          "monoFoldDb": 1.9975,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "P2 无精修"
+        },
+        "p2.wpe": {
+          "n": 40,
+          "F": 37.8818,
+          "X": 49.0733,
+          "earSpecErrDb": 1.676,
+          "combRippleDb": 1.2967,
+          "midFidelitySnrDb": 6.2669,
+          "monoFoldDb": 1.9723,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "P2 WPE"
+        },
+        "p2.wpeSus": {
+          "n": 40,
+          "F": 38.1654,
+          "X": 49.566,
+          "earSpecErrDb": 1.6686,
+          "combRippleDb": 1.2902,
+          "midFidelitySnrDb": 6.2808,
+          "monoFoldDb": 1.9821,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "P2 WPE+持续音保护"
+        },
+        "p2.wpeSusCont": {
+          "n": 40,
+          "F": 38.2354,
+          "X": 49.6244,
+          "earSpecErrDb": 1.6667,
+          "combRippleDb": 1.2885,
+          "midFidelitySnrDb": 6.2837,
+          "monoFoldDb": 1.9837,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "P2 WPE+持续保护+跨窗连续"
+        }
+      },
+      "heldoutCandidates": {
+        "p2.combined": {
+          "n": 32,
+          "F": 36.9851,
+          "X": 47.7665,
+          "earSpecErrDb": 1.6768,
+          "combRippleDb": 1.2979,
+          "midFidelitySnrDb": 6.9181,
+          "monoFoldDb": 2.0851,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 7.3032,
+          "label": "P2 NMF+WPE"
+        },
+        "p2.combinedSus": {
+          "n": 32,
+          "F": 37.2651,
+          "X": 47.9544,
+          "earSpecErrDb": 1.6716,
+          "combRippleDb": 1.2896,
+          "midFidelitySnrDb": 6.9217,
+          "monoFoldDb": 2.0961,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 7.4468,
+          "label": "P2 NMF+WPE+持续音保护"
+        },
+        "p2.nmf": {
+          "n": 32,
+          "F": 38.0237,
+          "X": 48.9654,
+          "earSpecErrDb": 1.6473,
+          "combRippleDb": 1.2741,
+          "midFidelitySnrDb": 6.9726,
+          "monoFoldDb": 2.1139,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 6.2807,
+          "label": "P2 NMF"
+        },
+        "p2.nmfCont": {
+          "n": 32,
+          "F": 40.6784,
+          "X": 49.0144,
+          "earSpecErrDb": 1.59,
+          "combRippleDb": 1.198,
+          "midFidelitySnrDb": 7.2361,
+          "monoFoldDb": 2.1198,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 8.4976,
+          "label": "P2 NMF+跨窗连续"
+        },
+        "p2.off": {
+          "n": 32,
+          "F": 38.6977,
+          "X": 48.5727,
+          "earSpecErrDb": 1.6082,
+          "combRippleDb": 1.267,
+          "midFidelitySnrDb": 6.9937,
+          "monoFoldDb": 2.1089,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 2.2438,
+          "label": "P2 无精修"
+        },
+        "p2.wpe": {
+          "n": 32,
+          "F": 37.6447,
+          "X": 47.5876,
+          "earSpecErrDb": 1.637,
+          "combRippleDb": 1.2896,
+          "midFidelitySnrDb": 6.9425,
+          "monoFoldDb": 2.0824,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 3.4032,
+          "label": "P2 WPE"
+        },
+        "p2.wpeSus": {
+          "n": 32,
+          "F": 37.9575,
+          "X": 47.7357,
+          "earSpecErrDb": 1.6312,
+          "combRippleDb": 1.2809,
+          "midFidelitySnrDb": 6.9462,
+          "monoFoldDb": 2.0933,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 3.5293,
+          "label": "P2 WPE+持续音保护"
+        },
+        "p2.wpeSusCont": {
+          "n": 32,
+          "F": 38.0181,
+          "X": 47.7407,
+          "earSpecErrDb": 1.6296,
+          "combRippleDb": 1.2795,
+          "midFidelitySnrDb": 6.9481,
+          "monoFoldDb": 2.0952,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.7668,
+          "label": "P2 WPE+持续保护+跨窗连续"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 0.9286,
+        "X": 0.9048
+      }
+    },
+    "ambientRoute:v1": {
+      "devCandidates": {
+        "route.diffuse.parametric": {
+          "n": 64,
+          "F": 48.8446,
+          "X": 51.6211,
+          "earSpecErrDb": 1.3468,
+          "combRippleDb": 1.1144,
+          "midFidelitySnrDb": 6.8795,
+          "monoFoldDb": 2.0992,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "四向扩散 + E6 参数声源映射"
+        },
+        "route.multiband.resCov": {
+          "n": 64,
+          "F": 45.6148,
+          "X": 51.6466,
+          "earSpecErrDb": 1.447,
+          "combRippleDb": 1.1091,
+          "midFidelitySnrDb": 6.736,
+          "monoFoldDb": 1.9677,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频扩散 + 残余协方差 0.4"
+        },
+        "route.multiband.sendCov": {
+          "n": 64,
+          "F": 45.5246,
+          "X": 51.5787,
+          "earSpecErrDb": 1.448,
+          "combRippleDb": 1.1135,
+          "midFidelitySnrDb": 6.7202,
+          "monoFoldDb": 1.9705,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频扩散 + 发送协方差 0.4"
+        },
+        "route.分频扩散": {
+          "n": 64,
+          "F": 45.5372,
+          "X": 51.6208,
+          "earSpecErrDb": 1.4478,
+          "combRippleDb": 1.112,
+          "midFidelitySnrDb": 6.7215,
+          "monoFoldDb": 1.968,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 分频扩散"
+        },
+        "route.双声道环境床": {
+          "n": 64,
+          "F": 58.081,
+          "X": 55.1107,
+          "earSpecErrDb": 1.0204,
+          "combRippleDb": 0.749,
+          "midFidelitySnrDb": 21.6674,
+          "monoFoldDb": 2.0098,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 双声道环境床"
+        },
+        "route.四向扩散": {
+          "n": 64,
+          "F": 42.0257,
+          "X": 48.3995,
+          "earSpecErrDb": 1.6595,
+          "combRippleDb": 0.966,
+          "midFidelitySnrDb": 5.9748,
+          "monoFoldDb": 2.1005,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 四向扩散"
+        },
+        "route.四声道环境床": {
+          "n": 64,
+          "F": 54.2263,
+          "X": 54.9647,
+          "earSpecErrDb": 1.2773,
+          "combRippleDb": 0.8464,
+          "midFidelitySnrDb": 6.8503,
+          "monoFoldDb": 1.8797,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 四声道环境床"
+        },
+        "route.独立侧后方声源": {
+          "n": 64,
+          "F": 44.4853,
+          "X": 51.2231,
+          "earSpecErrDb": 1.4793,
+          "combRippleDb": 1.1222,
+          "midFidelitySnrDb": 6.6363,
+          "monoFoldDb": 1.9696,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 独立侧后方声源"
+        }
+      },
+      "heldoutCandidates": {
+        "route.diffuse.parametric": {
+          "n": 64,
+          "F": 48.4582,
+          "X": 50.0712,
+          "earSpecErrDb": 1.3832,
+          "combRippleDb": 1.0985,
+          "midFidelitySnrDb": 7.2816,
+          "monoFoldDb": 2.1294,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5563,
+          "label": "四向扩散 + E6 参数声源映射"
+        },
+        "route.multiband.resCov": {
+          "n": 64,
+          "F": 44.867,
+          "X": 50.085,
+          "earSpecErrDb": 1.475,
+          "combRippleDb": 1.1177,
+          "midFidelitySnrDb": 7.1424,
+          "monoFoldDb": 2.0048,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.6531,
+          "label": "分频扩散 + 残余协方差 0.4"
+        },
+        "route.multiband.sendCov": {
+          "n": 64,
+          "F": 44.7995,
+          "X": 50.0216,
+          "earSpecErrDb": 1.4758,
+          "combRippleDb": 1.1212,
+          "midFidelitySnrDb": 7.1335,
+          "monoFoldDb": 2.0083,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5833,
+          "label": "分频扩散 + 发送协方差 0.4"
+        },
+        "route.分频扩散": {
+          "n": 64,
+          "F": 44.8196,
+          "X": 50.0679,
+          "earSpecErrDb": 1.4755,
+          "combRippleDb": 1.1196,
+          "midFidelitySnrDb": 7.134,
+          "monoFoldDb": 2.0049,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.58,
+          "label": "环境路由 分频扩散"
+        },
+        "route.双声道环境床": {
+          "n": 64,
+          "F": 56.1301,
+          "X": 53.191,
+          "earSpecErrDb": 1.0916,
+          "combRippleDb": 0.8396,
+          "midFidelitySnrDb": 17.9046,
+          "monoFoldDb": 2.0451,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5366,
+          "label": "环境路由 双声道环境床"
+        },
+        "route.四向扩散": {
+          "n": 64,
+          "F": 41.2065,
+          "X": 46.7096,
+          "earSpecErrDb": 1.6648,
+          "combRippleDb": 0.9965,
+          "midFidelitySnrDb": 6.4665,
+          "monoFoldDb": 2.1408,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5515,
+          "label": "环境路由 四向扩散"
+        },
+        "route.四声道环境床": {
+          "n": 64,
+          "F": 52.8992,
+          "X": 53.323,
+          "earSpecErrDb": 1.3077,
+          "combRippleDb": 0.8614,
+          "midFidelitySnrDb": 7.2489,
+          "monoFoldDb": 1.9312,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5537,
+          "label": "环境路由 四声道环境床"
+        },
+        "route.独立侧后方声源": {
+          "n": 64,
+          "F": 43.7881,
+          "X": 49.6873,
+          "earSpecErrDb": 1.5084,
+          "combRippleDb": 1.1277,
+          "midFidelitySnrDb": 7.0712,
+          "monoFoldDb": 2.0064,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5431,
+          "label": "环境路由 独立侧后方声源"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 1.0,
+        "X": 0.9762
+      }
+    },
+    "ambientRoute:apes": {
+      "devCandidates": {
+        "route.diffuse.parametric": {
+          "n": 48,
+          "F": 48.1217,
+          "X": 51.1372,
+          "earSpecErrDb": 1.371,
+          "combRippleDb": 1.1163,
+          "midFidelitySnrDb": 6.8854,
+          "monoFoldDb": 2.1466,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "四向扩散 + E6 参数声源映射"
+        },
+        "route.multiband.resCov": {
+          "n": 48,
+          "F": 45.1263,
+          "X": 51.1053,
+          "earSpecErrDb": 1.4617,
+          "combRippleDb": 1.1119,
+          "midFidelitySnrDb": 6.7037,
+          "monoFoldDb": 2.0336,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频扩散 + 残余协方差 0.4"
+        },
+        "route.multiband.sendCov": {
+          "n": 48,
+          "F": 45.114,
+          "X": 51.0828,
+          "earSpecErrDb": 1.4619,
+          "combRippleDb": 1.1133,
+          "midFidelitySnrDb": 6.7038,
+          "monoFoldDb": 2.0356,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频扩散 + 发送协方差 0.4"
+        },
+        "route.分频扩散": {
+          "n": 48,
+          "F": 45.1263,
+          "X": 51.1053,
+          "earSpecErrDb": 1.4617,
+          "combRippleDb": 1.1119,
+          "midFidelitySnrDb": 6.7037,
+          "monoFoldDb": 2.0336,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 分频扩散"
+        },
+        "route.双声道环境床": {
+          "n": 48,
+          "F": 56.0649,
+          "X": 54.1877,
+          "earSpecErrDb": 1.0864,
+          "combRippleDb": 0.7896,
+          "midFidelitySnrDb": 15.5547,
+          "monoFoldDb": 2.0661,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 双声道环境床"
+        },
+        "route.四向扩散": {
+          "n": 48,
+          "F": 40.9087,
+          "X": 47.7025,
+          "earSpecErrDb": 1.6803,
+          "combRippleDb": 0.9607,
+          "midFidelitySnrDb": 6.0983,
+          "monoFoldDb": 2.1765,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 四向扩散"
+        },
+        "route.四声道环境床": {
+          "n": 48,
+          "F": 53.5061,
+          "X": 54.2984,
+          "earSpecErrDb": 1.2958,
+          "combRippleDb": 0.8629,
+          "midFidelitySnrDb": 6.811,
+          "monoFoldDb": 1.9536,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 四声道环境床"
+        },
+        "route.独立侧后方声源": {
+          "n": 48,
+          "F": 44.1973,
+          "X": 50.7526,
+          "earSpecErrDb": 1.4874,
+          "combRippleDb": 1.1223,
+          "midFidelitySnrDb": 6.6384,
+          "monoFoldDb": 2.0355,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "环境路由 独立侧后方声源"
+        }
+      },
+      "heldoutCandidates": {
+        "route.diffuse.parametric": {
+          "n": 64,
+          "F": 49.5179,
+          "X": 49.9889,
+          "earSpecErrDb": 1.3583,
+          "combRippleDb": 1.0646,
+          "midFidelitySnrDb": 7.377,
+          "monoFoldDb": 2.126,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.7741,
+          "label": "四向扩散 + E6 参数声源映射"
+        },
+        "route.multiband.resCov": {
+          "n": 64,
+          "F": 46.4126,
+          "X": 50.0626,
+          "earSpecErrDb": 1.4332,
+          "combRippleDb": 1.0828,
+          "midFidelitySnrDb": 7.2475,
+          "monoFoldDb": 2.0093,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.7974,
+          "label": "分频扩散 + 残余协方差 0.4"
+        },
+        "route.multiband.sendCov": {
+          "n": 64,
+          "F": 46.3928,
+          "X": 50.0297,
+          "earSpecErrDb": 1.4336,
+          "combRippleDb": 1.0843,
+          "midFidelitySnrDb": 7.2472,
+          "monoFoldDb": 2.0123,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.8002,
+          "label": "分频扩散 + 发送协方差 0.4"
+        },
+        "route.分频扩散": {
+          "n": 64,
+          "F": 46.4126,
+          "X": 50.0626,
+          "earSpecErrDb": 1.4332,
+          "combRippleDb": 1.0828,
+          "midFidelitySnrDb": 7.2475,
+          "monoFoldDb": 2.0093,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.8016,
+          "label": "环境路由 分频扩散"
+        },
+        "route.双声道环境床": {
+          "n": 64,
+          "F": 56.1301,
+          "X": 52.7162,
+          "earSpecErrDb": 1.0916,
+          "combRippleDb": 0.8396,
+          "midFidelitySnrDb": 17.8944,
+          "monoFoldDb": 2.0451,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.7549,
+          "label": "环境路由 双声道环境床"
+        },
+        "route.四向扩散": {
+          "n": 64,
+          "F": 42.478,
+          "X": 46.7199,
+          "earSpecErrDb": 1.6196,
+          "combRippleDb": 0.964,
+          "midFidelitySnrDb": 6.6404,
+          "monoFoldDb": 2.1506,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.7706,
+          "label": "环境路由 四向扩散"
+        },
+        "route.四声道环境床": {
+          "n": 64,
+          "F": 53.6349,
+          "X": 53.016,
+          "earSpecErrDb": 1.2834,
+          "combRippleDb": 0.8419,
+          "midFidelitySnrDb": 7.3524,
+          "monoFoldDb": 1.9423,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.7739,
+          "label": "环境路由 四声道环境床"
+        },
+        "route.独立侧后方声源": {
+          "n": 64,
+          "F": 45.523,
+          "X": 49.7259,
+          "earSpecErrDb": 1.461,
+          "combRippleDb": 1.0907,
+          "midFidelitySnrDb": 7.1895,
+          "monoFoldDb": 2.0109,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.7671,
+          "label": "环境路由 独立侧后方声源"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 1.0,
+        "X": 0.8554
+      }
+    },
+    "frontStructure:v1": {
+      "devCandidates": {
+        "front.five": {
+          "n": 44,
+          "F": 43.1044,
+          "X": 50.9578,
+          "earSpecErrDb": 1.5028,
+          "combRippleDb": 1.169,
+          "midFidelitySnrDb": 6.4492,
+          "monoFoldDb": 2.0448,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "五方向（无 NMF）"
+        },
+        "front.five.parametric": {
+          "n": 44,
+          "F": 39.3688,
+          "X": 49.439,
+          "earSpecErrDb": 1.6675,
+          "combRippleDb": 1.1618,
+          "midFidelitySnrDb": 6.4525,
+          "monoFoldDb": 2.1417,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "五方向 + E6 参数映射"
+        },
+        "front.fiveNmf": {
+          "n": 44,
+          "F": 43.2215,
+          "X": 51.2714,
+          "earSpecErrDb": 1.5176,
+          "combRippleDb": 1.1438,
+          "midFidelitySnrDb": 6.4688,
+          "monoFoldDb": 2.0562,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "五方向 + NMF"
+        },
+        "front.lcr100": {
+          "n": 44,
+          "F": 43.6104,
+          "X": 51.7298,
+          "earSpecErrDb": 1.5342,
+          "combRippleDb": 1.1357,
+          "midFidelitySnrDb": 6.707,
+          "monoFoldDb": 2.0437,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 100%（+NMF）"
+        },
+        "front.lcr25": {
+          "n": 44,
+          "F": 43.39,
+          "X": 51.644,
+          "earSpecErrDb": 1.5408,
+          "combRippleDb": 1.1361,
+          "midFidelitySnrDb": 6.6988,
+          "monoFoldDb": 2.0456,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 25%（+NMF）"
+        },
+        "front.lcr35": {
+          "n": 44,
+          "F": 43.4209,
+          "X": 51.6573,
+          "earSpecErrDb": 1.5399,
+          "combRippleDb": 1.1361,
+          "midFidelitySnrDb": 6.7009,
+          "monoFoldDb": 2.0453,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 35%（+NMF）"
+        },
+        "front.lcr50": {
+          "n": 44,
+          "F": 43.4673,
+          "X": 51.6763,
+          "earSpecErrDb": 1.5385,
+          "combRippleDb": 1.136,
+          "midFidelitySnrDb": 6.7035,
+          "monoFoldDb": 2.0449,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 50%（+NMF）"
+        },
+        "front.lcr75": {
+          "n": 44,
+          "F": 43.5426,
+          "X": 51.7055,
+          "earSpecErrDb": 1.5363,
+          "combRippleDb": 1.1358,
+          "midFidelitySnrDb": 6.7063,
+          "monoFoldDb": 2.0443,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 75%（+NMF）"
+        },
+        "front.pair": {
+          "n": 44,
+          "F": 43.2094,
+          "X": 51.2705,
+          "earSpecErrDb": 1.5286,
+          "combRippleDb": 1.1644,
+          "midFidelitySnrDb": 6.6331,
+          "monoFoldDb": 2.0346,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "双音箱（无精修）"
+        },
+        "front.pairNmf": {
+          "n": 44,
+          "F": 43.3127,
+          "X": 51.6089,
+          "earSpecErrDb": 1.5431,
+          "combRippleDb": 1.1363,
+          "midFidelitySnrDb": 6.6925,
+          "monoFoldDb": 2.0463,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "双音箱 + NMF（LCR 等成本对照）"
+        }
+      },
+      "heldoutCandidates": {
+        "front.five": {
+          "n": 32,
+          "F": 44.3759,
+          "X": 49.6474,
+          "earSpecErrDb": 1.4811,
+          "combRippleDb": 1.0996,
+          "midFidelitySnrDb": 7.7562,
+          "monoFoldDb": 2.1254,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.7042,
+          "label": "五方向（无 NMF）"
+        },
+        "front.five.parametric": {
+          "n": 32,
+          "F": 39.2313,
+          "X": 47.3863,
+          "earSpecErrDb": 1.6745,
+          "combRippleDb": 1.1505,
+          "midFidelitySnrDb": 7.1092,
+          "monoFoldDb": 2.2182,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.7308,
+          "label": "五方向 + E6 参数映射"
+        },
+        "front.fiveNmf": {
+          "n": 32,
+          "F": 44.5992,
+          "X": 50.0709,
+          "earSpecErrDb": 1.494,
+          "combRippleDb": 1.0746,
+          "midFidelitySnrDb": 7.8057,
+          "monoFoldDb": 2.136,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 4.6982,
+          "label": "五方向 + NMF"
+        },
+        "front.lcr100": {
+          "n": 32,
+          "F": 42.8545,
+          "X": 49.7638,
+          "earSpecErrDb": 1.5197,
+          "combRippleDb": 1.1465,
+          "midFidelitySnrDb": 7.3664,
+          "monoFoldDb": 2.1269,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.1086,
+          "label": "独立中置 LCR 100%（+NMF）"
+        },
+        "front.lcr25": {
+          "n": 32,
+          "F": 42.4345,
+          "X": 49.6168,
+          "earSpecErrDb": 1.5287,
+          "combRippleDb": 1.1641,
+          "midFidelitySnrDb": 7.3623,
+          "monoFoldDb": 2.1288,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 4.8681,
+          "label": "独立中置 LCR 25%（+NMF）"
+        },
+        "front.lcr35": {
+          "n": 32,
+          "F": 42.4984,
+          "X": 49.6415,
+          "earSpecErrDb": 1.5274,
+          "combRippleDb": 1.1614,
+          "midFidelitySnrDb": 7.3718,
+          "monoFoldDb": 2.1285,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 4.8642,
+          "label": "独立中置 LCR 35%（+NMF）"
+        },
+        "front.lcr50": {
+          "n": 32,
+          "F": 42.59,
+          "X": 49.6767,
+          "earSpecErrDb": 1.5255,
+          "combRippleDb": 1.1574,
+          "midFidelitySnrDb": 7.3827,
+          "monoFoldDb": 2.1281,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 4.9148,
+          "label": "独立中置 LCR 50%（+NMF）"
+        },
+        "front.lcr75": {
+          "n": 32,
+          "F": 42.7344,
+          "X": 49.727,
+          "earSpecErrDb": 1.5223,
+          "combRippleDb": 1.1514,
+          "midFidelitySnrDb": 7.3846,
+          "monoFoldDb": 2.1275,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.1209,
+          "label": "独立中置 LCR 75%（+NMF）"
+        },
+        "front.pair": {
+          "n": 32,
+          "F": 42.1818,
+          "X": 49.1471,
+          "earSpecErrDb": 1.5144,
+          "combRippleDb": 1.1883,
+          "midFidelitySnrDb": 7.2485,
+          "monoFoldDb": 2.1181,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.6539,
+          "label": "双音箱（无精修）"
+        },
+        "front.pairNmf": {
+          "n": 32,
+          "F": 42.2491,
+          "X": 49.5426,
+          "earSpecErrDb": 1.5329,
+          "combRippleDb": 1.1707,
+          "midFidelitySnrDb": 7.3275,
+          "monoFoldDb": 2.1294,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 4.6142,
+          "label": "双音箱 + NMF（LCR 等成本对照）"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 0.3333,
+        "X": 0.5879
+      }
+    },
+    "frontStructure:apes": {
+      "devCandidates": {
+        "front.five": {
+          "n": 44,
+          "F": 45.1395,
+          "X": 51.0005,
+          "earSpecErrDb": 1.4497,
+          "combRippleDb": 1.1226,
+          "midFidelitySnrDb": 6.5941,
+          "monoFoldDb": 2.0496,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "五方向（无 NMF）"
+        },
+        "front.five.parametric": {
+          "n": 44,
+          "F": 41.1576,
+          "X": 49.4265,
+          "earSpecErrDb": 1.617,
+          "combRippleDb": 1.1198,
+          "midFidelitySnrDb": 6.5555,
+          "monoFoldDb": 2.1416,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "五方向 + E6 参数映射"
+        },
+        "front.fiveNmf": {
+          "n": 44,
+          "F": 46.0174,
+          "X": 51.3703,
+          "earSpecErrDb": 1.4472,
+          "combRippleDb": 1.0748,
+          "midFidelitySnrDb": 6.6651,
+          "monoFoldDb": 2.0643,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "五方向 + NMF"
+        },
+        "front.lcr100": {
+          "n": 44,
+          "F": 46.3721,
+          "X": 51.7881,
+          "earSpecErrDb": 1.4645,
+          "combRippleDb": 1.0644,
+          "midFidelitySnrDb": 6.9348,
+          "monoFoldDb": 2.0534,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 100%（+NMF）"
+        },
+        "front.lcr25": {
+          "n": 44,
+          "F": 46.1443,
+          "X": 51.6998,
+          "earSpecErrDb": 1.4711,
+          "combRippleDb": 1.065,
+          "midFidelitySnrDb": 6.9259,
+          "monoFoldDb": 2.0552,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 25%（+NMF）"
+        },
+        "front.lcr35": {
+          "n": 44,
+          "F": 46.1762,
+          "X": 51.7134,
+          "earSpecErrDb": 1.4702,
+          "combRippleDb": 1.0649,
+          "midFidelitySnrDb": 6.9282,
+          "monoFoldDb": 2.055,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 35%（+NMF）"
+        },
+        "front.lcr50": {
+          "n": 44,
+          "F": 46.2238,
+          "X": 51.733,
+          "earSpecErrDb": 1.4688,
+          "combRippleDb": 1.0648,
+          "midFidelitySnrDb": 6.9309,
+          "monoFoldDb": 2.0546,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 50%（+NMF）"
+        },
+        "front.lcr75": {
+          "n": 44,
+          "F": 46.3019,
+          "X": 51.763,
+          "earSpecErrDb": 1.4665,
+          "combRippleDb": 1.0646,
+          "midFidelitySnrDb": 6.934,
+          "monoFoldDb": 2.054,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "独立中置 LCR 75%（+NMF）"
+        },
+        "front.pair": {
+          "n": 44,
+          "F": 45.162,
+          "X": 51.2565,
+          "earSpecErrDb": 1.4765,
+          "combRippleDb": 1.1193,
+          "midFidelitySnrDb": 6.7739,
+          "monoFoldDb": 2.0405,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "双音箱（无精修）"
+        },
+        "front.pairNmf": {
+          "n": 44,
+          "F": 46.0642,
+          "X": 51.6637,
+          "earSpecErrDb": 1.4734,
+          "combRippleDb": 1.0653,
+          "midFidelitySnrDb": 6.9192,
+          "monoFoldDb": 2.0559,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "双音箱 + NMF（LCR 等成本对照）"
+        }
+      },
+      "heldoutCandidates": {
+        "front.five": {
+          "n": 32,
+          "F": 46.0729,
+          "X": 49.6636,
+          "earSpecErrDb": 1.4369,
+          "combRippleDb": 1.0597,
+          "midFidelitySnrDb": 7.8776,
+          "monoFoldDb": 2.1285,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 2.0158,
+          "label": "五方向（无 NMF）"
+        },
+        "front.five.parametric": {
+          "n": 32,
+          "F": 40.6263,
+          "X": 47.3492,
+          "earSpecErrDb": 1.6319,
+          "combRippleDb": 1.118,
+          "midFidelitySnrDb": 7.1927,
+          "monoFoldDb": 2.2162,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 2.0406,
+          "label": "五方向 + E6 参数映射"
+        },
+        "front.fiveNmf": {
+          "n": 32,
+          "F": 46.8163,
+          "X": 50.1523,
+          "earSpecErrDb": 1.438,
+          "combRippleDb": 1.0159,
+          "midFidelitySnrDb": 7.9677,
+          "monoFoldDb": 2.1422,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.6334,
+          "label": "五方向 + NMF"
+        },
+        "front.lcr100": {
+          "n": 32,
+          "F": 44.9074,
+          "X": 49.7766,
+          "earSpecErrDb": 1.464,
+          "combRippleDb": 1.0982,
+          "midFidelitySnrDb": 7.565,
+          "monoFoldDb": 2.1345,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.7732,
+          "label": "独立中置 LCR 100%（+NMF）"
+        },
+        "front.lcr25": {
+          "n": 32,
+          "F": 44.4745,
+          "X": 49.6257,
+          "earSpecErrDb": 1.4731,
+          "combRippleDb": 1.1159,
+          "midFidelitySnrDb": 7.5609,
+          "monoFoldDb": 2.1364,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.81,
+          "label": "独立中置 LCR 25%（+NMF）"
+        },
+        "front.lcr35": {
+          "n": 32,
+          "F": 44.5398,
+          "X": 49.651,
+          "earSpecErrDb": 1.4718,
+          "combRippleDb": 1.1132,
+          "midFidelitySnrDb": 7.5705,
+          "monoFoldDb": 2.1361,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.7803,
+          "label": "独立中置 LCR 35%（+NMF）"
+        },
+        "front.lcr50": {
+          "n": 32,
+          "F": 44.6331,
+          "X": 49.687,
+          "earSpecErrDb": 1.4699,
+          "combRippleDb": 1.1092,
+          "midFidelitySnrDb": 7.5815,
+          "monoFoldDb": 2.1357,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.7967,
+          "label": "独立中置 LCR 50%（+NMF）"
+        },
+        "front.lcr75": {
+          "n": 32,
+          "F": 44.7805,
+          "X": 49.7387,
+          "earSpecErrDb": 1.4666,
+          "combRippleDb": 1.1031,
+          "midFidelitySnrDb": 7.5834,
+          "monoFoldDb": 2.1351,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.7906,
+          "label": "独立中置 LCR 75%（+NMF）"
+        },
+        "front.pair": {
+          "n": 32,
+          "F": 43.7336,
+          "X": 49.0883,
+          "earSpecErrDb": 1.4711,
+          "combRippleDb": 1.157,
+          "midFidelitySnrDb": 7.3726,
+          "monoFoldDb": 2.1224,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 1.9777,
+          "label": "双音箱（无精修）"
+        },
+        "front.pairNmf": {
+          "n": 32,
+          "F": 44.2862,
+          "X": 49.5502,
+          "earSpecErrDb": 1.4773,
+          "combRippleDb": 1.1226,
+          "midFidelitySnrDb": 7.526,
+          "monoFoldDb": 2.137,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 5.5994,
+          "label": "双音箱 + NMF（LCR 等成本对照）"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 0.3333,
+        "X": 0.5879
+      }
+    },
+    "layout": {
+      "devCandidates": {
+        "layout.adaptive": {
+          "n": 72,
+          "F": 44.453,
+          "X": 52.1262,
+          "earSpecErrDb": 1.4804,
+          "combRippleDb": 1.1159,
+          "midFidelitySnrDb": 6.9299,
+          "monoFoldDb": 1.9822,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "自适应空间增强（P/A）"
+        },
+        "layout.ambienceBed": {
+          "n": 72,
+          "F": 57.441,
+          "X": 55.0974,
+          "earSpecErrDb": 1.0321,
+          "combRippleDb": 0.7538,
+          "midFidelitySnrDb": 24.1252,
+          "monoFoldDb": 2.0214,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "立体声环境床（无分解）"
+        },
+        "layout.directStereo": {
+          "n": 72,
+          "F": 57.441,
+          "X": 55.0974,
+          "earSpecErrDb": 1.0321,
+          "combRippleDb": 0.7538,
+          "midFidelitySnrDb": 23.9061,
+          "monoFoldDb": 2.0214,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "虚拟双音箱 ±30°"
+        },
+        "layout.msThree": {
+          "n": 72,
+          "F": 43.4118,
+          "X": 55.8498,
+          "earSpecErrDb": 1.7329,
+          "combRippleDb": 0.9825,
+          "midFidelitySnrDb": 4.9152,
+          "monoFoldDb": 0.0293,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "M/S 三路（±40°）"
+        },
+        "layout.speakerNatural": {
+          "n": 72,
+          "F": 42.2402,
+          "X": 49.0829,
+          "earSpecErrDb": 1.5767,
+          "combRippleDb": 0.9751,
+          "midFidelitySnrDb": 7.0303,
+          "monoFoldDb": 2.117,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "自然音箱（旧版隐藏）"
+        }
+      },
+      "heldoutCandidates": {
+        "layout.adaptive": {
+          "n": 80,
+          "F": 43.5103,
+          "X": 49.8487,
+          "earSpecErrDb": 1.5201,
+          "combRippleDb": 1.1114,
+          "midFidelitySnrDb": 7.0169,
+          "monoFoldDb": 1.9971,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5437,
+          "label": "自适应空间增强（P/A）"
+        },
+        "layout.ambienceBed": {
+          "n": 80,
+          "F": 56.2084,
+          "X": 53.846,
+          "earSpecErrDb": 1.0926,
+          "combRippleDb": 0.8086,
+          "midFidelitySnrDb": 19.0006,
+          "monoFoldDb": 2.0365,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.018,
+          "label": "立体声环境床（无分解）"
+        },
+        "layout.directStereo": {
+          "n": 80,
+          "F": 56.2084,
+          "X": 53.846,
+          "earSpecErrDb": 1.0926,
+          "combRippleDb": 0.8086,
+          "midFidelitySnrDb": 18.8597,
+          "monoFoldDb": 2.0365,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.0191,
+          "label": "虚拟双音箱 ±30°"
+        },
+        "layout.msThree": {
+          "n": 80,
+          "F": 44.2796,
+          "X": 55.546,
+          "earSpecErrDb": 1.7274,
+          "combRippleDb": 0.9111,
+          "midFidelitySnrDb": 5.3002,
+          "monoFoldDb": 0.0691,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.0374,
+          "label": "M/S 三路（±40°）"
+        },
+        "layout.speakerNatural": {
+          "n": 80,
+          "F": 40.0669,
+          "X": 47.2099,
+          "earSpecErrDb": 1.585,
+          "combRippleDb": 0.9921,
+          "midFidelitySnrDb": 6.6233,
+          "monoFoldDb": 2.1494,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.0225,
+          "label": "自然音箱（旧版隐藏）"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 0.8947,
+        "X": 1.0
+      }
+    },
+    "roomEngine": {
+      "devCandidates": {
+        "room.apple": {
+          "n": 64,
+          "F": 44.8949,
+          "X": 48.8843,
+          "earSpecErrDb": 1.4526,
+          "combRippleDb": 1.1724,
+          "midFidelitySnrDb": 6.4782,
+          "monoFoldDb": 1.9105,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "Apple Reverb"
+        },
+        "room.calibrated": {
+          "n": 64,
+          "F": 44.8472,
+          "X": 47.3038,
+          "earSpecErrDb": 1.4716,
+          "combRippleDb": 1.1186,
+          "midFidelitySnrDb": 6.585,
+          "monoFoldDb": 1.9638,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频镜像 + Jacket 晚混响（基础）"
+        },
+        "room.calibrated.budget": {
+          "n": 64,
+          "F": 44.8472,
+          "X": 47.3038,
+          "earSpecErrDb": 1.4716,
+          "combRippleDb": 1.1186,
+          "midFidelitySnrDb": 6.585,
+          "monoFoldDb": 1.9638,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频镜像 + 联动预算"
+        },
+        "room.calibrated.full": {
+          "n": 64,
+          "F": 44.7621,
+          "X": 47.4451,
+          "earSpecErrDb": 1.4741,
+          "combRippleDb": 1.1194,
+          "midFidelitySnrDb": 6.5504,
+          "monoFoldDb": 1.9597,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频镜像全特性（预算+FDN+二阶+微时差+发送预算）"
+        },
+        "room.jacket": {
+          "n": 64,
+          "F": 44.3564,
+          "X": 47.1645,
+          "earSpecErrDb": 1.4816,
+          "combRippleDb": 1.1232,
+          "midFidelitySnrDb": 6.605,
+          "monoFoldDb": 1.9714,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "Jacket 内嵌 ER+LR"
+        },
+        "room.jacketEROnly": {
+          "n": 64,
+          "F": 44.3352,
+          "X": 51.1464,
+          "earSpecErrDb": 1.4816,
+          "combRippleDb": 1.1235,
+          "midFidelitySnrDb": 6.6084,
+          "monoFoldDb": 1.972,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "Jacket 仅早反射（晚混响关）"
+        },
+        "room.off": {
+          "n": 64,
+          "F": 44.4853,
+          "X": 51.2231,
+          "earSpecErrDb": 1.4793,
+          "combRippleDb": 1.1222,
+          "midFidelitySnrDb": 6.6363,
+          "monoFoldDb": 1.9696,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "房间关闭（干房）"
+        },
+        "room.rays": {
+          "n": 64,
+          "F": 45.1373,
+          "X": 48.9706,
+          "earSpecErrDb": 1.4467,
+          "combRippleDb": 1.1702,
+          "midFidelitySnrDb": 6.4747,
+          "monoFoldDb": 1.907,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "镜像反射 + Apple Reverb"
+        }
+      },
+      "heldoutCandidates": {
+        "room.apple": {
+          "n": 64,
+          "F": 44.0764,
+          "X": 47.3953,
+          "earSpecErrDb": 1.4849,
+          "combRippleDb": 1.1698,
+          "midFidelitySnrDb": 6.9405,
+          "monoFoldDb": 1.9495,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.6215,
+          "label": "Apple Reverb"
+        },
+        "room.calibrated": {
+          "n": 64,
+          "F": 44.0896,
+          "X": 45.7095,
+          "earSpecErrDb": 1.5023,
+          "combRippleDb": 1.1254,
+          "midFidelitySnrDb": 7.0072,
+          "monoFoldDb": 2.002,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.7418,
+          "label": "分频镜像 + Jacket 晚混响（基础）"
+        },
+        "room.calibrated.budget": {
+          "n": 64,
+          "F": 44.0896,
+          "X": 45.7095,
+          "earSpecErrDb": 1.5023,
+          "combRippleDb": 1.1254,
+          "midFidelitySnrDb": 7.0072,
+          "monoFoldDb": 2.002,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.7432,
+          "label": "分频镜像 + 联动预算"
+        },
+        "room.calibrated.full": {
+          "n": 64,
+          "F": 43.9278,
+          "X": 45.8845,
+          "earSpecErrDb": 1.5035,
+          "combRippleDb": 1.1241,
+          "midFidelitySnrDb": 6.9877,
+          "monoFoldDb": 1.9955,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.9593,
+          "label": "分频镜像全特性（预算+FDN+二阶+微时差+发送预算）"
+        },
+        "room.jacket": {
+          "n": 64,
+          "F": 43.7064,
+          "X": 45.6275,
+          "earSpecErrDb": 1.5097,
+          "combRippleDb": 1.1274,
+          "midFidelitySnrDb": 7.0415,
+          "monoFoldDb": 2.0079,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5747,
+          "label": "Jacket 内嵌 ER+LR"
+        },
+        "room.jacketEROnly": {
+          "n": 64,
+          "F": 43.6998,
+          "X": 49.6215,
+          "earSpecErrDb": 1.5094,
+          "combRippleDb": 1.1273,
+          "midFidelitySnrDb": 7.0481,
+          "monoFoldDb": 2.0081,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5569,
+          "label": "Jacket 仅早反射（晚混响关）"
+        },
+        "room.off": {
+          "n": 64,
+          "F": 43.7881,
+          "X": 49.6873,
+          "earSpecErrDb": 1.5084,
+          "combRippleDb": 1.1277,
+          "midFidelitySnrDb": 7.0712,
+          "monoFoldDb": 2.0064,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.5461,
+          "label": "房间关闭（干房）"
+        },
+        "room.rays": {
+          "n": 64,
+          "F": 44.348,
+          "X": 47.4835,
+          "earSpecErrDb": 1.4788,
+          "combRippleDb": 1.167,
+          "midFidelitySnrDb": 6.9415,
+          "monoFoldDb": 1.9458,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.6817,
+          "label": "镜像反射 + Apple Reverb"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 0.9277,
+        "X": 1.0
+      }
+    },
+    "roomEngineDS": {
+      "devCandidates": {
+        "room.apple": {
+          "n": 48,
+          "F": 56.1719,
+          "X": 51.2911,
+          "earSpecErrDb": 1.0858,
+          "combRippleDb": 0.7925,
+          "midFidelitySnrDb": 8.4155,
+          "monoFoldDb": 2.0641,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "Apple Reverb"
+        },
+        "room.calibrated": {
+          "n": 48,
+          "F": 56.498,
+          "X": 50.2191,
+          "earSpecErrDb": 1.0779,
+          "combRippleDb": 0.7872,
+          "midFidelitySnrDb": 8.1289,
+          "monoFoldDb": 2.0608,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频镜像 + Jacket 晚混响（基础）"
+        },
+        "room.calibrated.budget": {
+          "n": 48,
+          "F": 56.498,
+          "X": 50.2191,
+          "earSpecErrDb": 1.0779,
+          "combRippleDb": 0.7872,
+          "midFidelitySnrDb": 8.1289,
+          "monoFoldDb": 2.0608,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频镜像 + 联动预算"
+        },
+        "room.calibrated.full": {
+          "n": 48,
+          "F": 56.6547,
+          "X": 50.4139,
+          "earSpecErrDb": 1.0771,
+          "combRippleDb": 0.7825,
+          "midFidelitySnrDb": 8.0394,
+          "monoFoldDb": 2.0564,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "分频镜像全特性（预算+FDN+二阶+微时差+发送预算）"
+        },
+        "room.jacket": {
+          "n": 48,
+          "F": 55.9691,
+          "X": 50.0775,
+          "earSpecErrDb": 1.0902,
+          "combRippleDb": 0.7927,
+          "midFidelitySnrDb": 8.4196,
+          "monoFoldDb": 2.0684,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "Jacket 内嵌 ER+LR"
+        },
+        "room.jacketEROnly": {
+          "n": 48,
+          "F": 55.9286,
+          "X": 54.0578,
+          "earSpecErrDb": 1.0906,
+          "combRippleDb": 0.7934,
+          "midFidelitySnrDb": 8.4685,
+          "monoFoldDb": 2.0687,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "Jacket 仅早反射（晚混响关）"
+        },
+        "room.off": {
+          "n": 48,
+          "F": 56.0649,
+          "X": 54.1451,
+          "earSpecErrDb": 1.0864,
+          "combRippleDb": 0.7896,
+          "midFidelitySnrDb": 15.4959,
+          "monoFoldDb": 2.0661,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "房间关闭（干房）"
+        },
+        "room.rays": {
+          "n": 48,
+          "F": 56.4342,
+          "X": 51.3814,
+          "earSpecErrDb": 1.0783,
+          "combRippleDb": 0.7887,
+          "midFidelitySnrDb": 8.3797,
+          "monoFoldDb": 2.0606,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": null,
+          "label": "镜像反射 + Apple Reverb"
+        }
+      },
+      "heldoutCandidates": {
+        "room.apple": {
+          "n": 48,
+          "F": 54.8046,
+          "X": 50.5461,
+          "earSpecErrDb": 1.1095,
+          "combRippleDb": 0.8979,
+          "midFidelitySnrDb": 8.6381,
+          "monoFoldDb": 2.0609,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.0895,
+          "label": "Apple Reverb"
+        },
+        "room.calibrated": {
+          "n": 48,
+          "F": 55.081,
+          "X": 49.4355,
+          "earSpecErrDb": 1.1045,
+          "combRippleDb": 0.8954,
+          "midFidelitySnrDb": 8.3017,
+          "monoFoldDb": 2.0572,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.2006,
+          "label": "分频镜像 + Jacket 晚混响（基础）"
+        },
+        "room.calibrated.budget": {
+          "n": 48,
+          "F": 55.081,
+          "X": 49.4355,
+          "earSpecErrDb": 1.1045,
+          "combRippleDb": 0.8954,
+          "midFidelitySnrDb": 8.3017,
+          "monoFoldDb": 2.0572,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.1982,
+          "label": "分频镜像 + 联动预算"
+        },
+        "room.calibrated.full": {
+          "n": 48,
+          "F": 55.1585,
+          "X": 49.649,
+          "earSpecErrDb": 1.102,
+          "combRippleDb": 0.8906,
+          "midFidelitySnrDb": 8.1729,
+          "monoFoldDb": 2.051,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.4029,
+          "label": "分频镜像全特性（预算+FDN+二阶+微时差+发送预算）"
+        },
+        "room.jacket": {
+          "n": 48,
+          "F": 54.6763,
+          "X": 49.3638,
+          "earSpecErrDb": 1.1122,
+          "combRippleDb": 0.8965,
+          "midFidelitySnrDb": 8.6737,
+          "monoFoldDb": 2.0645,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.0476,
+          "label": "Jacket 内嵌 ER+LR"
+        },
+        "room.jacketEROnly": {
+          "n": 48,
+          "F": 54.6536,
+          "X": 53.346,
+          "earSpecErrDb": 1.1119,
+          "combRippleDb": 0.8967,
+          "midFidelitySnrDb": 8.7438,
+          "monoFoldDb": 2.0648,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.0301,
+          "label": "Jacket 仅早反射（晚混响关）"
+        },
+        "room.off": {
+          "n": 48,
+          "F": 54.7623,
+          "X": 53.4019,
+          "earSpecErrDb": 1.1077,
+          "combRippleDb": 0.8964,
+          "midFidelitySnrDb": 18.0852,
+          "monoFoldDb": 2.0629,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.0216,
+          "label": "房间关闭（干房）"
+        },
+        "room.rays": {
+          "n": 48,
+          "F": 55.1104,
+          "X": 50.6404,
+          "earSpecErrDb": 1.1027,
+          "combRippleDb": 0.894,
+          "midFidelitySnrDb": 8.5927,
+          "monoFoldDb": 2.0568,
+          "safetyPassRate": 1.0,
+          "meanCpuCoreSeconds": 0.1437,
+          "label": "镜像反射 + Apple Reverb"
+        }
+      },
+      "spearmanDevToHeldout": {
+        "F": 0.9277,
+        "X": 1.0
+      }
+    },
+    "_keyPairedTests": [
+      {
+        "stage": "refine:v1",
+        "a": "v1.wpe",
+        "b": "v1.off",
+        "description": "WPE vs 精修关（v1）",
+        "devDeltaF(a-b)": {
+          "n": 40,
+          "meanDelta": -1.4047,
+          "ci95Low": -1.9581,
+          "ci95High": -0.8514
+        },
+        "devDeltaX(a-b)": {
+          "n": 40,
+          "meanDelta": -2.2089,
+          "ci95Low": -3.2461,
+          "ci95High": -1.1717
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": -1.2115,
+          "ci95Low": -1.6411,
+          "ci95High": -0.782
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": -1.3046,
+          "ci95Low": -2.2354,
+          "ci95High": -0.3737
+        }
+      },
+      {
+        "stage": "refine:v1",
+        "a": "v1.combined",
+        "b": "v1.off",
+        "description": "NMF+WPE 组合 vs 精修关（v1）",
+        "devDeltaF(a-b)": {
+          "n": 40,
+          "meanDelta": -1.4174,
+          "ci95Low": -2.0477,
+          "ci95High": -0.7872
+        },
+        "devDeltaX(a-b)": {
+          "n": 40,
+          "meanDelta": -2.1411,
+          "ci95Low": -3.2543,
+          "ci95High": -1.0279
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": -1.0637,
+          "ci95Low": -1.6249,
+          "ci95High": -0.5025
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": -1.1914,
+          "ci95Low": -2.1506,
+          "ci95High": -0.2322
+        }
+      },
+      {
+        "stage": "refine:v1",
+        "a": "v1.nmf",
+        "b": "v1.off",
+        "description": "NMF 单独 vs 精修关（v1）",
+        "devDeltaF(a-b)": {
+          "n": 40,
+          "meanDelta": 0.0578,
+          "ci95Low": -0.4041,
+          "ci95High": 0.5198
+        },
+        "devDeltaX(a-b)": {
+          "n": 40,
+          "meanDelta": 0.3177,
+          "ci95Low": 0.0532,
+          "ci95High": 0.5822
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": 0.0791,
+          "ci95Low": -0.457,
+          "ci95High": 0.6153
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": 0.3957,
+          "ci95Low": 0.0666,
+          "ci95High": 0.7248
+        }
+      },
+      {
+        "stage": "refine:v1",
+        "a": "v1.nmfCont",
+        "b": "v1.nmf",
+        "description": "NMF+跨窗连续 vs 纯 NMF（v1）",
+        "devDeltaF(a-b)": {
+          "n": 40,
+          "meanDelta": 2.1696,
+          "ci95Low": 1.5013,
+          "ci95High": 2.8378
+        },
+        "devDeltaX(a-b)": {
+          "n": 40,
+          "meanDelta": -0.332,
+          "ci95Low": -0.6028,
+          "ci95High": -0.0612
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": 1.6549,
+          "ci95Low": 0.9983,
+          "ci95High": 2.3115
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": -0.1616,
+          "ci95Low": -0.3618,
+          "ci95High": 0.0386
+        }
+      },
+      {
+        "stage": "paFlagsV1",
+        "a": "v1.stateSpace",
+        "b": "v1.base",
+        "description": "E7 状态空间先验 vs v1 基线",
+        "devDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": -3.8428,
+          "ci95Low": -4.3773,
+          "ci95High": -3.3083
+        },
+        "devDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": -0.6814,
+          "ci95Low": -0.8679,
+          "ci95High": -0.4948
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": -3.7327,
+          "ci95Low": -4.3962,
+          "ci95High": -3.0692
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": -0.5391,
+          "ci95Low": -0.7276,
+          "ci95High": -0.3505
+        }
+      },
+      {
+        "stage": "paFlagsV1",
+        "a": "v1.multiRes",
+        "b": "v1.base",
+        "description": "多分辨率 vs v1 基线",
+        "devDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": -1.537,
+          "ci95Low": -1.8024,
+          "ci95High": -1.2717
+        },
+        "devDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": -0.2291,
+          "ci95Low": -0.3644,
+          "ci95High": -0.0938
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": -1.6829,
+          "ci95Low": -1.9762,
+          "ci95High": -1.3897
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": -0.2124,
+          "ci95Low": -0.3458,
+          "ci95High": -0.0789
+        }
+      },
+      {
+        "stage": "paFlagsV1",
+        "a": "v1.shrink0.2",
+        "b": "v1.base",
+        "description": "低统计收缩 0.2 vs v1 基线",
+        "devDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": 3.6825,
+          "ci95Low": 2.9504,
+          "ci95High": 4.4146
+        },
+        "devDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": 0.3421,
+          "ci95Low": 0.1537,
+          "ci95High": 0.5305
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": 3.4741,
+          "ci95Low": 2.7853,
+          "ci95High": 4.1629
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": 0.336,
+          "ci95Low": 0.1839,
+          "ci95High": 0.488
+        }
+      },
+      {
+        "stage": "paFlagsV1",
+        "a": "v1.confProtect",
+        "b": "v1.base",
+        "description": "置信度保护 vs v1 基线",
+        "devDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": 0.2679,
+          "ci95Low": 0.1138,
+          "ci95High": 0.422
+        },
+        "devDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": 0.6491,
+          "ci95Low": 0.4205,
+          "ci95High": 0.8777
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": 0.2448,
+          "ci95Low": 0.108,
+          "ci95High": 0.3815
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": 0.4943,
+          "ci95Low": 0.2579,
+          "ci95High": 0.7307
+        }
+      },
+      {
+        "stage": "paFlagsV1",
+        "a": "v1.trans0.3",
+        "b": "v1.trans0.95",
+        "description": "主声瞬态保护 0.3 vs 0.95（低灵敏度）",
+        "devDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": -0.0191,
+          "ci95Low": -0.0277,
+          "ci95High": -0.0106
+        },
+        "devDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": -0.0121,
+          "ci95Low": -0.0183,
+          "ci95High": -0.0059
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 56,
+          "meanDelta": -0.0225,
+          "ci95Low": -0.0346,
+          "ci95High": -0.0103
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 56,
+          "meanDelta": -0.0173,
+          "ci95Low": -0.0286,
+          "ci95High": -0.006
+        }
+      },
+      {
+        "stage": "ambientRoute:v1",
+        "a": "route.独立侧后方声源",
+        "b": "route.双声道环境床",
+        "description": "侧后点声源 vs 环境床（v1）",
+        "devDeltaF(a-b)": {
+          "n": 64,
+          "meanDelta": -13.5958,
+          "ci95Low": -16.0948,
+          "ci95High": -11.0967
+        },
+        "devDeltaX(a-b)": {
+          "n": 64,
+          "meanDelta": -3.8877,
+          "ci95Low": -4.743,
+          "ci95High": -3.0323
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 64,
+          "meanDelta": -12.3419,
+          "ci95Low": -14.6504,
+          "ci95High": -10.0335
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 64,
+          "meanDelta": -3.5038,
+          "ci95Low": -4.2726,
+          "ci95High": -2.735
+        }
+      },
+      {
+        "stage": "ambientRoute:v1",
+        "a": "route.四向扩散",
+        "b": "route.分频扩散",
+        "description": "普通四向扩散 vs 分频扩散（v1）",
+        "devDeltaF(a-b)": {
+          "n": 64,
+          "meanDelta": -3.5115,
+          "ci95Low": -4.6271,
+          "ci95High": -2.3959
+        },
+        "devDeltaX(a-b)": {
+          "n": 64,
+          "meanDelta": -3.2213,
+          "ci95Low": -3.8868,
+          "ci95High": -2.5557
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 64,
+          "meanDelta": -3.6131,
+          "ci95Low": -4.6553,
+          "ci95High": -2.5708
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 64,
+          "meanDelta": -3.3583,
+          "ci95Low": -3.9474,
+          "ci95High": -2.7692
+        }
+      },
+      {
+        "stage": "ambientRoute:v1",
+        "a": "route.diffuse.parametric",
+        "b": "route.四向扩散",
+        "description": "四向扩散+参数声源映射 vs 普通四向扩散（v1）",
+        "devDeltaF(a-b)": {
+          "n": 64,
+          "meanDelta": 6.8189,
+          "ci95Low": 5.4477,
+          "ci95High": 8.1902
+        },
+        "devDeltaX(a-b)": {
+          "n": 64,
+          "meanDelta": 3.2216,
+          "ci95Low": 2.6156,
+          "ci95High": 3.8276
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 64,
+          "meanDelta": 7.2517,
+          "ci95Low": 5.719,
+          "ci95High": 8.7844
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 64,
+          "meanDelta": 3.3615,
+          "ci95Low": 2.7659,
+          "ci95High": 3.9572
+        }
+      },
+      {
+        "stage": "frontStructure:v1",
+        "a": "front.lcr25",
+        "b": "front.pairNmf",
+        "description": "front.lcr25 vs 同 NMF 成本双音箱对照（全场景）",
+        "devDeltaF(a-b)": {
+          "n": 44,
+          "meanDelta": 0.0773,
+          "ci95Low": 0.0,
+          "ci95High": 0.1546
+        },
+        "devDeltaX(a-b)": {
+          "n": 44,
+          "meanDelta": 0.0351,
+          "ci95Low": 0.0029,
+          "ci95High": 0.0674
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": 0.1854,
+          "ci95Low": -0.0033,
+          "ci95High": 0.3741
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": 0.0742,
+          "ci95Low": 0.0066,
+          "ci95High": 0.1418
+        }
+      },
+      {
+        "stage": "frontStructure:apes",
+        "a": "front.lcr25",
+        "b": "front.pairNmf",
+        "description": "front.lcr25 vs 同 NMF 成本双音箱对照（全场景）",
+        "devDeltaF(a-b)": {
+          "n": 44,
+          "meanDelta": 0.08,
+          "ci95Low": 0.0014,
+          "ci95High": 0.1586
+        },
+        "devDeltaX(a-b)": {
+          "n": 44,
+          "meanDelta": 0.0361,
+          "ci95Low": 0.0032,
+          "ci95High": 0.069
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": 0.1883,
+          "ci95Low": -0.0013,
+          "ci95High": 0.3778
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": 0.0755,
+          "ci95Low": 0.0074,
+          "ci95High": 0.1437
+        }
+      },
+      {
+        "stage": "frontStructure:v1",
+        "a": "front.lcr50",
+        "b": "front.pairNmf",
+        "description": "front.lcr50 vs 同 NMF 成本双音箱对照（全场景）",
+        "devDeltaF(a-b)": {
+          "n": 44,
+          "meanDelta": 0.1546,
+          "ci95Low": -0.0015,
+          "ci95High": 0.3107
+        },
+        "devDeltaX(a-b)": {
+          "n": 44,
+          "meanDelta": 0.0675,
+          "ci95Low": 0.0056,
+          "ci95High": 0.1293
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": 0.341,
+          "ci95Low": 0.0137,
+          "ci95High": 0.6682
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": 0.1341,
+          "ci95Low": 0.0173,
+          "ci95High": 0.2509
+        }
+      },
+      {
+        "stage": "frontStructure:apes",
+        "a": "front.lcr50",
+        "b": "front.pairNmf",
+        "description": "front.lcr50 vs 同 NMF 成本双音箱对照（全场景）",
+        "devDeltaF(a-b)": {
+          "n": 44,
+          "meanDelta": 0.1596,
+          "ci95Low": 0.0013,
+          "ci95High": 0.3179
+        },
+        "devDeltaX(a-b)": {
+          "n": 44,
+          "meanDelta": 0.0693,
+          "ci95Low": 0.0063,
+          "ci95High": 0.1323
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": 0.3468,
+          "ci95Low": 0.0174,
+          "ci95High": 0.6763
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": 0.1368,
+          "ci95Low": 0.0188,
+          "ci95High": 0.2548
+        }
+      },
+      {
+        "stage": "frontStructure:v1",
+        "a": "front.lcr100",
+        "b": "front.pairNmf",
+        "description": "front.lcr100 vs 同 NMF 成本双音箱对照（全场景）",
+        "devDeltaF(a-b)": {
+          "n": 44,
+          "meanDelta": 0.2977,
+          "ci95Low": -0.0054,
+          "ci95High": 0.6009
+        },
+        "devDeltaX(a-b)": {
+          "n": 44,
+          "meanDelta": 0.1209,
+          "ci95Low": 0.0116,
+          "ci95High": 0.2303
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": 0.6054,
+          "ci95Low": 0.0494,
+          "ci95High": 1.1614
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": 0.2212,
+          "ci95Low": 0.0369,
+          "ci95High": 0.4055
+        }
+      },
+      {
+        "stage": "frontStructure:apes",
+        "a": "front.lcr100",
+        "b": "front.pairNmf",
+        "description": "front.lcr100 vs 同 NMF 成本双音箱对照（全场景）",
+        "devDeltaF(a-b)": {
+          "n": 44,
+          "meanDelta": 0.3079,
+          "ci95Low": 0.0011,
+          "ci95High": 0.6146
+        },
+        "devDeltaX(a-b)": {
+          "n": 44,
+          "meanDelta": 0.1244,
+          "ci95Low": 0.0132,
+          "ci95High": 0.2356
+        },
+        "heldoutDeltaF(a-b)": {
+          "n": 32,
+          "meanDelta": 0.6212,
+          "ci95Low": 0.0572,
+          "ci95High": 1.1851
+        },
+        "heldoutDeltaX(a-b)": {
+          "n": 32,
+          "meanDelta": 0.2264,
+          "ci95Low": 0.0396,
+          "ci95High": 0.4133
+        }
+      }
+    ]
+  },
+  "parametricSceneHeldout": {
+    "heldoutCandidates": {
+      "apes.diffuse.off": {
+        "n": 64,
+        "F": 42.478,
+        "X": 46.7199,
+        "earSpecErrDb": 1.6196,
+        "combRippleDb": 0.964,
+        "midFidelitySnrDb": 6.6404,
+        "monoFoldDb": 2.1506,
+        "safetyPassRate": 1.0,
+        "meanCpuCoreSeconds": 1.787,
+        "label": "apes 四向扩散 parametricScene=off"
+      },
+      "apes.diffuse.on": {
+        "n": 64,
+        "F": 48.413,
+        "X": 49.0703,
+        "earSpecErrDb": 1.3911,
+        "combRippleDb": 1.0646,
+        "midFidelitySnrDb": 7.3843,
+        "monoFoldDb": 2.1839,
+        "safetyPassRate": 1.0,
+        "meanCpuCoreSeconds": 1.7903,
+        "label": "apes 四向扩散 parametricScene=on"
+      },
+      "apes.five.off": {
+        "n": 64,
+        "F": 47.4199,
+        "X": 50.2634,
+        "earSpecErrDb": 1.4342,
+        "combRippleDb": 1.0119,
+        "midFidelitySnrDb": 7.6827,
+        "monoFoldDb": 2.015,
+        "safetyPassRate": 1.0,
+        "meanCpuCoreSeconds": 1.8069,
+        "label": "apes 五方向 parametricScene=off"
+      },
+      "apes.five.on": {
+        "n": 64,
+        "F": 41.5142,
+        "X": 47.7843,
+        "earSpecErrDb": 1.6212,
+        "combRippleDb": 1.0737,
+        "midFidelitySnrDb": 7.0353,
+        "monoFoldDb": 2.1231,
+        "safetyPassRate": 1.0,
+        "meanCpuCoreSeconds": 1.835,
+        "label": "apes 五方向 parametricScene=on"
+      },
+      "v1.diffuse.off": {
+        "n": 64,
+        "F": 41.2065,
+        "X": 46.7096,
+        "earSpecErrDb": 1.6648,
+        "combRippleDb": 0.9965,
+        "midFidelitySnrDb": 6.4665,
+        "monoFoldDb": 2.1408,
+        "safetyPassRate": 1.0,
+        "meanCpuCoreSeconds": 0.5668,
+        "label": "v1 四向扩散 parametricScene=off"
+      },
+      "v1.diffuse.on": {
+        "n": 64,
+        "F": 47.253,
+        "X": 49.0876,
+        "earSpecErrDb": 1.418,
+        "combRippleDb": 1.0984,
+        "midFidelitySnrDb": 7.2895,
+        "monoFoldDb": 2.1909,
+        "safetyPassRate": 1.0,
+        "meanCpuCoreSeconds": 0.5654,
+        "label": "v1 四向扩散 parametricScene=on"
+      },
+      "v1.five.off": {
+        "n": 64,
+        "F": 45.5279,
+        "X": 50.1586,
+        "earSpecErrDb": 1.4823,
+        "combRippleDb": 1.0558,
+        "midFidelitySnrDb": 7.5556,
+        "monoFoldDb": 2.0116,
+        "safetyPassRate": 1.0,
+        "meanCpuCoreSeconds": 0.5742,
+        "label": "v1 五方向 parametricScene=off"
+      },
+      "v1.five.on": {
+        "n": 64,
+        "F": 39.9211,
+        "X": 47.7248,
+        "earSpecErrDb": 1.6683,
+        "combRippleDb": 1.1099,
+        "midFidelitySnrDb": 6.9526,
+        "monoFoldDb": 2.1255,
+        "safetyPassRate": 1.0,
+        "meanCpuCoreSeconds": 0.5958,
+        "label": "v1 五方向 parametricScene=on"
+      }
+    }
+  },
+  "lcrCenterSubsetNotes": "中央声源子集（minAbsAz<=12°，n=15 场景）LCR50-pairNmf 配对 ΔF：v1 +0.452 (95%CI -0.015..+0.919)，APES +0.462 (-0.011..+0.936)，P2 +0.394 (-0.036..+0.824)；LCR 25–100 各档间差 <0.07 F。"
+}

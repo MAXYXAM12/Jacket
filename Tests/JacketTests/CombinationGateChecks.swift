@@ -724,9 +724,15 @@ private func gateModelVersionAndGovernance() throws {
     riskySpatial.outputLimiter = false
     riskySpatial.modelVersion = SpatialModelVersion.posteriorWiener
     risky.spatial = riskySpatial
-    let cmp = risky.comparison(with: base, peakProtection: true)
+    var protectedCurrent = riskySpatial
+    protectedCurrent.outputLimiter = true
+    protectedCurrent.modelVersion = preset.spatial.modelVersion
+    let cmp = risky.comparison(with: protectedCurrent, peakProtection: true)
     try expect(cmp.safetyWarnings.count == 2 && cmp.summaryLines.contains { $0.contains("限幅") || $0.contains("模型") },
-               "preset comparison missing protection warnings or version diff")
+               "switching protections off must warn and keep version/limiter summary diff")
+    let cmpLinear = risky.comparison(with: riskySpatial, peakProtection: false)
+    try expect(cmpLinear.safetyWarnings.isEmpty,
+               "applying linear preset while already in linear mode must not repeat warnings")
     var er = SpatialSettings.modeDefaults(.directStereo)
     er.sideReverbBlend = 0.4; er.earlyLevelDb = -12
     try expect(er.earlyNetSendDb.map { abs($0 - (-12 + 20*log10(0.4))) < 1e-9 } == true,

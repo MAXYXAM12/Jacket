@@ -104,6 +104,41 @@ enum Analyzer {
                 FileHandle.standardError.write(Data("probe-lab-selftest failed: \(String(describing: error))\n".utf8))
                 exit(1)
             }
+        } else if mode == "corpus-prepare", args.count == 4 {
+            let request = try JSONDecoder().decode(SpatialCorpusPrepareRequest.self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
+            _ = try await SpatialCorpusLibrarySampler.prepare(request: request, manifestOut: file)
+        } else if mode == "corpus-catalog", args.count == 4 {
+            let catalog = SpatialStageCatalog.allCatalog(presetDir: args[2])
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys]
+            try enc.encode(catalog).write(to: file, options: .atomic)
+            print("CATALOG_WRITTEN stages=\(catalog.count) out=\(file.path)")
+        } else if mode == "corpus-bench", args.count == 6 {
+            var job = try JSONDecoder().decode(SpatialCorpusJob.self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
+            job.shardIndex = Int(args[4]) ?? 0
+            job.shardCount = max(1, Int(args[5]) ?? 1)
+            for c in job.candidates {
+                let s = c.settings
+                let cfg = SpatialPrepConfig(settings: s)
+                print("CAND_CFG \(c.id) lay=\(s.layout.rawValue) model=\(s.effectiveModelVersion)/\(s.primaryAmbientAlgorithm.rawValue) ref=\(s.next.refinement.rawValue) sus=\(s.next.sustainProtectionEnabled) lcr=\(s.usesIndependentCenter)(\(s.next.centerAllocation)) five=\(s.usesFiveDirections) amb=\(s.effectiveAmbient.rawValue) room=\(s.effectiveRoomEnabled ? s.effectiveRoomEngine.rawValue : "off") fdn=\(cfg.fdnEnabled) midS=\(s.effectiveAmbientMidSend) sideS=\(s.effectiveAmbientSideSend) pp=\(c.peakProtection) lim=\(c.outputLimiter)")
+            }
+            let records = try await SpatialCorpusBenchmark.runShard(job: job) { done, total, label in
+                print(String(format: "PROGRESS shard %d/%d %d/%d %@", job.shardIndex, job.shardCount, done, total, label))
+            }
+            let outURL = URL(fileURLWithPath: args[3])
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys]
+            try enc.encode(records).write(to: outURL, options: .atomic)
+            print("CORPUS_BENCH_DONE shard \(job.shardIndex)/\(job.shardCount) records=\(records.count) out=\(outURL.path)")
+        } else if mode == "fulltrack-check", args.count == 4 {
+            let job = try JSONDecoder().decode(FullTrackAuditJob.self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
+            let records = try await SpatialFullTrackAudit.run(job: job) { done, total, label in
+                print("FULLTRACK_PROGRESS \(done)/\(total) \(label)")
+            }
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys]
+            try enc.encode(records).write(to: file, options: .atomic)
+            print("FULLTRACK_DONE records=\(records.count) out=\(file.path)")
         } else { exit(64) }
     }
 

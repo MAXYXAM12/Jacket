@@ -17,6 +17,7 @@
 ## 历史记录 / History
 
 - [GitHub Releases](https://github.com/MAXYXAM12/Jacket/releases) — 安装包及各版本更新说明。
+- [0.18.0（曲库随机全链路实测、环节精简与精简预设，`kimi` 分支）](Release-0.18.0.md)
 - [0.17.1（设置重构、空间探针评测寻优与内置精选预设，`kimi` 分支）](Release-0.17.1.md)
 - [0.14.1](https://github.com/MAXYXAM12/Jacket/blob/v0.14.1/Docs/Release-0.14.1.md) · [0.14.2](https://github.com/MAXYXAM12/Jacket/blob/v0.14.2/Docs/Release-0.14.2.md) · [0.15.0 / Build 71](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/Release-0.15.0.md) · [0.15.1](https://github.com/MAXYXAM12/Jacket/blob/v0.15.1/Docs/Release-0.15.1.md) · [0.15.2](https://github.com/MAXYXAM12/Jacket/blob/v0.15.2/Docs/Release-0.15.2.md) · [0.15.3](https://github.com/MAXYXAM12/Jacket/blob/v0.15.3/Docs/Release-0.15.3.md)
 - [早期空间发展路线](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/SpatialRoadmap.md) · [0.15 / 0.16 历史检查点](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/Development-015-016-Checkpoint.md) — 历史设计资料，不作为当前能力说明。

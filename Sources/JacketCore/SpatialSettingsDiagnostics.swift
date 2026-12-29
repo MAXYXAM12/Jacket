@@ -31,12 +31,17 @@ public extension ListeningPreset {
         return PresetComparison(summaryLines: lines, safetyWarnings: safetyWarnings(current: current, peakProtection: currentPeakProtection))
     }
 
-    /// Safety warnings for preset states themselves (M/J experimental presets
-    /// often disable peak protection and post-render limiter).
+    /// Notes shown only when applying the preset switches protection stages off
+    /// relative to the current state. Linear presets assume Core Audio post-stage
+    /// digital headroom handles peaks above 0 dBTP.
     func safetyWarnings(current: SpatialSettings, peakProtection currentPeakProtection: Bool) -> [String] {
         var warnings: [String] = []
-        if !peakProtection { warnings.append("此预设关闭「整曲峰值保护」，输出峰值可能高于目标天花板。") }
-        if !spatial.outputLimiter { warnings.append("此预设关闭「双耳后级限幅」。") }
+        if currentPeakProtection && !peakProtection {
+            warnings.append("将从开启切换为关闭「整曲峰值余量」：不做前级静态衰减与整曲预扫描，超出 0 dBTP 的余量由 Core Audio 后级衰减承担。")
+        }
+        if current.outputLimiter && !spatial.outputLimiter {
+            warnings.append("将从开启切换为关闭「双耳后级限幅」，链路按纯线性 DSP 输出。")
+        }
         return warnings
     }
 }

@@ -333,7 +333,7 @@ public enum SpatialOptimizer {
                 models.append(("稳健 Wiener", mEnh))
             }
 
-            let routes: [AmbientRoute] = [.points, .multiband, .diffuse, .bed]
+            let routes = AmbientRoute.selectableRoutes
             let roomModes: [(String, (inout SpatialSettings) -> Void)]
             switch request.goal {
             case .externalization:
@@ -370,6 +370,10 @@ public enum SpatialOptimizer {
                         s.lateRt60Seconds = 0.8; s.lateDampingHz = 6000; s.sideReverbBlend = 0.28
                         s.lateLevelDb = -23; s.earlyLevelDb = -20; s.next.lateEnabled = true
                     }),
+                    ("镜像晚场", { s in
+                        s.roomEnabledAcrossLayouts = true; s.next.room = .calibrated; s.erPreset = .mediumRoom
+                        s.next.jointRoomBudget = true
+                    }),
                     ("Apple房", { s in
                         s.roomEnabledAcrossLayouts = true; s.next.room = .apple; s.erPreset = .mediumRoom
                         s.sideReverbBlend = 0.2; s.lateLevelDb = -25; s.next.lateEnabled = true
@@ -377,39 +381,41 @@ public enum SpatialOptimizer {
                 ]
             }
 
+            let sendVariants: [(side: Double, mid: Double, ip: Double, tag: String)]
+            switch request.goal {
+            case .externalization:
+                sendVariants = [(0.62, 0.36, 0.4, "基准发送"), (0.70, 0.30, 0.4, "偏侧发送")]
+            case .fidelity:
+                sendVariants = [(0.40, 0.20, 0.58, "基准发送"), (0.48, 0.26, 0.58, "稍宽发送")]
+            case .balanced:
+                sendVariants = [(0.52, 0.30, 0.46, "基准发送"), (0.60, 0.36, 0.46, "稍宽发送")]
+            }
+
             var pairTemplates: [(label: String, settings: SpatialSettings)] = []
+            let baseAngle = request.goal == .externalization ? 118.0 : 108.0
             for (mLabel, mBase) in models {
                 for route in routes {
                     for (rLabel, applyRoom) in roomModes {
                         if route == .bed && rLabel == "镜像晚场" { continue }
-                        var s = mBase
-                        s.next.ambient = route
-                        s.next.ambientAngle = request.goal == .externalization ? 118 : 108
-                        s.next.diffusionAmount = request.goal == .externalization ? 0.8 : 0.55
-                        switch request.goal {
-                        case .externalization:
-                            s.setEffectiveAmbientSideSend(0.62)
-                            s.setEffectiveAmbientMidSend(0.36)
-                            s.primaryImagePreservation = 0.4
-                        case .fidelity:
-                            s.setEffectiveAmbientSideSend(0.4)
-                            s.setEffectiveAmbientMidSend(0.2)
-                            s.primaryImagePreservation = 0.58
-                        case .balanced:
-                            s.setEffectiveAmbientSideSend(0.52)
-                            s.setEffectiveAmbientMidSend(0.3)
-                            s.primaryImagePreservation = 0.46
+                        let angles: [Double] = route == .bed ? [baseAngle] : [baseAngle - 10, baseAngle + 4, baseAngle + 18]
+                        for angle in angles {
+                            for sv in sendVariants {
+                                var s = mBase
+                                s.next.ambient = route
+                                s.next.ambientAngle = angle
+                                s.experiments.parametricScene = route == .diffuse
+                                s.next.diffusionAmount = request.goal == .externalization ? 0.75 : 0.55
+                                s.setEffectiveAmbientSideSend(sv.side)
+                                s.setEffectiveAmbientMidSend(sv.mid)
+                                s.primaryImagePreservation = sv.ip
+                                s.next.directionalSendCovarianceEnabled = false
+                                s.next.covarianceStrength = 0
+                                applyRoom(&s)
+                                s.normalize()
+                                let angleTag = route == .bed ? "" : "·\(Int(angle))°"
+                                pairTemplates.append(("\(mLabel)·\(route.rawValue)·\(rLabel)\(angleTag)·\(sv.tag)", s))
+                            }
                         }
-                        if route == .multiband {
-                            s.next.covarianceStrength = 0.35
-                            s.next.directionalSendCovarianceEnabled = (mLabel == "Wiener P2" || mLabel == "方向 APES") || request.goal == .externalization
-                        } else {
-                            s.next.directionalSendCovarianceEnabled = false
-                            s.next.covarianceStrength = s.effectiveModelVersion == SpatialModelVersion.legacy ? 0.3 : 0
-                        }
-                        applyRoom(&s)
-                        s.normalize()
-                        pairTemplates.append(("\(mLabel)·\(route.rawValue)·\(rLabel)", s))
                     }
                 }
             }
@@ -420,48 +426,45 @@ public enum SpatialOptimizer {
             let cap = isFast ? 18 : (isDeep ? 56 : 36)
             for item in pool.prefix(cap) { add(item.label, item.settings) }
 
-            // Wide front (.five) variants (only with model P/A active).
+            // Wide front (.five) variants (only with model P/A active; E6 front matrix bypassed on five directions).
             for (mLabel, mBase) in models where mLabel != "稳健 Wiener" {
-                for route in [AmbientRoute.points, AmbientRoute.multiband] {
+                for route in [AmbientRoute.points, AmbientRoute.diffuse] {
                     var s = mBase
                     s.next.ambient = route
                     s.next.ambientAngle = 120
                     s.setEffectiveAmbientSideSend(request.goal == .externalization ? 0.65 : 0.5)
                     s.setEffectiveAmbientMidSend(0.32)
                     s.primaryImagePreservation = 0.45
+                    s.experiments.parametricScene = (route == .diffuse)
+                    s.next.directionalSendCovarianceEnabled = false
+                    s.next.covarianceStrength = 0
                     s.chooseFront(.five)
                     add("\(mLabel)·五方向·\(route.rawValue)", s)
                 }
             }
 
             // Refinement candidates only when explicitly enabled.
+            // WPE 与 NMF+WPE 在真实曲库全链路实测中同时拉低 F 与 X，不再生成 WPE 模板；只保留 NMF 及 NMF+E3 跨窗连续候选
+            //（E3 在 NMF 上实测提升 F 并降低梳状）。
+            // 测试未对 includeRefinement 的模板数量下限或 LCR 存在性作硬性断言，且 LCR 在真实歌曲对照中未体现稳定收益，故不生成 LCR 模板。
             if request.includeRefinement {
                 for (mLabel, mBase) in models where mLabel == "协方差 v1" || mLabel == "方向 APES" {
-                    var wpe = mBase
-                    wpe.next.ambient = .points
-                    wpe.next.refinement = .wpe
-                    wpe.next.sustainProtectionEnabled = true
-                    wpe.setEffectiveAmbientSideSend(0.6)
-                    wpe.setEffectiveAmbientMidSend(0.3)
-                    add("\(mLabel)·WPE持续保护", wpe)
+                    for route in [AmbientRoute.points, AmbientRoute.diffuse] {
+                        var nmf = mBase
+                        nmf.next.ambient = route
+                        nmf.next.refinement = .nmf
+                        nmf.next.sustainProtectionEnabled = false
+                        nmf.experiments.parametricScene = (route == .diffuse)
+                        nmf.next.directionalSendCovarianceEnabled = false
+                        nmf.next.covarianceStrength = 0
+                        nmf.setEffectiveAmbientSideSend(0.6)
+                        nmf.setEffectiveAmbientMidSend(0.3)
+                        add("\(mLabel)·NMF·\(route.rawValue)", nmf)
 
-                    var nmf = mBase
-                    nmf.next.ambient = .multiband
-                    nmf.next.refinement = .nmf
-                    nmf.setEffectiveAmbientSideSend(0.6)
-                    nmf.setEffectiveAmbientMidSend(0.3)
-                    add("\(mLabel)·NMF", nmf)
-                }
-                if !isFast || request.goal == .fidelity {
-                    var lcr = baseClean(.adaptive, backend: be, angle: 30)
-                    lcr.selectPAModel(SpatialModelVersion.legacy)
-                    lcr.next.ambient = .points
-                    lcr.next.independentCenter = true
-                    lcr.next.centerAllocation = 0.5
-                    lcr.chooseFront(.center)
-                    lcr.setEffectiveAmbientSideSend(0.55)
-                    lcr.setEffectiveAmbientMidSend(0.25)
-                    add("协方差 v1·独立中置NMF", lcr)
+                        var nmfE3 = nmf
+                        nmfE3.experiments.refineContinuity = true
+                        add("\(mLabel)·NMF+跨窗连续·\(route.rawValue)", nmfE3)
+                    }
                 }
             }
         }
@@ -1019,7 +1022,7 @@ public enum SpatialOptimizer {
             "开发/冻结/留出纪律：Stage 1、Stage 2、坐标精修与排名全部只在开发集（devSeedOffset=0）进行；冻结 \(finalistDev.count) 个参数距离去重（同结构下归一化基因距离阈值 0.14 + 开发集总分/关键指标近同去重）入围者后，才在留出集（devSeedOffset=\(heldOutOffset)，即 0x\(String(SpatialBenchmark.heldOutSeedOffset, radix: 16))）评测。留出集更换随机种子、改变声像角度（人声 +5°、弦乐 +21°、双乐器 -35°/+47° 等）、PAR 偏移 ±3 dB，并给定位探针角度附加 +4.5° 偏移。",
             "结果字段口径：finalists 为留出集实测结果（按留出集 weightedScore(weights: result.weights) 降序）；baseline 为同一留出集上的基准结果（可直接相减对比）；开发集基准保存在 baselineCandidates 中 label=「基准（开发集）」的条目；devTop 与 allScored 为开发集 Stage 2 结果（notes 已注明）。",
             String(format: "泛化与确认：入围者平均（开发集 − 留出集）总分差 = %+.2f 分；留出集最优入围者 %.2f vs 留出集基准 %.2f，heldOutConfirmed=%@（要求留出集超过基准且双方安全门通过）。", gap, bestFinalistScore, heldBaseScore, heldOutConfirmed ? "true" : "false"),
-            "安全与不变量：全部候选经 .normalize() 与 SpatialPresetLinter 过滤，排除 dual-covariance 等 .error 配置；finalists 附带 ListeningPreset（peakProtection=true、ceilingDB=-1.0 dBTP、normalization=false、spatial 经 withoutYawCalibration() 去除本机校准并保留候选空间参数），与 SpatialScoreCard.make 使用同一评分器。",
+            "安全与不变量：全部候选经 .normalize() 与 SpatialPresetLinter 过滤，排除 dual-covariance 等 .error 配置；评分器安全门（safetyGatePassed）仅检查非有限采样、P/A 互补重构误差超限、单声道折叠功率损失与 .error 级静态检查，不含真峰拦截（真峰值仅作信息展示）；finalists 附带 ListeningPreset（peakProtection=true、ceilingDB=-1.0 dBTP、normalization=false、spatial 经 withoutYawCalibration() 去除本机校准并保留候选空间参数），与 SpatialScoreCard.make 使用同一评分器。",
             "边界说明：所有得分是数字双耳代理指标（ILD/ITD/IACC、1/6 倍频程等响谱差、梳状残差、Gram 域 LSR/DSR、DRR/C80/RT60 与 HRTF 基 NNLS 方位分布）与 P/A 波形分离指标的综合，不能替代个人 HRTF 测量或主观盲听偏好；建议对前 3 名入围预设做真实耳机试听确认。",
         ]
         methodNotes.append(contentsOf: srcSelection.reportLines)

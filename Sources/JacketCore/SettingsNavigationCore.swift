@@ -24,7 +24,8 @@ public struct SettingsNavItem: Identifiable, Equatable, Sendable {
     public static let all: [SettingsNavItem] = [
         .init(id: "home", name: "声音主页", symbol: "house", group: "聆听", summary: "听感目标一键选 · 宏观旋钮 · 实时生效链路", legacyIDs: [], terms: "主页 快速 推荐 外部化 保真 宽声场 结像 透明 人声 快捷 指南 目标"),
         .init(id: "presets", name: "参数预设", symbol: "bookmark", group: "聆听", summary: "内置精选预设 · 导入导出 · 安全差异提示", legacyIDs: [], terms: "预设 保存 搭配 导入 导出 JSON 内置 推荐 备份"),
-        .init(id: "spatial", name: "空间调校", symbol: "cube.transparent", group: "空间与测量", summary: "简洁 / 进阶 / 专家三层视图 · DSP 层级透视", legacyIDs: ["advanced"], terms: "空间音频 声场 双音箱 自适应 M/S 分频 房间 混响 头动 渲染 HRTF PHASE 分解 P/A"),
+        .init(id: "spatial", name: "空间调校", symbol: "cube.transparent", group: "空间与测量", summary: "分解、环境路由、前方布局与房间（L3–L7）· 简洁/进阶/专家", legacyIDs: ["advanced"], terms: "空间音频 声场 双音箱 自适应 M/S 分频 房间 混响 分解 P/A 环境路由 环绕"),
+        .init(id: "binaural", name: "双耳与头动", symbol: "ear", group: "空间与测量", summary: "双耳渲染后端与 HRTF（L8）· 头动追踪来源与校准（L9）", legacyIDs: [], terms: "双耳 渲染 后端 HRTF HRTF HQ PHASE 自定义 HRIR BRIR 头动 头动追踪 转头 偏航 yaw 姿态 来源 校准 耳机 摄像头"),
         .init(id: "lab", name: "探针与评测", symbol: "scope", group: "空间与测量", summary: "预设体检评分 · 智能统筹寻优 · 方向与房间标定 · 链路检查", legacyIDs: ["probe"], terms: "探针 测量 评分 体检 寻优 优化 标定 扫描 ITD ILD IACC HRTF 转头 yaw 脉冲 频响"),
         .init(id: "output", name: "输出与电平", symbol: "headphones", group: "设备与信号", summary: "输出设备 · 独占 · 音量 · 峰值保护 · 响度", legacyIDs: ["basic", "levels"], terms: "输出 耳机 DAC 独占 hog 硬件 音量 采样率 LUFS 峰值 限幅 归一化 余量 响度"),
         .init(id: "src", name: "升频与滤波", symbol: "waveform", group: "设备与信号", summary: "2× / 4× FIR 与 Apple SRC · 相位与滤波曲线", legacyIDs: [], terms: "升频 SRC Kaiser 半带 插值 相位 滤波器 阻带 纹波 脉冲 频响 88.2 96"),
@@ -118,7 +119,8 @@ public enum SettingsSearchEngine {
             ("统筹寻优", "按目标自动组合算法与参数并留出验证", "lab:optimize", "寻优 优化 统筹 自动调参 搜索 最优 参数组合 optimizer"),
             ("方向扫描与转头对照", "HRTF 双耳脉冲 · ILD/ITD/IACC · 模拟转头", "lab:probe", "方向 扫描 转头 偏航 yaw 对照 频响 谱谷"),
             ("声场与房间标定", "声像分配误差 · 去相关 IACC · 房间 DRR/C80/RT60", "lab:probe", "标定 房间 声像分配 去相关 IACC 外部化网格"),
-            ("链路检查", "分阶段能量快照 · Apple 标准脉冲测试", "lab:audit", "链路 检查 脉冲 能量 平面 诊断 audit")
+            ("链路检查", "分阶段能量快照 · Apple 标准脉冲测试", "lab:audit", "链路 检查 脉冲 能量 平面 诊断 audit"),
+            ("曲库随机全链路实测", "从本地音乐库随机抽样 · 分解/布局/LCR/房间分阶段实测对比", "lab:corpus", "曲库 随机 真实歌曲 本地音乐 淘汰 精简 实测 曲库实测 LCR 房间 路由")
         ]
         for (title, sub, anchor, kw) in labFeatures {
             let hay = "\(title) \(sub) \(kw)"
@@ -145,7 +147,10 @@ public enum SettingsSearchEngine {
 
         // 4. SpatialSettingsPanel legacy keyword compatibility
         if let p = SpatialSettingsPanel.matching(rawQuery) {
-            let hit = SettingsSearchHit(id: "panel:\(p.rawValue)", title: "空间调校 · \(p.rawValue)", breadcrumb: "空间调校 › \(SpatialSettingsTier.advanced.rawValue) 分组", pageID: "spatial", anchor: SettingsNavItem.anchor(forLegacyPanel: p), tier: .advanced)
+            let isBinauralPanel = (p == .renderer || p == .pose)
+            let targetPage = isBinauralPanel ? "binaural" : "spatial"
+            let pageName = isBinauralPanel ? "双耳与头动" : "空间调校"
+            let hit = SettingsSearchHit(id: "panel:\(p.rawValue)", title: "\(pageName) · \(p.rawValue)", breadcrumb: "\(pageName) › \(SpatialSettingsTier.advanced.rawValue) 分组", pageID: targetPage, anchor: SettingsNavItem.anchor(forLegacyPanel: p), tier: .advanced)
             if seen.insert(hit.id).inserted { scored.append(Scored(hit: hit, score: 260)) }
         }
 
@@ -156,6 +161,8 @@ public enum SettingsSearchEngine {
             let pageID: String
             if d.isGlobalDSP {
                 pageID = (d.stage == .upsampling) ? "src" : "output"
+            } else if d.stage == .binauralRender || d.stage == .headTracking {
+                pageID = "binaural"
             } else {
                 pageID = "spatial"
             }
@@ -165,7 +172,14 @@ public enum SettingsSearchEngine {
             } else {
                 targetTier = d.tier
             }
-            let crumb = d.isGlobalDSP ? (pageID == "src" ? "升频与滤波" : "输出与电平") : "空间调校 › \(d.stage.code) \(d.stage.title)"
+            let crumb: String
+            if d.isGlobalDSP {
+                crumb = pageID == "src" ? "升频与滤波" : "输出与电平"
+            } else if pageID == "binaural" {
+                crumb = "双耳与头动 › \(d.stage.code) \(d.stage.title)"
+            } else {
+                crumb = "空间调校 › \(d.stage.code) \(d.stage.title)"
+            }
             let anchor = d.isGlobalDSP ? "param:\(d.key)" : (targetTier == .expert ? "expert:\(d.key)" : "param:\(d.key)")
             let hit = SettingsSearchHit(
                 id: "param:\(d.key)",

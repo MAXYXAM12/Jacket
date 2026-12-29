@@ -1030,6 +1030,16 @@ if CommandLine.arguments.contains("--spatial-basis") {
 if CommandLine.arguments.contains("--spatial-lab-core") {
     do { try checkSpatialLabCore(); exit(0) } catch { print("FAIL", error); exit(1) }
 }
+if CommandLine.arguments.contains("--spatial-corpus-core") {
+    Task { @MainActor in
+        do {
+            let lines = try await SpatialCorpusSelfTest.run()
+            for l in lines { print(l) }
+            exit(0)
+        } catch { print("FAIL", error); exit(1) }
+    }
+    RunLoop.main.run()
+}
 if CommandLine.arguments.contains("--spatial-lab-binaural") {
     MainActor.assumeIsolated {
         Task { @MainActor in

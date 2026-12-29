@@ -249,11 +249,11 @@ enum SpatialLabFixtures {
             notes: ["开发集得分 86.0 → 留出集得分 82.7（落差 −3.3，宽扩散参数对曲目敏感）"]
         )
         let c4 = candidate(
-            "fixture-unsafe", "高热湿声对照（安全门未过 · 演示）", s4,
+            "fixture-unsafe", "严重反相抵消对照（安全门未过 · 演示）", s4,
             metrics(spectrumError: 3.8, comb: 5.2, notch: 11.0, slope: 0.9, treble: -2.8, crestLoss: 1.6, trim: 3.4,
                     sdr: 8.4, aToP: -14.2, pToA: -16.8, earlyIacc: 0.51, lateIacc: 0.28, ildSpan: 14.2, azErr: 11.4,
-                    focus: 0.35, wrap: 0.66, cild: 2.8, drr: 4.2, c80: -2.1, rt60: 1.95, peak: 1.65, monoLoss: -2.8, ratio: 0.21),
-            notes: ["此配置真峰超过 0 dBTP，即使主观指标不突出也必须拦截。"]
+                    focus: 0.35, wrap: 0.66, cild: 2.8, drr: 4.2, c80: -2.1, rt60: 1.95, peak: 1.65, monoLoss: -24.0, ratio: 0.21),
+            notes: ["单声道折叠损失 −24 dB（反相抵消风险）触发安全门；真峰超 0 dBTP 不再单独作为门禁。"]
         )
 
         let baseline = candidate(
@@ -444,7 +444,8 @@ enum LabMetricCatalog {
             LabMetricItem("瞬态峰均损失", hint: "dB · ↓", higherBetter: false, num: { $0.transientCrestLossDb }, format: { String(format: "%.2f dB", $0) })
         ]),
         ("P/A 分离类", [
-            LabMetricItem("平均 SDR", hint: "dB · ↑", higherBetter: true, num: { $0.meanSdrDb }, format: { String(format: "%.2f dB", $0) }),
+            LabMetricItem("平均 SI-SDR（增益对齐）", hint: "dB · ↑", higherBetter: true, num: { $0.meanSiSdrDb }, format: { String(format: "%.2f dB", $0) }),
+            LabMetricItem("平均 SDR（原始波形）", hint: "dB · ↑", higherBetter: true, num: { $0.meanSdrDb }, format: { String(format: "%.2f dB", $0) }),
             LabMetricItem("主声 SDR", hint: "dB · ↑", higherBetter: true, num: { $0.primarySdrDb }, format: { String(format: "%.2f dB", $0) }),
             LabMetricItem("环境 SDR", hint: "dB · ↑", higherBetter: true, num: { $0.ambientSdrDb }, format: { String(format: "%.2f dB", $0) }),
             LabMetricItem("环境漏入主声", hint: "dB · ↓越负越好", higherBetter: false, num: { $0.ambientIntoPrimaryDb }, format: { String(format: "%.2f dB", $0) }),
@@ -466,8 +467,8 @@ enum LabMetricCatalog {
             LabMetricItem("房间 RT60", hint: "s · 参考", higherBetter: false, directional: false, num: { $0.rt60Seconds }, format: { String(format: "%.2f s", $0) })
         ]),
         ("电平与鲁棒类", [
-            LabMetricItem("双耳输出真峰", hint: "dBTP · ↓（须 ≤ 0）", higherBetter: false, num: { $0.truePeakDbTP }, format: { String(format: "%.2f dBTP", $0) }),
-            LabMetricItem("单声道折叠损失", hint: "dB · ↓绝对值越小越好", higherBetter: true, num: { $0.monoLossDb }, format: { String(format: "%.2f dB", $0) }),
+            LabMetricItem("双耳输出真峰（参考）", hint: "dBTP · 仅参考，后级 Core Audio 衰减兜底", higherBetter: false, num: { $0.truePeakDbTP }, format: { String(format: "%.2f dBTP", $0) }),
+            LabMetricItem("单声道相关兼容度", hint: "dB=10log10(1+ρ) · ↑越接近 +3 越同相，负值大=反相抵消", higherBetter: true, num: { $0.monoLossDb }, format: { String(format: "%.2f dB", $0) }),
             LabMetricItem("等响需衰减补偿", hint: "dB · ↓", higherBetter: false, num: { $0.absLoudnessTrimDb }, format: { String(format: "%.2f dB", $0) }),
             LabMetricItem("非有限采样数", hint: "个 · ↓须为 0", higherBetter: false, num: { Double($0.nonfiniteSamples) }, format: { String(format: "%.0f", $0) }),
             LabMetricItem("离线渲染耗时比", hint: "实时倍率 · ↓更快", higherBetter: false, num: { $0.processingRatio }, format: { String(format: "%.3f", $0) })
@@ -519,6 +520,8 @@ struct SpatialLabCenterView: View, Equatable {
                 )
             case .audit:
                 LabAuditView(draftStore: draftStore, navigator: navigator, playerBox: playerBox, input: input).equatable()
+            case .corpus:
+                LabCorpusBenchmarkView(model: probe.corpusBenchModel, draftStore: draftStore).equatable()
             }
         }
         .tint(JacketTheme.accent)
@@ -541,6 +544,8 @@ struct SpatialLabCenterView: View, Equatable {
             probe.probeSubMode = 1
         case "lab:audit":
             probe.tab = .audit
+        case "lab:corpus", "lab:library":
+            probe.tab = .corpus
         default:
             break
         }
@@ -779,7 +784,7 @@ private struct LabCheckupView: View, Equatable {
                         Text("渲染后端").font(.system(size: 12.5))
                         Picker("渲染后端", selection: $backend) {
                             Text("HRTF HQ").tag(SpatialBackend.hrtfHQ)
-                            Text("Apple Auto").tag(SpatialBackend.automatic)
+                            if backend == .automatic { Text("Apple Auto（与 HRTF HQ 等价）").tag(SpatialBackend.automatic) }
                         }
                         .labelsHidden().pickerStyle(.menu).frame(width: 130, alignment: .leading)
                     }
@@ -912,11 +917,6 @@ private struct LabCheckupView: View, Equatable {
                         feedbackText = "已把静态修复写入空间草稿（尚未应用，点底部「应用更改」生效）。"
                     }
                     .controlSize(.small)
-                    if !player.peakProtection && !s.outputLimiter {
-                        Text("修复时会同时开启「整曲峰值余量」以消除零保护削波风险")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
                     Spacer()
                 }
             }
@@ -1247,13 +1247,13 @@ private struct LabCheckupView: View, Equatable {
                     ScoreDimensionBar(label: "结像定位", value: c.scores.imaging, color: .blue,
                                       caption: "声源方位误差↓、中置 ILD 稳定与声像聚焦比")
                     ScoreDimensionBar(label: "分离纯净", value: c.scores.separation, color: .purple,
-                                      caption: "主/环境平均 SDR↑ 与双向串音泄漏控制")
+                                      caption: "增益对齐 SI-SDR↑ 与双向串音泄漏控制（不含发送量加权）")
                     ScoreDimensionBar(label: "音色保真", value: c.scores.timbre, color: .indigo,
                                       caption: "等响频响偏差↓、梳状残差、谱谷与高频偏移约束")
                     ScoreDimensionBar(label: "空间稳定", value: c.scores.stability, color: .green,
                                       caption: "单声道折叠抵消风险与整体电平偏移控制")
-                    ScoreDimensionBar(label: "电平安全", value: c.scores.safety, color: .orange,
-                                      caption: "真峰 dBTP 余量、非有限采样与重构闭合检查")
+                    ScoreDimensionBar(label: "运行安全门", value: c.scores.safety, color: .orange,
+                                      caption: "非有限采样、P/A 闭合、单声道反相与静态 .error 门（真峰仅参考）")
                 }
 
                 if !c.scores.summaryLines.isEmpty {
@@ -1576,7 +1576,7 @@ private struct LabOptimizeView: View, Equatable {
                         Text("后端").font(.system(size: 12.5))
                         Picker("后端", selection: $backend) {
                             Text("HRTF HQ").tag(SpatialBackend.hrtfHQ)
-                            Text("Apple Auto").tag(SpatialBackend.automatic)
+                            if backend == .automatic { Text("Apple Auto（与 HRTF HQ 等价）").tag(SpatialBackend.automatic) }
                         }
                         .labelsHidden().pickerStyle(.menu).frame(width: 130, alignment: .leading)
                     }
@@ -1645,7 +1645,7 @@ private struct LabOptimizeView: View, Equatable {
                     }
                 }
 
-                LabeledSwitchRow(title: "允许探索 NMF / WPE 精修", caption: "候选组合包含残差精修模式，计算耗时明显增加", isOn: $includeRefinement)
+                LabeledSwitchRow(title: "允许探索 NMF 精修（实验）", caption: "开启后额外评估 NMF（含跨窗连续）实验候选（准备耗时明显增加）", isOn: $includeRefinement)
 
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledSwitchRow(title: "同时优选升频与滤波规格（SRC）", isOn: Binding(
@@ -1776,8 +1776,8 @@ private struct LabOptimizeView: View, Equatable {
                                 .font(.callout.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        Text(String(format: "频响误差 %.2f dB · 晚场 IACC %.3f · 平均 SDR %.1f dB · 真峰 %.2f dBTP · %@",
-                                    base.metrics.spectrumErrorDb, base.metrics.lateIacc, base.metrics.meanSdrDb, base.metrics.truePeakDbTP,
+                        Text(String(format: "频响误差 %.2f dB · 晚场 IACC %.3f · 平均 SI-SDR %.1f dB · 真峰(参考) %.2f dBTP · %@",
+                                    base.metrics.spectrumErrorDb, base.metrics.lateIacc, base.metrics.meanSiSdrDb != 0 ? base.metrics.meanSiSdrDb : base.metrics.meanSdrDb, base.metrics.truePeakDbTP,
                                     base.scores.safetyGatePassed ? "安全门通过" : "安全门未通过"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -1990,7 +1990,7 @@ private struct LabOptimizeView: View, Equatable {
                             Text(String(format: "%.1f dB", c.metrics.meanSdrDb)).font(.caption2.weight(.medium).monospacedDigit())
                         }
                         GridRow {
-                            Text("双耳真峰 ↓").font(.caption2)
+                            Text("双耳真峰(参考)").font(.caption2)
                             Text(String(format: "%.2f dBTP", baseMetrics.truePeakDbTP)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                             Text(String(format: "%.2f dBTP", c.metrics.truePeakDbTP)).font(.caption2.weight(.medium).monospacedDigit())
                         }

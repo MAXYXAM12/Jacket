@@ -118,7 +118,7 @@ public enum SpatialMacroControls {
                 return 0.5
             }
         case .ambience:
-            return clamp01(s.adaptiveAmbientBlend)
+            return clamp01(0.5 * (s.effectiveAmbientMidSend + s.effectiveAmbientSideSend))
         case .roomWet:
             guard s.effectiveRoomEnabled else { return 0 }
             return clamp01(s.sideReverbBlend / 0.7 * 0.6 + max(0, min(1, (s.lateLevelDb + 38) / 30)) * 0.4)
@@ -141,7 +141,6 @@ public enum SpatialMacroControls {
                 s.next.ambientAngle = 105 + 40 * v
                 let targetSide = 0.3 + 0.6 * v
                 s.setEffectiveAmbientSideSend(targetSide)
-                if s.adaptiveAmbientBlend < targetSide { s.adaptiveAmbientBlend = max(0.35, targetSide) }
                 s.normalize()
             case .msThree:
                 s.sideAzimuthDeg = 25 + 35 * v
@@ -160,8 +159,8 @@ public enum SpatialMacroControls {
             if s.layout == .adaptive && s.hasModel {
                 if s.effectiveModelVersion == SpatialModelVersion.paramWiener {
                     s.setEffectiveAmbientSideSend(0.2 + 0.6 * (1 - v))
-                    s.directionalFocus = 0.5 * v
-                    if s.next.refinement == .off && v > 0.55 { s.next.refinement = .nmf }
+                    s.setEffectiveAmbientMidSend(min(1, 0.62 - 0.3 * v))
+                    if s.next.refinement != .off { s.directionalFocus = 0.5 * v }
                 } else {
                     s.primaryImagePreservation = min(0.95, 0.12 + 0.68 * v)
                     let sideTarget = 0.75 - 0.5 * v
@@ -182,15 +181,28 @@ public enum SpatialMacroControls {
             }
             s.normalize()
         case .ambience:
-            // Set total blend while preserving mid/side ratios and never dropping to exact 0 via UI drag unless user explicitly goes to 0.
+            // Scale both effective sends together, preserving their ratio and
+            // keeping P/A active without resetting the user's blend factor.
             if s.layout == .adaptive {
-                let m = s.next.midSend
-                let sd = s.next.sideSend
-                let targetBlend = max(0.02, v)
-                s.adaptiveAmbientBlend = targetBlend
-                s.next.midSend = m > 0 || sd > 0 ? m : 0.7
-                s.next.sideSend = m > 0 || sd > 0 ? sd : 0.9
-                s.normalize()
+                let baseMid = s.effectiveAmbientMidSend
+                let baseSide = s.effectiveAmbientSideSend
+                let currentMean = 0.5 * (baseMid + baseSide)
+                if currentMean > 0.01 {
+                    let ratio = v / currentMean
+                    s.setEffectiveAmbientMidSend(min(1, baseMid * ratio))
+                    s.setEffectiveAmbientSideSend(min(1, baseSide * ratio))
+                } else if v > 0.0001 {
+                    s.adaptiveAmbientBlend = 1
+                    s.next.midSend = min(1, 0.7 * v)
+                    s.next.sideSend = min(1, 0.9 * v)
+                    s.normalize()
+                }
+                if v <= 0.0001 {
+                    s.setEffectiveAmbientMidSend(0)
+                    s.setEffectiveAmbientSideSend(0)
+                    if s.adaptiveAmbientBlend <= 0 { s.adaptiveAmbientBlend = 1 }
+                    s.normalize()
+                }
             }
         case .roomWet:
             if v <= 0.001 {

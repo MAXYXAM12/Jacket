@@ -77,6 +77,24 @@ L10 余量与后级限幅            SpatialHeadroom 静态保守余量（乘 en
                             → 输出 DAC
 ```
 
+### 0.18.0 界面与路由精简补充
+
+- **侧栏结构**：在「空间与测量」组内「空间调校」之下新增独立页面 **「双耳与头动」**（id `binaural`）。
+  - 「空间调校」页只渲染 **L3–L7** 五层（分解、精修、环境发送、前方布局、房间）。L0（解码/拓扑起播）、L1（升频）、L2（干声电平）、L10（后级余量与限幅）卡片在空间调校页直接移除；升频与滤波、输出与电平分别在 `src`、`output` 独立页调整。`inspect` 底层仍返回完整 11 层报告供链路图、体检与测试使用。
+  - 「双耳与头动」页渲染 **L8**（双耳渲染）与 **L9**（头动与听者姿态）两层。简洁层拆分为独立的「双耳渲染」卡与「头动与听者姿态」卡（空间调校简洁层原先合并的房间+后端+头位卡也拆开，房间卡只留空间感混响，后端与头位卡移入新页）。两页共用 `SpatialStudioView` 的 `scope` 模式与同一个 `SpatialDraftStore`，底部草稿栏在 `spatial` 与 `binaural` 页都常驻可应用。
+  - 搜索路由：`isGlobalDSP` 升频键跳 `src`、电平/限幅键跳 `output`；`binauralRender` 与 `headTracking` 的非全局参数以及旧 `.renderer`/`.pose` 面板搜索命中统一跳 `binaural` 页对应锚点。
+  - 简洁层分解模型选择器扩充为 5 个常规模型（协方差 v1、Wiener P2、APES、稳健 Wiener `enhanced`、经典 PCA `classic`），4 个内置精选预设所用模型均可在简洁层直接选中显示。
+
+### 0.18.0 实测精简补充
+
+在 0.17.1 的 11 层结构与 103 项参数目录基础上，0.18.0 根据真实曲库开发/留出集全链路测试做了以下收口（参数目录键不删，保证搜索、旧预设与 `inactiveReasons` 索引完整）：
+
+- **环境路由 `selectableRoutes`** 精简为 `[.quad, .points, .diffuse]`：四声道环绕环境床（真 4ch Quad 格式）、侧后独立点声源、四向扩散（可配 `parametricScene`）。`.bed`（双声道环境床）实际把 `y_sent` 固定在正前 ±30° 立体声床，`frontAngle = sideAzimuthDeg = 30°` 时与主声 `l = x − y_sent` 在耳中同位相加，`l + y_sent = x` 把 P/A 100% 抵消成纯直通（实测 PCM SNR 140.6 dB）；`.multiband` 被 `.diffuse + parametricScene` 支配。两者均保留解码兼容并在 UI 标注“旧预设保留”。
+- **`canUseParametricScene`** 收窄为 `hasPA && !usesPhase && effectiveAmbient == .diffuse`：E6 只在四向扩散上有稳定收益，五方向开启反而拉低耳谱与中央保真（收窄后五方向不再走 E6）。
+- **精修 `selectableRefinements`** 精简为 `[.off, .nmf]`，WPE / combined 仅兼容旧预设；LCR 独立中置与 L4 并排 NMF/WPE 原始开关收专家层；E7、多分辨率、协方差去相关、联动湿声预算（安全阀）均在专家层。
+- **宏观与 canonical 存储**：`adaptiveAmbientBlend` 只以 `blend*midSend`、`blend*sideSend` 生效（已 bit-exact 验证），界面统一存 `blend = 1` 并独立编辑两个有效发送。
+- **渲染后端**：`Apple Auto` 与 `HRTF HQ` 离线逐样本等价（`maxAbsDiff = 0`），常规后端选择器只给 `HRTF HQ`（及 PHASE 入口）；`peakProtection` 关闭按纯线性输出处理，Core Audio 后级衰减承担 >0 dBTP 余量。
+
 ### 头动的精确入口
 
 Jacket 从不移动虚拟声源的世界坐标。自动/手动/系统姿态全部通过改变 `listenerAngularOrientation`（或原生 `isListenerHeadTrackingEnabled`）实现；正 yaw 表示物理向右转头，固定世界方位为 `W` 的声源在头向 `yaw` 时的相对方位是 `W - yaw`。离线 WAV 导出强制 `trackingEnabled = false`，若开启 `manualYawEnabled` 则把 `manualYawDeg` 作为固定偏航烘入导出。

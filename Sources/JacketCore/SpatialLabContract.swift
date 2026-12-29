@@ -79,6 +79,9 @@ public struct SpatialMetricVector: Codable, Equatable, Sendable {
     public var meanSdrDb: Double = 0
     public var primarySdrDb: Double = 0
     public var ambientSdrDb: Double = 0
+    public var meanSiSdrDb: Double = 0
+    public var primarySiSdrDb: Double = 0
+    public var ambientSiSdrDb: Double = 0
     public var ambientIntoPrimaryDb: Double = 0
     public var primaryIntoAmbientDb: Double = 0
     public var dsrDb: Double = 0
@@ -122,6 +125,9 @@ public struct SpatialMetricVector: Codable, Equatable, Sendable {
         meanSdrDb = d(.meanSdrDb, 0)
         primarySdrDb = d(.primarySdrDb, 0)
         ambientSdrDb = d(.ambientSdrDb, 0)
+        meanSiSdrDb = d(.meanSiSdrDb, 0)
+        primarySiSdrDb = d(.primarySiSdrDb, 0)
+        ambientSiSdrDb = d(.ambientSiSdrDb, 0)
         ambientIntoPrimaryDb = d(.ambientIntoPrimaryDb, 0)
         primaryIntoAmbientDb = d(.primaryIntoAmbientDb, 0)
         dsrDb = d(.dsrDb, 0)
@@ -467,15 +473,13 @@ public extension SpatialScoreCard {
         let ext = clamp100(30 + (1 - m.lateIacc) * 60 + m.wrapAroundFraction * 30 + drrTerm - max(0, m.combResidualDb - 3) * 6)
         let sep: Double
         if hasGroundTruthPA {
-            let sendComp = min(1, max(0, m.ambientSendCompleteness))
+            let sdrRef = m.meanSiSdrDb != 0 ? m.meanSiSdrDb : m.meanSdrDb
             let lsrAdj = max(-10, min(8, (-14.0 - m.ambientIntoPrimaryDb) * 1.5))
             let purAdj = max(-14, min(8, (-8.0 - m.ambientToFrontLeakDb) * 2.0))
             let dsrAdj = max(-8, min(4, (-16.5 - m.dsrDb) * 1.2))
             let pLeakPen = max(0, m.primaryIntoAmbientDb + 30.0) * 1.5
             let dryPen = max(0, m.dryToAmbientLeakDb + 80.0) * 0.5
-            let rawSep = clamp100(62 + (m.meanSdrDb - 10.0) * 11.0 + lsrAdj + purAdj + dsrAdj - pLeakPen - dryPen)
-            let sendFactor = 0.72 + 0.28 * min(1, sendComp / 0.85)
-            sep = clamp100(rawSep * sendFactor)
+            sep = clamp100(62 + (sdrRef - 10.0) * 10.0 + lsrAdj + purAdj + dsrAdj - pLeakPen - dryPen)
         } else {
             sep = clamp100(m.stereoIsolationDb * 1.25 - m.musicIaccShift * 70 - max(0, m.combResidualDb - 2.0) * 5 - max(0, m.absLoudnessTrimDb - 3) * 3)
         }
@@ -483,14 +487,13 @@ public extension SpatialScoreCard {
         let stability = clamp100(100 - monoPenalty - max(0, m.absLoudnessTrimDb - 3) * 2)
         var gates: [String] = []
         if m.nonfiniteSamples > 0 { gates.append("输出包含 \(m.nonfiniteSamples) 个非有限采样") }
-        if m.truePeakDbTP > 0.2 { gates.append(String(format: "双耳数字输出真峰 %.2f dBTP 超过 0 dBTP 安全线", m.truePeakDbTP)) }
         if m.paClosureMaxAbs > 1e-3 { gates.append(String(format: "P/A 互补重构误差过大（%.2e）", m.paClosureMaxAbs)) }
         if m.monoLossDb < -18 { gates.append(String(format: "单声道折叠功率损失 %.1f dB（反相抵消风险）", m.monoLossDb)) }
         for c in staticChecks where c.severity == .error {
             gates.append(c.title)
         }
         let gateOK = gates.isEmpty
-        let safety = gateOK ? clamp100(100 - max(0, m.truePeakDbTP + 3) * 12 - max(0, m.monoLossDb + 3) * 3) : max(0, 40 - Double(gates.count) * 10)
+        let safety = gateOK ? clamp100(100 - max(0, m.monoLossDb + 3) * 3) : max(0, 40 - Double(gates.count) * 10)
         var warnings = staticChecks.filter { $0.severity == .warning }.map { $0.title }
         if m.absLoudnessTrimDb > 1.0 {
             warnings.append(String(format: "与参考等响需衰减 %.2f dB（静态余量或电平偏移）", m.absLoudnessTrimDb))
