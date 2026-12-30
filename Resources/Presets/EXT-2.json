@@ -73,7 +73,7 @@
     "primaryStatisticalShrinkage" : 0.29999999999999999,
     "progressiveStart" : true,
     "rollSign" : -1,
-    "sensitivity" : 1,
+    "sensitivity" : 2,
     "sideAzimuthDeg" : 30,
     "sideDistanceFactor" : 1,
     "sideElevationMeters" : 0,
@@ -88,7 +88,7 @@
     "speakerRadiusMeters" : 1.5,
     "streamingAnalysis" : false,
     "trackerSource" : "visionCamera",
-    "trackingEnabled" : false
+    "trackingEnabled" : true
   },
   "targetLUFS" : -14,
   "upsampling" : true,

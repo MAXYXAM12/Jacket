@@ -1,6 +1,6 @@
 # Jacket DSP 逻辑层级与设置中心说明
 
-适用版本：Jacket 0.18.1（Build 94，`kimi` 分支，未发布 GitHub Release 的本地验证版；Build 93 首次建立 80 键与纯 HRTF HQ 目录，Build 94 重新加入 PHASE 实验后端与 `next.backend` 变为 81 键）。本文说明当前真实的 DSP 层级、参数目录、`SpatialPrepConfig` 语义与设置页信息架构。0.18.1 起 UI 彻底不再显示 L 编号；内部诊断 `inspect` 仍按 11 级建模用于探针与测试报告。
+适用版本：Jacket 0.18.1（Build 95，`kimi` 分支，未发布 GitHub Release 的本地验证版；Build 93 首次建立 80 键与纯 HRTF HQ 目录，Build 94 重新加入 PHASE 实验后端与 `next.backend` 变为 81 键，Build 95 将两款外部化预设默认头动追踪开启并设灵敏度 2.0、内置预设扩为 6 个（新增 `CTR-1`/`CTR-2` 中心结像稳定预设）并加入「中心结像稳定」评测目标）。本文说明当前真实的 DSP 层级、参数目录、`SpatialPrepConfig` 语义与设置页信息架构。0.18.1 起 UI 彻底不再显示 L 编号；内部诊断 `inspect` 仍按 11 级建模用于探针与测试报告。
 
 ## 1. 当前处理链的关键规则
 
@@ -231,7 +231,7 @@ PHASE 后端不使用上述两个 Jacket 房间引擎的输出路径，而是把
 | 分组 | 页面（导航 ID） | 作用 | 兼容的旧导航 ID |
 | --- | --- | --- | --- |
 | 聆听 | 声音主页 `home` | 4 张一键听感目标卡、5 个宏观旋钮、无编号实时链路透视、静态健康提示 | — |
-| 聆听 | 参数预设 `presets` | 4 个内置精选预设、载入草稿、导出 JSON 与我的预设库 | `presets` |
+| 聆听 | 参数预设 `presets` | 6 个内置精选预设（2 EXT + 2 FID + 2 CTR，按外部化/保真/中心结像分组徽标）、载入草稿、导出 JSON 与我的预设库 | `presets` |
 | 空间与测量 | 空间调校 `spatial` | `SpatialStudioScope.spatialMain`：4 个分段菜单 + 简洁/进阶/专家 | `advanced` |
 | 空间与测量 | 双耳与头动 `binaural` | `SpatialStudioScope.binauralHead`：2 个分段菜单 + 简洁/进阶/专家 | — |
 | 空间与测量 | 探针与评测 `lab` | 体检与对比、统筹寻优、方向与标定、链路检查 | `probe` |
@@ -247,12 +247,12 @@ PHASE 后端不使用上述两个 Jacket 房间引擎的输出路径，而是把
 - **分段菜单**：两个 `SpatialStudioView` 作用域顶部均为 `.pickerStyle(.segmented)`，样式和 padding 与「探针与评测」一致。切换页签只渲染当前菜单对应的面板（`spatialMain` 的「分解与保护」合并展示 `paDecomposition` 与 `paRefinement` 模块；`layout` 放在「前方布局」拓扑卡），切换时滚动视图回顶。
 - **无 L 编号**：阶段徽章、跳转胶囊、卡片编号字样和主页链路图编号列全部移除。卡片只保留标题、状态胶囊、`summary` 与 `flow` 等信息。
 - **简洁层**：显示核心控制卡，不显示一堆灰掉的无关滑块。「头动追踪」简洁卡直接包含姿态模式、`trackerSource` 下拉与「头动追踪灵敏度（偏航增益 0.2×–3.0×）」滑块，并注明手动来源生效、Apple 系统托管头追由原生处理；「双耳渲染」简洁卡（菜单 0）含 `next.backend` 选择器（默认 HRTF HQ，可选 PHASE）与自定义 HRIR 控件，选 PHASE 时显示橙色「离线导出用 HRTF HQ」徽章与代理/限幅说明；「房间声学」简洁卡在非 PHASE 下提供房间引擎与房间开关（标签按引擎切换为「启用 Apple Reverb」或「晚混响开关」），在 PHASE 下只显示 4 个生效控件（`roomSimpleCard` 与进阶/专家 `stageKeys(.roomAcoustics)` 一致）。
-- **进阶层 / 专家层**：在当前菜单内展示默认展开、无编号徽章的模块卡（标题 + 状态胶囊 + `summary` + `flow`）与对应 `parameterControl` 控件；未生效参数显示 `inactiveReasons` 原因与可行的满足建议。`next.fdnEnabled` 与 `sensitivity`（目录项）位于进阶层（简洁卡显式提供的灵敏度控件同样可用）；相干中置比例 `next.centerAllocation` 开启时默认 0.35（实测最小代价档），功能开关本身默认关闭，界面文案统一为「纯 DSP 相干中置」。`outputLimiter` 实体开关在「输出与电平」`levelsCard`（锚点 `param:outputLimiter`）。
+- **进阶层 / 专家层**：在当前菜单内展示默认展开、无编号徽章的模块卡（标题 + 状态胶囊 + `summary` + `flow`）与对应 `parameterControl` 控件；未生效参数显示 `inactiveReasons` 原因与可行的满足建议。`next.fdnEnabled` 与 `sensitivity`（目录项）位于进阶层（简洁卡显式提供的灵敏度控件同样可用）；相干中置比例 `next.centerAllocation` 开启时默认 0.35（功能开关本身默认关闭，界面文案统一为「纯 DSP 相干中置」；L/C/R 在现有默认预设中由 `CTR-1`/`CTR-2` 两个专项预设开启并按实测甜区设置）。评测目标 `SpatialLabGoal` 共 4 个：`externalization`（外部化 · 宽场高分离）、`fidelity`（算法与保真最优）、`balanced`（均衡日常聆听）、`centerLock`（中心结像稳定，搜索命中后路由到「探针与评测 → 体检与对比」目标视角）。体检指标在 `SpatialMetricVector` 新增 `centerOffsetDeg`（静态中心偏角）、`centerSignedOffsetDeg`、`staticWorldLockRmsDeg`（头位 -30°…+30° 世界锁定误差 RMS）、`headDriftRmsDeg` / `headDriftP95Deg`（动态转头声像漂移 RMS/P95，模拟真实追踪滤波链 + 逐块 listener yaw 离线 HRTF 渲染）、`centerWidthNarrowDb` 与 `sideMidVsRefDb`（Side/Mid 相对参考的宽度变化），由 `CenterLockProbe.swift` 测量并在「并排指标对比 → 中心结像与头动稳定类」分组显示。`outputLimiter` 实体开关在「输出与电平」`levelsCard`（锚点 `param:outputLimiter`）。
 - **共享草稿模型**：`SpatialDraftStore` 由设置外壳持有，跨「空间调校」「双耳与头动」与预设/探针页存活。底部草稿栏标明本次应用属于 `.live`（实时参数立即生效）/ `.graph`（复用已准备 PCM 重连渲染器）/ `.audio`（重新准备当前曲目，保留进度与暂停状态），并提供「撤销」「应用更改（⌘↩）」。头动校准按钮直接作用于 `player` 与渲染器并只把校准字段同步回草稿，不覆盖其它未应用草稿字段；探针寻优候选只「写入空间草稿」，确认应用后才影响播放。`isGlobalDSP` 的升频/电平参数直接写 `player` 全局偏好并标注「全局」。设置窗口支持自由缩放与布局自适配。
 
 ### 全文搜索与锚点跳转
 
-`SettingsSearchEngine` 索引 11 个导航页名称与关键词、探针中心功能落点、声音主页目标卡与宏观旋钮，以及全部 **81 个**目录参数（匹配通俗中文名、英文/技术名、效果说明与关键词，词间 AND、大小写不敏感）。搜索 `PHASE` 或「双耳渲染后端」会路由到 `binaural` 页简洁层菜单 0 的 `param:next.backend` 锚点。
+`SettingsSearchEngine` 索引 11 个导航页名称与关键词、探针中心功能落点（含 `lab:goal:centerLock` 直达体检目标视角）、声音主页目标卡与宏观旋钮，以及全部 **81 个**目录参数（匹配通俗中文名、英文/技术名、效果说明与关键词，词间 AND、大小写不敏感）。搜索 `PHASE` 或「双耳渲染后端」会路由到 `binaural` 页简洁层菜单 0 的 `param:next.backend` 锚点。
 
 点击搜索结果时：
 

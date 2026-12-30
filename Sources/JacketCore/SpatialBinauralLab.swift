@@ -843,6 +843,24 @@ public enum SpatialBinauralLab {
             musicIacc = SpatialSignalDSP.iacc(cWinL, cWinR, maxLagSeconds: 0.001, sampleRate: rate)
         }
 
+        func msEnergyRatioDb(_ l: [Double], _ r: [Double]) -> Double {
+            var em = 0.0, es = 0.0
+            let n = min(l.count, r.count)
+            for i in 0..<n { let mid = 0.5 * (l[i] + r[i]), side = 0.5 * (l[i] - r[i]); em += mid * mid; es += side * side }
+            return 10 * log10((es + 1e-20) / (em + 1e-20))
+        }
+        let candSm = msEnergyRatioDb(cWinL, cWinR)
+        let refSm = msEnergyRatioDb(rWinL, rWinR)
+        m.sideMidVsRefDb = candSm - refSm
+        m.centerWidthNarrowDb = max(0, refSm - candSm)
+        let cl = try await CenterLockProbe.measure(settings: s, rate: rate, isCancelled: isCancelled)
+        m.centerOffsetDeg = cl.centerOffsetDeg
+        m.centerSignedOffsetDeg = cl.signedOffsetDeg
+        m.staticWorldLockRmsDeg = cl.staticWorldLockRmsDeg
+        m.headDriftRmsDeg = cl.headDriftRmsDeg
+        m.headDriftP95Deg = cl.headDriftP95Deg
+        notes.append(String(format: "中心结像探针（HRTF HQ 离线 + 60Hz 传感器滤波链轨迹）：静态偏角 %+.2f°（ITD 互相关参考 %.0fµs），头位 -30°…+30° 世界锁定 RMS %.2f°，动态转头声像漂移 RMS %.2f° / P95 %.2f°（漂移按 0–3.2 s 合成头动轨迹模拟，实际转头大小与速度不同会成比例变化）；Side/Mid 相对参考 %+.2f dB。", cl.signedOffsetDeg, cl.centerITDMicroseconds, cl.staticWorldLockRmsDeg, cl.headDriftRmsDeg, cl.headDriftP95Deg, m.sideMidVsRefDb))
+
         // B1. Room + wrap IR probe (candidate full settings, linear output).
         var roomS = s
         roomS.outputLimiter = false

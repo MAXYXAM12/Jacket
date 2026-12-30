@@ -815,6 +815,23 @@ public enum SpatialBenchmark {
             m.lateIacc = 0.92
         }
 
+        m.centerSignedOffsetDeg = (s.layout == .crossfeed || !s.enabled) ? 0 : clamp(m.centerIldAbsDb * 0.35 * (s.usesIndependentCenter ? 0.5 : 1.0), 0, 8)
+        m.centerOffsetDeg = abs(m.centerSignedOffsetDeg)
+        m.staticWorldLockRmsDeg = (s.layout == .crossfeed || !s.enabled) ? 0 : clamp(m.centerIldAbsDb * 2.2 + (s.usesIndependentCenter ? max(0.3, 1.6 - abs(s.next.centerAllocation - 0.22) * 4) : 4.0), 0, 12)
+        if s.enabled && s.layout != .crossfeed {
+            let times: [Double] = stride(from: 0.3, to: 3.0, by: 0.04).map { $0 }
+            let ys = CenterLockProbe.listenerYawTrajectory(settings: s, sensorRate: 60, queryTimes: times)
+            var sq = 0.0
+            for (i, t) in times.enumerated() where i < ys.count { sq += pow(ys[i] - CenterLockProbe.physicalHeadYawDeg(at: t), 2) }
+            let residualRms = times.isEmpty ? 0 : (sq / Double(times.count)).squareRoot()
+            m.headDriftRmsDeg = clamp(residualRms * 0.55, 0, 40)
+            m.headDriftP95Deg = clamp(residualRms * 1.1, 0, 70)
+        } else {
+            m.headDriftRmsDeg = 0
+            m.headDriftP95Deg = 0
+        }
+        m.sideMidVsRefDb = -sendPower * 1.2 - (s.usesIndependentCenter ? s.next.centerAllocation * 2.2 : 0)
+        m.centerWidthNarrowDb = max(0, -m.sideMidVsRefDb)
         m.musicIaccShift = roomWrap * 0.35 + (hasPA ? sendPower * 0.10 : 0) + (s.layout == .crossfeed ? 0.05 : 0)
         m.earlyIacc = s.layout == .crossfeed ? 0.96 : clamp(0.85 + (0.5 - m.wrapAroundFraction) * 0.2, 0.4, 0.98)
         if wetLinear > 0 {

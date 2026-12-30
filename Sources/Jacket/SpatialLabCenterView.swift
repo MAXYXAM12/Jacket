@@ -465,6 +465,15 @@ enum LabMetricCatalog {
             LabMetricItem("房间清晰度 C80", hint: "dB · 参考", higherBetter: false, directional: false, num: { $0.c80Db }, format: { String(format: "%.1f dB", $0) }),
             LabMetricItem("房间 RT60", hint: "s · 参考", higherBetter: false, directional: false, num: { $0.rt60Seconds }, format: { String(format: "%.2f s", $0) })
         ]),
+        ("中心结像与头动稳定类（ILD 曲线实测）", [
+            LabMetricItem("静态中心偏角", hint: "° · ↓越接近 0° 越居中", higherBetter: false, num: { $0.centerOffsetDeg }, format: { String(format: "%.2f°", $0) }),
+            LabMetricItem("静态中心偏角（带方向）", hint: "° · 正偏右/负偏左 · 参考", higherBetter: false, directional: false, num: { $0.centerSignedOffsetDeg }, format: { String(format: "%+.2f°", $0) }),
+            LabMetricItem("头位 -30°…+30° 世界锁定误差", hint: "° RMS · ↓越小越钉在原位", higherBetter: false, num: { $0.staticWorldLockRmsDeg }, format: { String(format: "%.2f°", $0) }),
+            LabMetricItem("动态转头声像漂移 RMS", hint: "° · ↓越接近 0 越不随头漂", higherBetter: false, num: { $0.headDriftRmsDeg }, format: { String(format: "%.2f°", $0) }),
+            LabMetricItem("动态转头声像漂移 P95", hint: "° · ↓极端漂移上界", higherBetter: false, num: { $0.headDriftP95Deg }, format: { String(format: "%.2f°", $0) }),
+            LabMetricItem("侧向宽度窄化损失", hint: "dB · ↓Side/Mid 比参考损失越小越好", higherBetter: false, num: { $0.centerWidthNarrowDb }, format: { String(format: "%.2f dB", $0) }),
+            LabMetricItem("Side/Mid 相对参考偏移", hint: "dB · 正=变宽/负=变窄 · 参考", higherBetter: true, directional: false, num: { $0.sideMidVsRefDb }, format: { String(format: "%+.2f dB", $0) })
+        ]),
         ("电平与鲁棒类", [
             LabMetricItem("双耳输出真峰（参考）", hint: "dBTP · 仅参考，后级 Core Audio 衰减兜底", higherBetter: false, num: { $0.truePeakDbTP }, format: { String(format: "%.2f dBTP", $0) }),
             LabMetricItem("单声道相关兼容度", hint: "dB=10log10(1+ρ) · ↑越接近 +3 越同相，负值大=反相抵消", higherBetter: true, num: { $0.monoLossDb }, format: { String(format: "%.2f dB", $0) }),
@@ -1243,13 +1252,13 @@ private struct LabCheckupView: View, Equatable {
                     ScoreDimensionBar(label: "外部化", value: c.scores.externalization, color: .teal,
                                       caption: "晚场去相关（IACC↓）、环绕包裹线索与房间直达混响比")
                     ScoreDimensionBar(label: "结像定位", value: c.scores.imaging, color: .blue,
-                                      caption: "声源方位误差↓、中置 ILD 稳定与声像聚焦比")
+                                      caption: "声源方位误差↓、静态中心偏角与头位世界锁定误差↓")
                     ScoreDimensionBar(label: "分离纯净", value: c.scores.separation, color: .purple,
                                       caption: "增益对齐 SI-SDR↑ 与双向串音泄漏控制（不含发送量加权）")
                     ScoreDimensionBar(label: "音色保真", value: c.scores.timbre, color: .indigo,
                                       caption: "等响频响偏差↓、梳状残差、谱谷与高频偏移约束")
                     ScoreDimensionBar(label: "空间稳定", value: c.scores.stability, color: .green,
-                                      caption: "单声道折叠抵消风险与整体电平偏移控制")
+                                      caption: "动态转头漂移↓、侧向宽度保持、单声道折叠风险与电平稳定")
                     ScoreDimensionBar(label: "运行安全门", value: c.scores.safety, color: .orange,
                                       caption: "非有限采样、P/A 闭合、单声道反相与静态 .error 门（真峰仅参考）")
                 }

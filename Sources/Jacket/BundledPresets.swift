@@ -89,16 +89,19 @@ enum BundledPresets {
         switch category {
         case "外部化": return 0
         case "保真": return 1
-        default: return 2
+        case "中心结像": return 2
+        default: return 3
         }
     }
 
     private static func metadata(forName name: String, fileName: String) -> (category: String, tag: String, description: String) {
         let upperName = name.uppercased()
         let upperFile = fileName.uppercased()
-        let key = (upperName.hasPrefix("EXT") || upperName.hasPrefix("FID")) ? upperName : upperFile
+        let key = (upperName.hasPrefix("EXT") || upperName.hasPrefix("FID") || upperName.hasPrefix("CTR")) ? upperName : upperFile
         let category: String
-        if upperName.hasPrefix("EXT") || name.contains("外部化") || upperFile.hasPrefix("EXT") {
+        if upperName.hasPrefix("CTR") || upperFile.hasPrefix("CTR") {
+            category = "中心结像"
+        } else if upperName.hasPrefix("EXT") || name.contains("外部化") || upperFile.hasPrefix("EXT") {
             category = "外部化"
         } else if upperName.hasPrefix("FID") || name.contains("保真") || upperFile.hasPrefix("FID") {
             category = "保真"
@@ -121,6 +124,14 @@ enum BundledPresets {
         if prefixMatches("FID-1") {
             return (category == "精选" ? "保真" : category, "经典 PCA 保真",
                     "经典 PCA 分解配合四向扩散参数声源映射（E6）与极低有效发送（Mid 0.12 / Side 0.30），基础分解直通、关房间、原生采样率不升频；极低染色、梳状显著低于旧预设。")
+        }
+        if prefixMatches("CTR-1") {
+            return (category == "精选" ? "中心结像" : category, "人声钉心 · 干房低染色",
+                    "协方差 v1 + 四声道环境床，开启纯 DSP 相干中置 L/C/R（比例 0.22），环境发送 Mid 0.08 / Side 0.35，前方张角 ±30°、干房；默认开启摄像头头动追踪（灵敏度 0.99×，快响应低延迟滤波 7 Hz / 平滑 0.85 / 预测 35 ms）。留出 12 首居中主唱曲验证：体检静态偏角 0.19°、头位锁定误差 2.52°、动态转头漂移 4.70°（不追踪时约 22°），音色谱误差 0.78 dB。")
+        }
+        if prefixMatches("CTR-2") {
+            return (category == "精选" ? "中心结像" : category, "稳心宽场 · 轻混响补宽",
+                    "协方差 v1 + 四声道环境床，开启相干中置 L/C/R（比例 0.26），高侧向环境发送补偿宽度（Mid 0.15 / Side 1.00）+ 轻量 Apple smallRoom 晚混响（发送 0.12、电平 −26 dB）；默认开启摄像头头动追踪（灵敏度 0.98×，7 Hz 滤波 / 预测 35 ms）。留出实测：体检偏角 0.13°、头位锁定 1.81°、漂移 4.59°，同时晚场 IACC 降至 0.43、宽度窄化仅 0.46 dB，外部化与包围感更强（湿声染色略高于干房 CTR-1）。")
         }
         if prefixMatches("FID-2") {
             return (category == "精选" ? "保真" : category, "v1 置信保真",

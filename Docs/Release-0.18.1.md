@@ -1,10 +1,20 @@
 # Jacket 0.18.1（Build 93，`kimi` 分支）
 
-> **当前最新交付版本：Build 94 —— 请先阅读下方「Build 94 增补说明」**。下文主体保留 Build 93 的里程碑记录，与 Build 94 不一致之处已在顶部增补和各节口径注记中说明。
+> **当前最新交付版本：Build 95 —— 请先阅读下方「Build 95 增补说明」与「Build 94 增补说明」**。下文主体保留 Build 93 的里程碑记录，与当前版本不一致之处已在顶部增补和各节口径注记中说明。
 
-## Build 94 增补说明（当前交付口径，版本 `0.18.1 (94)`）
+## Build 95 增补说明（当前最新交付口径，版本 `0.18.1 (95)`）
 
-- **版本与发布边界**：`CFBundleShortVersionString` 保持 `0.18.1`，`CFBundleVersion` 从 `93` 升为 **`94`**（即 `0.18.1 (94)`）。分支仍为 `kimi`；与 Build 93 相同，**不发 GitHub Release、不推 `main`、不打 tag**。4 个内置精选预设（`EXT-1`、`EXT-2`、`FID-1`、`FID-2`）`next.backend` **全部保持 `"HRTF HQ"` 不变**。
+- **版本号**：`CFBundleShortVersionString = 0.18.1`，`CFBundleVersion = 95`。发布边界不变：只推 `kimi` 分支并在本地构建 DMG，不发 GitHub Release、不推 `main`、不打 tag；本次 push 触发的远端 CI 在推送后立即取消。
+- **内置精选预设现为 6 个**（保留原 `EXT-1`、`EXT-2`、`FID-1`、`FID-2` 4 个，另新增 2 个中心结像稳定专项预设 `CTR-1`、`CTR-2`；6 个后端均为 `"HRTF HQ"`，均 `adaptive`、纯线性输出）。原 4 个中按用户要求调整两款外部化预设的头动默认值：
+  - `EXT-1.json`、`EXT-2.json`：`trackingEnabled` 改为 **`true`**（默认开启头动追踪），`sensitivity` 改为 **`2`**（灵敏度 2×），`manualYawEnabled` 保持 `false`，追踪来源沿用 `visionCamera`（摄像头人脸追踪；系统弹权限需允许，也可在「双耳与头动 → 头动追踪」切换来源）。
+  - `FID-1.json`、`FID-2.json`：完全未改（保持 `trackingEnabled = false`、固定正前保真）。
+- **新增 `CTR-1 · 人声钉心` 与 `CTR-2 · 稳心宽场`**：均开启纯 DSP 相干中置 L/C/R（`lcrAmount` 0.22 / 0.26）并默认开启头动追踪（`sensitivity` 0.99 / 0.98，配 `smoothing = 0.85`、`oneEuroMinCutoff = 7.0`、`predictionMS = 35` 低延迟滤波链，32/60/100 Hz 传感器速率下都稳定）。CTR-1 干房低染色（留出体检偏角 0.189°、静态世界锁定 2.52°、动态转头漂移 4.70°，`centerLock` 得分 73.26）；CTR-2 用 `sideSend = 1.0` 高侧向发送 + 轻 `smallRoom` 晚混响补宽度与外化（偏角 0.128°、锁定 1.81°、漂移 4.59°，晚场 IACC 0.431，`centerWidthNarrowDb` 仅 0.46 dB，`centerLock` 得分 75.96）。选参仅用 Dev 12 首人声曲（>350 组候选），参数冻结后在完全独立的 12 首 Holdout 人声曲上一次性验证，未按留出结果回头改参。`BundledPresets` 新增「中心结像」分类与徽标色；预设门禁同步断言 6 个内置（EXT 2 + FID 2 + CTR 2）及 CTR 的 LCR/头动开启。
+- **评价体系加强中心结像考量**：`SpatialLabGoal` 新增第 4 个目标 `centerLock`（界面标题「中心结像稳定」，权重侧重结像与稳定）；`SpatialMetricVector` 新增静态中心偏角、头位 -30°…+30° 世界锁定误差、动态转头漂移 RMS/P95 与宽度窄化指标（由新模块 `CenterLockProbe.swift` 经参考点源 ILD 曲线校准测角 + 逐块 listener yaw 离线 HRTF 渲染 + 真实追踪滤波链模拟实测）；`SpatialScoreCard` 的 `imaging`/`stability` 与外部化宽度保护纳入这些指标；体检并排对比新增「中心结像与头动稳定类」分组；统筹寻优新增 `next.centerAllocation` 连续基因与 `.centerLock` 专用 LCR 模板族。详细方法与边界见 [Report-kimi.md](Report-kimi.md)。
+- **门禁与文档同步**：`--spatial-lab-core` 的内置预设门禁新增 EXT 头动开启 + `sensitivity == 2.0` 断言；`Resources/Presets/README.md`（随包内置到 App 与 DMG）已同步写明两款 EXT 与两款 FID 各自的头动默认策略。Build 94 的 PHASE 后端、升频位置与 Float64 精度结论在 Build 95 完全不变。
+
+## Build 94 增补说明（PHASE 回归与精度调查口径，版本 `0.18.1 (94)`）
+
+- **版本与发布边界**：`CFBundleShortVersionString` 保持 `0.18.1`，`CFBundleVersion` 从 `93` 升为 **`94`**（即 `0.18.1 (94)`）。分支仍为 `kimi`；与 Build 93 相同，**不发 GitHub Release、不推 `main`、不打 tag**。4 个内置精选预设（`EXT-1`、`EXT-2`、`FID-1`、`FID-2`）`next.backend` **全部保持 `"HRTF HQ"` 不变**（Build 95 再新增 `CTR-1`/`CTR-2` 共 6 个，也全部为 `HRTF HQ`）。
 - **PHASE 做回，但不是恢复旧实现**：Build 93 的状态是「PHASE 删除、参数目录 80 键」；Build 94 将 PHASE 按真机实测重写为修正版实时实验传输层 `Sources/JacketCore/PhaseTransport.swift`（内部 `@MainActor final class PhaseTransport`），经 `SpatialRenderer` 接入本地实时播放。`SpatialBackend` 恢复 `hrtfHQ = "HRTF HQ"` 与 `phase = "PHASE"`，参数目录变为 **81 键**（新增唯一键 `next.backend`，`stage: .binauralRender`，`tier: .simple`），与 `parameterControl` 的 **81 个 case** 一一对应。
 - **PHASE 关键边界（如实告知）**：
   - 仅用于本地实时播放的**虚拟双音箱（`directStereo`）**与**自适应空间增强（`adaptive`）**布局，输出到**系统默认输出设备**（不劫持默认输出、不改设备采样率/音量/Hog；Jacket AV 图保持静默作异常兜底回退）。
@@ -244,7 +254,7 @@ Build 93 当时将 PHASE 连 `SpatialBackend.phase`、`PhaseTransport.swift`、`
 ### Build 94 实测收益与边界总结
 
 - **优势（本机实测）**：对互相独立的 L/R 去相关源，PHASE 的残余 IACC 更低——±30° 低频 0.638 vs HRTF HQ 0.704、中频 −0.068 vs +0.024；±45° 低频 0.373 vs 0.458、中频 −0.192 vs −0.099；±90° 低频 −0.073 vs +0.011。远侧向 ILD 大 4–5 dB（±90° PHASE +20.67/−21.28 dB vs HRTF HQ +15.69/−16.00 dB；±60° +16.40/−15.77 vs +14.19/−13.53），ITD 误差在 20 µs 量化内。`start(at:)` 精确定时实测误差 <0.15 ms。
-- **边界（不强的地方）**：商业立体声母带 L/R 相关性高（抽测 4 首 0.97–0.99），P/A 环境残差比前方低 −26~−40 dB；把同一组 Jacket P/A 总线分别喂给两后端时，干声耳谱形状差只有 **0.48–0.50 dB**、梳状差 ≤0.016 dB、IACC 差 **0.0004–0.0058**，pair 干房 IACC `0.957 vs 0.959`——**PHASE 不会自动把窄声场变宽**，分离与宽度仍主要取决于上游 P/A 与环境路由。房间整曲对比与 Apple 互有胜负（多数梳状/耳谱差在 0.05 dB 内），仰角耳廓谱变化幅度略小于 HRTF HQ。因此 Build 94 把 PHASE 定位为**用户可手动切换的实时低串音取向实验后端**，4 个内置预设仍默认 `HRTF HQ`。
+- **边界（不强的地方）**：商业立体声母带 L/R 相关性高（抽测 4 首 0.97–0.99），P/A 环境残差比前方低 −26~−40 dB；把同一组 Jacket P/A 总线分别喂给两后端时，干声耳谱形状差只有 **0.48–0.50 dB**、梳状差 ≤0.016 dB、IACC 差 **0.0004–0.0058**，pair 干房 IACC `0.957 vs 0.959`——**PHASE 不会自动把窄声场变宽**，分离与宽度仍主要取决于上游 P/A 与环境路由。房间整曲对比与 Apple 互有胜负（多数梳状/耳谱差在 0.05 dB 内），仰角耳廓谱变化幅度略小于 HRTF HQ。因此 Build 94 把 PHASE 定位为**用户可手动切换的实时低串音取向实验后端**，所有内置预设默认 `HRTF HQ`（Build 95 起共 6 个，仍全部为 `HRTF HQ`）。
 
 ## 七、预设与电平策略说明
 

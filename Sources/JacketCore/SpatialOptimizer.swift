@@ -192,6 +192,10 @@ public enum SpatialOptimizer {
                      isActive: { s, f in s.layout == .msThree && f["sideMidGainDb"] == nil },
                      get: { $0.sideMidGainDb },
                      set: { s, v in normSet(s) { $0.sideMidGainDb = v } }),
+            GeneSpec(key: "next.centerAllocation", lo: 0.15, hi: 0.85, step: 0.1,
+                     isActive: { s, f in s.usesIndependentCenter && f["next.centerAllocation"] == nil },
+                     get: { $0.next.centerAllocation },
+                     set: { s, v in normSet(s) { $0.next.centerAllocation = v } }),
         ]
     }
 
@@ -292,6 +296,75 @@ public enum SpatialOptimizer {
             templates.append((label, t))
         }
 
+        if request.goal == .centerLock {
+            var pool: [(label: String, settings: SpatialSettings)] = []
+            let models: [(String, SpatialSettings)] = {
+                var list: [(String, SpatialSettings)] = []
+                var v1 = baseClean(.adaptive, backend: .hrtfHQ, angle: 30)
+                v1.selectPAModel(SpatialModelVersion.legacy)
+                list.append(("协方差 v1", v1))
+                var p2 = baseClean(.adaptive, backend: .hrtfHQ, angle: 30)
+                p2.selectPAModel(SpatialModelVersion.paramWiener)
+                list.append(("Wiener P2", p2))
+                return list
+            }()
+            for (mLabel, mBase) in models {
+                for amt in [0.15, 0.22, 0.3, 0.4, 0.55] {
+                    for amb in [AmbientRoute.quad, AmbientRoute.diffuse] {
+                        for sideSend in [0.4, 0.65, 0.95] {
+                            for roomMode in 0..<2 {
+                                var s = mBase
+                                s.layout = .adaptive
+                                s.next.ambient = amb
+                                s.setEffectiveAmbientMidSend(amb == .quad ? 0.25 : 0.12)
+                                s.setEffectiveAmbientSideSend(sideSend)
+                                s.adaptiveAmbientBlend = 1
+                                s.primaryImagePreservation = 0.5
+                                s.chooseFront(.center)
+                                s.next.centerAllocation = amt
+                                s.roomEnabledAcrossLayouts = roomMode == 1
+                                s.next.room = .apple
+                                s.erPreset = .smallRoom
+                                s.sideReverbBlend = roomMode == 1 ? 0.12 : 0
+                                s.next.lateEnabled = true
+                                s.trackingEnabled = true
+                                s.manualYawEnabled = false
+                                s.trackerSource = .visionCamera
+                                s.sensitivity = 1.0
+                                s.smoothing = 0.65
+                                s.oneEuroMinCutoff = 4.0
+                                s.oneEuroBeta = 0.06
+                                s.next.predictionMS = 25
+                                pool.append(("\(mLabel)·中置\(Int(amt*100))·侧发\(Int(sideSend*100))·\(roomMode == 1 ? "轻房" : "干房")", s))
+                            }
+                        }
+                    }
+                }
+            }
+            for extra in [(0.6, 3.0, 15.0), (0.8, 5.5, 35.0), (0.5, 2.5, 20.0)] {
+                for amt in [0.18, 0.28] {
+                    var s = models[0].1
+                    s.layout = .adaptive
+                    s.next.ambient = .quad
+                    s.setEffectiveAmbientMidSend(0.2)
+                    s.setEffectiveAmbientSideSend(0.7)
+                    s.adaptiveAmbientBlend = 1
+                    s.primaryImagePreservation = 0.5
+                    s.chooseFront(.center)
+                    s.next.centerAllocation = amt
+                    s.trackingEnabled = true
+                    s.manualYawEnabled = false
+                    s.sensitivity = 1.0
+                    s.smoothing = extra.0
+                    s.oneEuroMinCutoff = extra.1
+                    s.next.predictionMS = extra.2
+                    add("中心头追滤波变体 \(s.smoothing)/\(s.oneEuroMinCutoff)/\(s.next.predictionMS)·中置\(Int(amt*100))", s)
+                }
+            }
+            let cap = request.budget == .fast ? 36 : (request.budget == .deep ? 120 : 70)
+            for item in pool.prefix(cap) { add(item.label, item.settings) }
+        }
+
         if layouts.contains(.adaptive) {
             var models: [(String, SpatialSettings)] = []
             var mV1 = baseClean(.adaptive, backend: be, angle: 30)
@@ -352,6 +425,14 @@ public enum SpatialOptimizer {
                         s.sideReverbBlend = 0.2; s.lateLevelDb = -25; s.next.lateEnabled = true
                     }),
                 ]
+            case .centerLock:
+                roomModes = [
+                    ("干房", { s in s.roomEnabledAcrossLayouts = false }),
+                    ("轻Apple房", { s in
+                        s.roomEnabledAcrossLayouts = true; s.next.room = .apple; s.erPreset = .smallRoom
+                        s.sideReverbBlend = 0.12; s.lateLevelDb = -26; s.next.lateEnabled = true
+                    }),
+                ]
             }
 
             let sendVariants: [(side: Double, mid: Double, ip: Double, tag: String)]
@@ -362,6 +443,8 @@ public enum SpatialOptimizer {
                 sendVariants = [(0.40, 0.20, 0.58, "基准发送"), (0.48, 0.26, 0.58, "稍宽发送")]
             case .balanced:
                 sendVariants = [(0.52, 0.30, 0.46, "基准发送"), (0.60, 0.36, 0.46, "稍宽发送")]
+            case .centerLock:
+                sendVariants = [(0.50, 0.18, 0.52, "中心基准发送"), (0.80, 0.16, 0.52, "侧向补偿发送")]
             }
 
             var pairTemplates: [(label: String, settings: SpatialSettings)] = []

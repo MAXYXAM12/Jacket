@@ -404,8 +404,8 @@ func checkSpatialLabCore() throws {
     let presetFiles = ((try? FileManager.default.contentsOfDirectory(atPath: presetDir.path)) ?? [])
         .filter { $0.lowercased().hasSuffix(".json") && !$0.hasPrefix(".") }
         .sorted()
-    try sblExpect(presetFiles.count == 4, "Resources/Presets must contain exactly 4 curated preset JSON files (2 EXT + 2 FID), got \(presetFiles.count)")
-    var extCount = 0, fidCount = 0
+    try sblExpect(presetFiles.count == 6, "Resources/Presets must contain exactly 6 curated preset JSON files (2 EXT + 2 FID + 2 CTR), got \(presetFiles.count)")
+    var extCount = 0, fidCount = 0, ctrCount = 0
     var seenNames = Set<String>()
     for fileName in presetFiles {
         let fileURL = presetDir.appendingPathComponent(fileName)
@@ -428,11 +428,20 @@ func checkSpatialLabCore() throws {
         let lint = SpatialPresetLinter.check(validated.spatial, peakProtection: validated.peakProtection, normalization: validated.normalization, ceilingDb: validated.ceilingDB)
         try sblExpect(!lint.contains(where: { $0.severity == .error }), "\(fileName) has error-level static config conflict")
         let upper = validated.name.uppercased()
-        if upper.hasPrefix("EXT") { extCount += 1 }
+        if upper.hasPrefix("EXT") {
+            extCount += 1
+            try sblExpect(validated.spatial.trackingEnabled && !validated.spatial.manualYawEnabled && abs(validated.spatial.sensitivity - 2.0) < 1e-9, "\(fileName) must default head tracking on with sensitivity 2.0 and manual yaw off")
+        }
         if upper.hasPrefix("FID") { fidCount += 1 }
+        if upper.hasPrefix("CTR") {
+            ctrCount += 1
+            try sblExpect(validated.spatial.usesIndependentCenter, "\(fileName) must activate coherent L/C/R independent center")
+            try sblExpect(validated.spatial.trackingEnabled && !validated.spatial.manualYawEnabled, "\(fileName) must default head tracking on with manual yaw off")
+            try sblExpect(validated.spatial.sensitivity <= 1.05, "\(fileName) center-lock preset must keep near-unity tracking sensitivity")
+        }
     }
-    try sblExpect(extCount == 2 && fidCount == 2, "need 2 externalization and 2 fidelity presets, got ext=\(extCount) fid=\(fidCount)")
-    print("PASS Bundled preset JSON gate — \(presetFiles.count) presets (EXT \(extCount), FID \(fidCount)) import/export round-trip, canonical keys and safety invariants OK")
+    try sblExpect(extCount == 2 && fidCount == 2 && ctrCount == 2, "need 2 externalization, 2 fidelity and 2 center-lock presets, got ext=\(extCount) fid=\(fidCount) ctr=\(ctrCount)")
+    print("PASS Bundled preset JSON gate — \(presetFiles.count) presets (EXT \(extCount), FID \(fidCount), CTR \(ctrCount)) import/export round-trip, canonical keys and safety invariants OK")
 
     let elapsed = ProcessInfo.processInfo.systemUptime - t0
     print("PASS SpatialLab core — hierarchy/catalog/macros/search/genes/linter/scorecard/Gram/NNLS/P-A closure & SRC 实测选型全部通过（基因样本断言 \(totalGeneChecks) 项，耗时 \(String(format: "%.2f", elapsed)) s）")
@@ -509,9 +518,10 @@ func checkSpatialLabBinaural() async throws {
             m.meanSdrDb, m.primarySdrDb, m.ambientSdrDb, m.ambientIntoPrimaryDb, m.primaryIntoAmbientDb, m.dsrDb,
             m.ambientToFrontLeakDb, m.dryToAmbientLeakDb, m.stereoIsolationDb,
             m.earlyIacc, m.lateIacc, m.frontIldSpanDb, m.azimuthErrorDeg, m.imagingFocusRatio, m.wrapAroundFraction,
-            m.centerIldAbsDb, m.monoLossDb, m.processingRatio,
+            m.centerIldAbsDb, m.centerOffsetDeg, m.centerSignedOffsetDeg, m.staticWorldLockRmsDeg, m.headDriftRmsDeg, m.headDriftP95Deg, m.centerWidthNarrowDb, m.sideMidVsRefDb, m.monoLossDb, m.processingRatio,
         ]
         try sblExpect(finVals.allSatisfy { $0.isFinite }, "\(r.label) has non-finite metric values")
+        try sblExpect(m.centerOffsetDeg >= 0 && m.headDriftRmsDeg >= 0 && m.headDriftP95Deg >= 0 && m.staticWorldLockRmsDeg >= 0 && m.centerWidthNarrowDb >= 0, "\(r.label) center metrics must be non-negative magnitudes")
         try sblExpect(r.scores.safetyGatePassed, "\(r.label) safetyGatePassed=false: \(r.scores.gateFailures)")
         results.append(r)
         print(String(format: "  [binaural check] %@: totalExtGoal=%.1f sub[img=%.1f ext=%.1f sep=%.1f tim=%.1f stab=%.1f] specErr=%.2f dB lateIACC=%.3f wrap=%.3f ILDspan=%.2f azErr=%.2f° dBTP=%.2f closure=%.2e",

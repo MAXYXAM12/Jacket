@@ -52,7 +52,7 @@ Jacket 支持 Mac 内置耳机口和外接 DAC。你可以按专辑、艺术家�
 
 在 M/S 三路等不支持分频镜像布局路径下，若存储偏好为 `calibrated`，有效引擎 `effectiveRoomEngine` 会回退到 `.apple` 并保留存储偏好。系统支持时可离线测量双耳响应。[房间图与对照试听](Docs/DirectionalRoom.md)
 
-**双耳渲染**默认使用 **HRTF HQ**（Apple 高保真双耳），另提供可选的**实时实验后端 `PHASE`**（`next.backend` 已重新加入参数目录，默认 `HRTF HQ`；4 个内置精选预设仍全部使用 `HRTF HQ`）。PHASE 仅用于本地播放的**虚拟双音箱**或**自适应空间增强**布局，实时输出到**系统默认输出设备**（Jacket 不劫持系统默认输出、不改设备采样率/音量/独占）：特点是耳间串音更低、侧向电平对比更强，但在 Jacket 同一组 P/A 总线下干声谱形与 IACC 与 HRTF HQ 很接近，不会自动拉宽声场。边界：公开 SDK 无离线 PCM 拉取接口，因此**离线 WAV 导出与离线评分统一用 HRTF HQ 实测**（选择 PHASE 时评分 notes 与界面明确标注为 HRTF HQ 代理）；房间映射到 **PHASE 自带空间混响**（只挂前方点声源，仅房间开关、工厂预设、发送比例 `sideReverbBlend` 与晚场开关 4 个参数生效）；**不挂 Jacket 后级限幅 `outputLimiter`**（静态余量与音量经 `PHASEListener.gain` 衰减，超出 0 dBTP 部分由后级 Core Audio 数字衰减承担）；不支持实时外部输入（外部输入强制 HRTF HQ）与 M/S 三路 / Crossfeed 布局（自动回退 HRTF HQ），自定义 HRIR 激活时也替代双耳后端。固定头位干声双音箱仍可载入自定义 HRIR / BRIR。
+**双耳渲染**默认使用 **HRTF HQ**（Apple 高保真双耳），另提供可选的**实时实验后端 `PHASE`**（`next.backend` 已重新加入参数目录，默认 `HRTF HQ`；6 个内置精选预设仍全部使用 `HRTF HQ`）。PHASE 仅用于本地播放的**虚拟双音箱**或**自适应空间增强**布局，实时输出到**系统默认输出设备**（Jacket 不劫持系统默认输出、不改设备采样率/音量/独占）：特点是耳间串音更低、侧向电平对比更强，但在 Jacket 同一组 P/A 总线下干声谱形与 IACC 与 HRTF HQ 很接近，不会自动拉宽声场。边界：公开 SDK 无离线 PCM 拉取接口，因此**离线 WAV 导出与离线评分统一用 HRTF HQ 实测**（选择 PHASE 时评分 notes 与界面明确标注为 HRTF HQ 代理）；房间映射到 **PHASE 自带空间混响**（只挂前方点声源，仅房间开关、工厂预设、发送比例 `sideReverbBlend` 与晚场开关 4 个参数生效）；**不挂 Jacket 后级限幅 `outputLimiter`**（静态余量与音量经 `PHASEListener.gain` 衰减，超出 0 dBTP 部分由后级 Core Audio 数字衰减承担）；不支持实时外部输入（外部输入强制 HRTF HQ）与 M/S 三路 / Crossfeed 布局（自动回退 HRTF HQ），自定义 HRIR 激活时也替代双耳后端。固定头位干声双音箱仍可载入自定义 HRIR / BRIR。
 
 **头动追踪**可使用摄像头或兼容耳机的运动传感器，也可选 Apple 系统托管头追。使用摄像头时，先正对屏幕校准，再缓慢转头，听前方声源能否稳定在原位。左右方向按姿态来源单独校准（本机偏航方向校准保留校准按钮与 JSON 字段），可选短时偏航预测。在「双耳与头动 → 头动追踪」**简洁卡**中即可直接调整「追踪来源」与 **头动追踪灵敏度（偏航增益 0.2×–3.0×）**：1.0× 为原始跟随，大于 1 放大偏航、小于 1 缩小偏航；在摄像头/耳机传感器 Jacket 管线等手动来源下生效，Apple 系统托管头追由系统原生平滑、限位与预测处理。
 
@@ -70,7 +70,7 @@ Jacket 支持 Mac 内置耳机口和外接 DAC。你可以按专辑、艺术家�
 
 ### 空间模型对照
 
-在「设置 → 空间调校 → 分解与保护」菜单中选择本地模型（简洁、进阶、专家三层都有 5 内核模型选择器）：**协方差 v1**、**Wiener P2**、**APES**、**稳健 Wiener（`enhanced`）**、**经典 PCA（`classic`）**。内置 4 个精选预设分别采用稳健 Wiener、Wiener P2、经典 PCA、协方差 v1。空间参数时间线预测器 `SpatialParameterPredictor`（离线参数寻优用）保留；Music Understanding 乐器分析与 `JacketAnalyzer` 对 `MusicUnderstanding.framework` 的链接已删除（`otool -L` 验证）。外部输入使用独立的因果单窗分析（v1 在线公式与 ±3000 ppm ASRC）。[模型比较与复现方法](Docs/PA-Comparison.md) · [空间实验](Docs/Spatial-016.md)
+在「设置 → 空间调校 → 分解与保护」菜单中选择本地模型（简洁、进阶、专家三层都有 5 内核模型选择器）：**协方差 v1**、**Wiener P2**、**APES**、**稳健 Wiener（`enhanced`）**、**经典 PCA（`classic`）**。内置 6 个精选预设覆盖稳健 Wiener、Wiener P2、经典 PCA、协方差 v1 内核（其中两款中心结像预设开启相干中置 L/C/R）。空间参数时间线预测器 `SpatialParameterPredictor`（离线参数寻优用）保留；Music Understanding 乐器分析与 `JacketAnalyzer` 对 `MusicUnderstanding.framework` 的链接已删除（`otool -L` 验证）。外部输入使用独立的因果单窗分析（v1 在线公式与 ±3000 ppm ASRC）。[模型比较与复现方法](Docs/PA-Comparison.md) · [空间实验](Docs/Spatial-016.md)
 
 ### 信号路径
 
@@ -118,16 +118,18 @@ flowchart TD
 
 ## 参数预设
 
-「设置 → 参数预设」顶部提供随包内置的 **4 个精选 JSON 预设**，分为**外部化**（`EXT` 系列：宽声场头外定位、高分离与透明结像）与**保真**（`FID` 系列：最小化音色改变与模型/滤波失真）两个方向。全部使用 `adaptive` 布局、HRTF HQ 后端与纯线性输出（关闭整曲峰值余量、响度归一与后级限幅）：
+「设置 → 参数预设」顶部提供随包内置的 **6 个精选 JSON 预设**，分为三个方向：**外部化**（`EXT` 系列：宽声场头外定位、高分离与透明结像）、**保真**（`FID` 系列：最小化音色改变与模型/滤波失真）与**中心结像稳定**（`CTR` 系列：开启相干中置 L/C/R 稳定人声幻像，转头时钉住正前）。全部使用 `adaptive` 布局、HRTF HQ 后端与纯线性输出（关闭整曲峰值余量、响度归一与后级限幅）：
 
-| 预设 | 分解模型 | 环境路由与发送 | 前方 | 房间 | 升频 |
-| --- | --- | --- | --- | --- | --- |
-| `EXT-1` | 稳健 Wiener（`enhanced`） | 四声道环绕床（`.quad`），Mid 0.40 / Side 1.00 | ±32° | 轻 Apple Reverb（smallRoom，侧混响发送 0.12，晚场电平 −24 dB，启用 Apple Reverb） | Jacket 2× Halfband FIR |
-| `EXT-2` | Wiener P2（`pa-param-wiener-v1`） | 四声道环绕床（`.quad`），Mid 0.35 / Side 0.95 | ±30° | 同 EXT-1 的轻 Apple Reverb | Jacket 2× Halfband FIR |
-| `FID-1` | 经典 PCA（`classic`） | 四向扩散（`.diffuse`）+ 参数映射，Mid 0.12 / Side 0.30 | ±30° | 关房间（`erEnabled = false`、`adaptiveRoom = false`） | 原生采样率 |
-| `FID-2` | 协方差 v1（`spatial-stack-v1`）+ 主声置信保护 | 四向扩散（`.diffuse`）+ 参数映射，Mid 0.12 / Side 0.30 | ±30° | 关房间（`erEnabled = false`、`adaptiveRoom = false`） | 原生采样率 |
+| 预设 | 分解模型 | 环境路由与发送 | 前方 / L/C/R | 房间 | 升频 | 头动追踪默认 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `EXT-1` | 稳健 Wiener（`enhanced`） | 四声道环绕床（`.quad`），Mid 0.40 / Side 1.00 | ±32° | 轻 Apple Reverb（smallRoom，发送 0.12，电平 −24 dB） | Jacket 2× Halfband FIR | 开（灵敏度 2.0×） |
+| `EXT-2` | Wiener P2（`pa-param-wiener-v1`） | 四声道环绕床（`.quad`），Mid 0.35 / Side 0.95 | ±30° | 同 EXT-1 的轻 Apple Reverb | Jacket 2× Halfband FIR | 开（灵敏度 2.0×） |
+| `FID-1` | 经典 PCA（`classic`） | 四向扩散（`.diffuse`）+ 参数映射，Mid 0.12 / Side 0.30 | ±30° | 干房 | 原生采样率 | 关 |
+| `FID-2` | 协方差 v1（`spatial-stack-v1`）+ 主声置信保护 | 四向扩散（`.diffuse`）+ 参数映射，Mid 0.12 / Side 0.30 | ±30° | 干房 | 原生采样率 | 关 |
+| `CTR-1`（人声钉心） | 协方差 v1 | 四声道环境床 `.quad`，Mid 0.08 / Side 0.35 | L/C/R 开，`lcrAmount=0.22`，±30° | 干房 | 原生采样率 | 开（灵敏度 0.99×，低延迟滤波） |
+| `CTR-2`（稳心宽场） | 协方差 v1 | 四声道环境床 `.quad`，高侧向发送 Mid 0.15 / Side 1.00 | L/C/R 开，`lcrAmount=0.26`，±28° | 轻 Apple Reverb（smallRoom，发送 0.12，电平 −26 dB） | 原生采样率 | 开（灵敏度 0.98×，低延迟滤波） |
 
-EXT 的轻 Apple 房间在留出实测中梳状增量与干房统计持平（95% CI 跨 0）而 IACC 显著更低；Apple 工厂混响不读取 RT60 参数，因此预设与界面均不写 RT60。FID 两款保持干房以优先保证低染色。
+EXT 的轻 Apple 房间在留出实测中梳状增量与干房统计持平（95% CI 跨 0）而 IACC 显著更低；Apple 工厂混响不读取 RT60 参数，因此预设与界面均不写 RT60。FID 两款保持干房与固定头位以优先保证低染色。两款 CTR 用 12 首留出主唱曲一次性验证（见 `Resources/Presets/README.md`）：CTR-1 偏干房低染色（体检偏角 0.19°、锁定误差 2.52°、动态漂移 4.70°），CTR-2 用高侧向发送与轻晚混响补偿宽度（偏角 0.13°、锁定 1.81°、漂移 4.59°，晚场 IACC 0.43、宽度窄化仅 0.46 dB）。探针「体检与对比 / 统筹寻优」的目标视角同步新增第 4 项**「中心结像稳定」**，所有目标均纳入静态中心偏角、头位世界锁定与侧向宽度保持指标，评测表新增「中心结像与头动稳定」原始指标组。
 
 预设可直接「应用…」（确认框列出差异与安全提示）、「载入草稿」（只写入空间草稿供微调后再应用）或「导出 JSON…」，也可一键复制到我的预设库。自定义搭配可先应用空间草稿，再到「我的预设库」命名保存。设备、硬件音量、独占和外部输入来源留在本机，本机头动方向校准在保存与导入时保留。由于本版本不再保证旧版配置兼容，含已删字段或已删枚举值的旧 JSON 导入时会忽略旧字段或回退到新默认值。[内置预设详细说明](Resources/Presets/README.md)
 

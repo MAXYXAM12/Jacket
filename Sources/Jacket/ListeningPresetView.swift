@@ -362,6 +362,7 @@ struct ListeningPresetView: View, Equatable {
         switch badge {
         case "外部化": return .blue
         case "保真": return .purple
+        case "中心结像": return .teal
         default: return .teal
         }
     }

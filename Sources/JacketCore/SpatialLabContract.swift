@@ -6,12 +6,14 @@ public enum SpatialLabGoal: String, Codable, CaseIterable, Sendable {
     case externalization
     case fidelity
     case balanced
+    case centerLock
 
     public var title: String {
         switch self {
         case .externalization: return "外部化 · 宽场高分离"
         case .fidelity: return "算法与保真最优"
         case .balanced: return "均衡日常聆听"
+        case .centerLock: return "中心结像稳定"
         }
     }
 
@@ -20,6 +22,7 @@ public enum SpatialLabGoal: String, Codable, CaseIterable, Sendable {
         case .externalization: return "声场探出头外、结像清晰透明、分离度高，同时约束梳状染色与音色偏移。"
         case .fidelity: return "优先最小化音色改变、主声失真和耳间线索偏移，追求最接近参考的双耳还原。"
         case .balanced: return "在外部空间感、结像清晰度与音色自然度之间取折中。"
+        case .centerLock: return "专注中心人声不左右偏、转头时钉住不漂，同时约束 L/C/R 窄化宽度与音色染色。"
         }
     }
 }
@@ -42,11 +45,13 @@ public struct SpatialScoreWeights: Codable, Equatable, Sendable {
     public static func preset(for goal: SpatialLabGoal) -> SpatialScoreWeights {
         switch goal {
         case .externalization:
-            return SpatialScoreWeights(imaging: 0.26, externalization: 0.28, separation: 0.20, timbre: 0.20, stability: 0.06)
+            return SpatialScoreWeights(imaging: 0.25, externalization: 0.27, separation: 0.19, timbre: 0.19, stability: 0.10)
         case .fidelity:
-            return SpatialScoreWeights(imaging: 0.16, externalization: 0.04, separation: 0.24, timbre: 0.48, stability: 0.08)
+            return SpatialScoreWeights(imaging: 0.16, externalization: 0.04, separation: 0.22, timbre: 0.46, stability: 0.12)
         case .balanced:
-            return SpatialScoreWeights(imaging: 0.22, externalization: 0.20, separation: 0.20, timbre: 0.30, stability: 0.08)
+            return SpatialScoreWeights(imaging: 0.22, externalization: 0.18, separation: 0.19, timbre: 0.28, stability: 0.13)
+        case .centerLock:
+            return SpatialScoreWeights(imaging: 0.34, externalization: 0.06, separation: 0.12, timbre: 0.14, stability: 0.34)
         }
     }
 
@@ -99,6 +104,13 @@ public struct SpatialMetricVector: Codable, Equatable, Sendable {
     public var imagingFocusRatio: Double = 0
     public var wrapAroundFraction: Double = 0
     public var centerIldAbsDb: Double = 0
+    public var centerOffsetDeg: Double = 0
+    public var centerSignedOffsetDeg: Double = 0
+    public var staticWorldLockRmsDeg: Double = 0
+    public var headDriftRmsDeg: Double = 0
+    public var headDriftP95Deg: Double = 0
+    public var centerWidthNarrowDb: Double = 0
+    public var sideMidVsRefDb: Double = 0
     public var drrDb: Double?
     public var c80Db: Double?
     public var rt60Seconds: Double?
@@ -144,6 +156,13 @@ public struct SpatialMetricVector: Codable, Equatable, Sendable {
         imagingFocusRatio = d(.imagingFocusRatio, 0)
         wrapAroundFraction = d(.wrapAroundFraction, 0)
         centerIldAbsDb = d(.centerIldAbsDb, 0)
+        centerOffsetDeg = d(.centerOffsetDeg, 0)
+        centerSignedOffsetDeg = d(.centerSignedOffsetDeg, 0)
+        staticWorldLockRmsDeg = d(.staticWorldLockRmsDeg, 0)
+        headDriftRmsDeg = d(.headDriftRmsDeg, 0)
+        headDriftP95Deg = d(.headDriftP95Deg, 0)
+        centerWidthNarrowDb = d(.centerWidthNarrowDb, 0)
+        sideMidVsRefDb = d(.sideMidVsRefDb, 0)
         drrDb = try c.decodeIfPresent(Double.self, forKey: .drrDb)
         c80Db = try c.decodeIfPresent(Double.self, forKey: .c80Db)
         rt60Seconds = try c.decodeIfPresent(Double.self, forKey: .rt60Seconds)
@@ -468,9 +487,9 @@ public extension SpatialScoreCard {
     static func make(from m: SpatialMetricVector, hasGroundTruthPA: Bool, staticChecks: [SpatialStaticCheck]) -> SpatialScoreCard {
         func clamp100(_ v: Double) -> Double { min(100, max(0, v)) }
         let timbre = clamp100(100 - m.spectrumErrorDb * 9 - max(0, m.combResidualDb - 1.5) * 5 - max(0, m.deepestNotchDb - 4) * 1.5 - m.slopeErrorDbPerOct * 6 - abs(m.trebleChangeDb) * 3 - max(0, m.transientCrestLossDb) * 4)
-        let imaging = clamp100(100 - m.azimuthErrorDeg * 4 - m.centerIldAbsDb * 3 - max(0, 18 - m.frontIldSpanDb) * 2.5 + (m.imagingFocusRatio - 0.5) * 20 - m.musicIaccShift * 60)
+        let imaging = clamp100(100 - m.azimuthErrorDeg * 4 - m.centerOffsetDeg * 5 - m.staticWorldLockRmsDeg * 4 - m.centerIldAbsDb * 2 - max(0, 18 - m.frontIldSpanDb) * 2.5 + (m.imagingFocusRatio - 0.5) * 20 - m.musicIaccShift * 60)
         let drrTerm = m.drrDb.map { 8 - min(8, abs($0 - 10) * 1.6) } ?? 0
-        let ext = clamp100(30 + (1 - m.lateIacc) * 60 + m.wrapAroundFraction * 30 + drrTerm - max(0, m.combResidualDb - 3) * 6)
+        let ext = clamp100(30 + (1 - m.lateIacc) * 60 + m.wrapAroundFraction * 30 + drrTerm - max(0, m.combResidualDb - 3) * 6 - m.centerWidthNarrowDb * 2)
         let sep: Double
         if hasGroundTruthPA {
             let sdrRef = m.meanSiSdrDb != 0 ? m.meanSiSdrDb : m.meanSdrDb
@@ -484,7 +503,7 @@ public extension SpatialScoreCard {
             sep = clamp100(m.stereoIsolationDb * 1.25 - m.musicIaccShift * 70 - max(0, m.combResidualDb - 2.0) * 5 - max(0, m.absLoudnessTrimDb - 3) * 3)
         }
         let monoPenalty = m.monoLossDb < -3 ? min(35, (-m.monoLossDb - 3) * 6) : 0
-        let stability = clamp100(100 - monoPenalty - max(0, m.absLoudnessTrimDb - 3) * 2)
+        let stability = clamp100(100 - monoPenalty - max(0, m.absLoudnessTrimDb - 3) * 2 - m.headDriftRmsDeg * 0.45 - m.headDriftP95Deg * 0.2 - m.staticWorldLockRmsDeg * 3 - m.centerWidthNarrowDb * 2.5)
         var gates: [String] = []
         if m.nonfiniteSamples > 0 { gates.append("输出包含 \(m.nonfiniteSamples) 个非有限采样") }
         if m.paClosureMaxAbs > 1e-3 { gates.append(String(format: "P/A 互补重构误差过大（%.2e）", m.paClosureMaxAbs)) }
@@ -498,17 +517,27 @@ public extension SpatialScoreCard {
         if m.absLoudnessTrimDb > 1.0 {
             warnings.append(String(format: "与参考等响需衰减 %.2f dB（静态余量或电平偏移）", m.absLoudnessTrimDb))
         }
+        if m.centerOffsetDeg > 2.5 {
+            warnings.append(String(format: "静态中心声像偏角 %.1f°（>2.5°）", m.centerOffsetDeg))
+        }
+        if m.headDriftRmsDeg > 8 {
+            warnings.append(String(format: "转头时声像漂移 RMS %.1f°（>8°，检查头动追踪开关与滤波延迟）", m.headDriftRmsDeg))
+        }
+        if m.centerWidthNarrowDb > 2.0 {
+            warnings.append(String(format: "侧向宽度比参考窄化 %.1f dB（可用侧向环境发送或房间轻混响补偿）", m.centerWidthNarrowDb))
+        }
         var lines: [String] = []
+        lines.append(String(format: "中心偏角 %.1f° · 头位锁定误差 %.1f° · 转头漂移 %.1f°", m.centerOffsetDeg, m.staticWorldLockRmsDeg, m.headDriftRmsDeg))
         if ext >= 72 { lines.append(String(format: "头外空间与去相关表现突出（晚场 IACC %.2f）", m.lateIacc)) }
         if imaging >= 72 { lines.append(String(format: "定位与声像聚焦准确（方向偏差 %.1f°）", m.azimuthErrorDeg)) }
         if timbre >= 78 { lines.append(String(format: "音色透明度高（等响频响偏差 %.2f dB）", m.spectrumErrorDb)) }
         if sep >= 72 && hasGroundTruthPA { lines.append(String(format: "P/A 分离纯净（平均 SDR %.1f dB）", m.meanSdrDb)) }
-        if lines.isEmpty {
+        if lines.count == 1 {
             lines.append(String(format: "外部化 %.0f / 结像 %.0f / 保真 %.0f / 分离 %.0f", ext, imaging, timbre, sep))
         }
         return SpatialScoreCard(
             imaging: imaging, externalization: ext, separation: sep, timbre: timbre, stability: stability, safety: safety,
-            safetyGatePassed: gateOK, gateFailures: gates, warnings: warnings, summaryLines: Array(lines.prefix(2))
+            safetyGatePassed: gateOK, gateFailures: gates, warnings: warnings, summaryLines: Array(lines.prefix(3))
         )
     }
 }

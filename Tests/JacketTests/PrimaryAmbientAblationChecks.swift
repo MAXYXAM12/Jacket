@@ -21,7 +21,12 @@ private func checkPAPresets() throws -> SpatialSettings {
         let preset = try ListeningPreset.imported(Data(contentsOf: url), existing: [])
         let roundTrip = try ListeningPreset.imported(preset.exported(), existing: [])
         try expect(roundTrip.spatial == preset.spatial && roundTrip.name == preset.name, "\(name) round-trip")
-        try expect(!preset.spatial.trackingEnabled && !preset.spatial.manualYawEnabled, "\(name) fixed pose")
+        try expect(!preset.spatial.manualYawEnabled, "\(name) manual yaw off")
+        if name.hasPrefix("EXT") {
+            try expect(preset.spatial.trackingEnabled && abs(preset.spatial.sensitivity - 2.0) < 1e-9, "\(name) default head tracking on with sensitivity 2")
+        } else {
+            try expect(!preset.spatial.trackingEnabled, "\(name) fidelity preset tracking off")
+        }
     }
     return SpatialSettings.adaptiveReference
 }

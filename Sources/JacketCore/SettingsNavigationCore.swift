@@ -115,7 +115,7 @@ public enum SettingsSearchEngine {
 
         // 2. Lab feature destinations
         let labFeatures: [(String, String, String, String)] = [
-            ("体检与评分", "预设体检 · 听感维度打分 · 并排对比", "lab:checkup", "评分 体检 打分 对比 评测 保真度 外部化 指标 雷达 排行榜 score"),
+            ("体检与评分", "预设体检 · 听感维度打分 · 并排对比", "lab:checkup", "评分 体检 打分 对比 评测 保真度 外部化 指标 雷达 排行榜 score 中心稳定 人声居中 偏角 头动漂移 LCR"),
             ("统筹寻优", "按目标自动组合算法与参数并留出验证", "lab:optimize", "寻优 优化 统筹 自动调参 搜索 最优 参数组合 optimizer"),
             ("方向扫描与转头对照", "HRTF 双耳脉冲 · ILD/ITD/IACC · 模拟转头", "lab:probe", "方向 扫描 转头 偏航 yaw 对照 频响 谱谷"),
             ("声场与房间标定", "声像分配误差 · 去相关 IACC · 房间 DRR/C80/RT60", "lab:probe", "标定 房间 声像分配 去相关 IACC 外部化网格"),
@@ -134,6 +134,11 @@ public enum SettingsSearchEngine {
         for goal in SpatialLabGoal.allCases {
             let hay = "\(goal.title) \(goal.detail) 主页 目标 一键 预设"
             guard allMatch(hay) else { continue }
+            if goal == .centerLock {
+                let hit = SettingsSearchHit(id: "lab:goal:centerLock", title: "目标视角：\(goal.title)", breadcrumb: "探针与评测 › 体检与对比 › 目标视角", pageID: "lab", anchor: "lab:checkup")
+                if seen.insert(hit.id).inserted { scored.append(Scored(hit: hit, score: 305)) }
+                continue
+            }
             let anchor = "goal:\(goal.rawValue)"
             let hit = SettingsSearchHit(id: "goal:\(anchor)", title: "一键目标：\(goal.title)", breadcrumb: "声音主页 › 听感目标", pageID: "home", anchor: anchor)
             if seen.insert(hit.id).inserted { scored.append(Scored(hit: hit, score: 300)) }

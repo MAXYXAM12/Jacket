@@ -1,8 +1,8 @@
-# Jacket 0.18.1 内置精选预设（4 个）
+# Jacket 0.18.1 内置精选预设（6 个）
 
-本目录包含 4 个精选 `.json` 预设（App 内「参数预设」页可一键应用、载入空间草稿或导出，DMG 根目录 `精选预设/` 内附相同文件）。源码目录只放预设 JSON 与本说明。
+本目录包含 6 个精选 `.json` 预设（2 外部化 `EXT` + 2 保真 `FID` + 2 中心结像稳定 `CTR`）。App 内「参数预设」页可一键应用、载入空间草稿或导出，DMG 根目录 `精选预设/` 内附相同文件。源码目录只放预设 JSON 与本说明。
 
-适用版本：`0.18.1 (93)`。四个预设均为便携 canonical JSON，采用 `adaptive`（自适应空间增强 / P/A）布局、`HRTF HQ` 双耳后端与纯线性电平输出，不含已删除的 Music Understanding 乐器引导、NMF/WPE 精修或旧多分辨率/E7/E4 键。应用预设时保留你的本机头动偏航校准；本机偏航方向校准字段（`yawOverride(for:)` 对应项）属于活着的校准功能，预设本身不带个人校准值。
+适用版本：`0.18.1 (95)`。四个预设均为便携 canonical JSON，采用 `adaptive`（自适应空间增强 / P/A）布局、`HRTF HQ` 双耳后端与纯线性电平输出，不含已删除的 Music Understanding 乐器引导、NMF/WPE 精修或旧多分辨率/E7/E4 键。应用预设时保留你的本机头动偏航校准；本机偏航方向校准字段（`yawOverride(for:)` 对应项）属于活着的校准功能，预设本身不带个人校准值。
 
 ## 4 个预设最新配置总表
 
@@ -12,8 +12,16 @@
 | `EXT-2.json`（EXT-2 · P2 清透宽场） | 外部化 | Wiener P2（`primaryAmbientAlgorithm = covarianceModel`、`modelVersion = pa-param-wiener-v1`） | 四声道环境床 `.quad`；`adaptiveAmbientBlend = 1`；`next.midSend = 0.35`、`next.sideSend = 0.95`（有效 Mid 0.35 / Side 0.95）；`ambientAngle = 115°` | 自适应前角 `sideAzimuthDeg = 30°`（±30°）；未开相干中置 | **同 EXT-1 的轻 Apple Reverb**：`Apple Reverb` / `smallRoom` / `sideReverbBlend = 0.12` / `lateLevelDb = -24` / `next.lateEnabled = true`，`erEnabled = true`、`adaptiveRoom = true` | 同 EXT-1（Jacket 2× Halfband FIR；关闭整曲峰值余量、响度归一与后级限幅） |
 | `FID-1.json`（FID-1 · 经典 PCA 保真） | 保真 | 经典 PCA（`primaryAmbientAlgorithm = classic`） | 四向扩散 `.diffuse`（`next.ambient = 四向扩散`）+ 参数声源映射（`experiments.parametricScene = true`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.12`、`next.sideSend = 0.3`（极低发送） | 自适应前角 `sideAzimuthDeg = 30°`（±30°） | **干房关闭**：`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`、`centerReverbBlend = 0`（`next.room` 存储字段虽保留默认 `"Apple Reverb"`，但开关关闭不生效） | 原生采样率（`upsampling = false`，不升频）；`peakProtection = false`、`normalization = false`、`outputLimiter = false` 纯线性 |
 | `FID-2.json`（FID-2 · v1 置信保真） | 保真 | 协方差 v1（`primaryAmbientAlgorithm = covarianceModel`、`modelVersion = spatial-stack-v1`）+ 主声置信保护（`next.protectConfidence = true`） | 四向扩散 `.diffuse` + 参数声源映射（`experiments.parametricScene = true`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.12`、`next.sideSend = 0.3`（极低发送） | 自适应前角 `sideAzimuthDeg = 30°`（±30°） | **干房关闭**：`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`、`centerReverbBlend = 0` | 原生采样率（`upsampling = false`，不升频）；关闭整曲峰值余量、响度归一与后级限幅 |
+| `CTR-1.json`（CTR-1 · 人声钉心） | 中心结像稳定 | 协方差 v1（`modelVersion = spatial-stack-v1`）+ **纯 DSP 相干中置 L/C/R**（`next.lcrEnabled = true`、`lcrAmount = 0.22`） | 四声道环境床 `.quad`（`next.ambient = 四声道环境床`），保守环境发送 `midSend = 0.08`、`sideSend = 0.35`；`adaptiveAmbientBlend = 1` | 前方张角 `sideAzimuthDeg = 30°`、`speakerRadiusMeters = 1.8` | **干房关闭**（`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`） | 默认不升频（`upsampling = false`）；纯线性（`peakProtection/normalization/outputLimiter = false`） |
+| `CTR-2.json`（CTR-2 · 稳心宽场） | 中心结像稳定（偏宽场） | 协方差 v1 + **纯 DSP 相干中置 L/C/R**（`lcrEnabled = true`、`lcrAmount = 0.26`） | 四声道环境床 `.quad` + **高侧向发送补偿宽度**（`sideSend = 1.0`、`midSend = 0.15`） | 前方张角 `sideAzimuthDeg = 28°`、`speakerRadiusMeters = 1.5` | **轻 Apple 房间开启**（`Apple Reverb`、`smallRoom`、`sideReverbBlend = 0.12`、`lateLevelDb = -26`、`noTail` 缺省即晚混响开启、`adaptiveRoom = true`） | 默认不升频（`upsampling = false`）；纯线性（`peakProtection/normalization/outputLimiter = false`） |
 
-共同默认项：4 个预设 `spatial.enabled = true`、`layout = .adaptive`、`trackingEnabled = false`（不强制打开你的头追开关，按需自行开启）、`primaryStatisticalShrinkage = 0.3`。环境路由只使用当前保留的 `.quad` 与 `.diffuse`（不再使用已删除的 `.bed`、`.multiband`）；房间引擎只使用保留的 `Apple Reverb`（FID 虽存字符串但关房间）。
+头动与灵敏度默认策略：
+- 两款外部化预设 `EXT-1` / `EXT-2` **默认开启头动追踪**（`trackingEnabled = true`、`manualYawEnabled = false`），来源 `visionCamera`（摄像头 Vision 人脸），**灵敏度 `sensitivity = 2.0`**（`smoothing = 0.2`）——强调大幅度转头的空间牵引感，相应代价是固定点世界锁定误差较大。
+- 两款中心结像稳定预设 `CTR-1` / `CTR-2` **同样默认开启头动追踪**，但为「转头时声像钉在房间原位不漂」优化：**灵敏度接近 1 倍**（CTR-1 为 `0.99`、CTR-2 为 `0.98`，补偿预测轻微前冲），配快响应低延迟滤波链（`smoothing = 0.85`、`oneEuroMinCutoff = 7.0`、`oneEuroBeta` 0.10 / 0.12、`next.predictionMS` 35、`maxYawDeg = 60`）。实测纯追踪链角度误差在 60 Hz 仅 ~0.40° RMS（默认滤波为 4.19°，`sens=2` 即使调好滤波仍约 18°）。
+- 两款保真预设 `FID-1` / `FID-2` 保持 `trackingEnabled = false`（固定正前保干声结像）。
+- 首次开启摄像头追踪若系统请求权限请允许；也可在「双耳与头动 → 头动追踪」把来源切为耳机传感器或关闭追踪。
+
+其它共同默认项：4 个预设 `spatial.enabled = true`、`layout = .adaptive`、`primaryStatisticalShrinkage = 0.3`、`maxYawDeg = 60`、`smoothing = 0.2`。环境路由只使用当前保留的 `.quad` 与 `.diffuse`（不再使用已删除的 `.bed`、`.multiband`）；房间引擎只使用保留的 `Apple Reverb`（FID 虽存字符串但关房间）。
 
 ## 房间策略：为什么 EXT 开轻 Apple 房间、FID 保持干房
 
@@ -65,3 +73,39 @@ EXT-1 / EXT-2 开启的是轻量 **Apple Reverb**（`AVAudioEnvironmentNode.reve
 
 - 外部化两款默认用 `.quad` 四声道环境床：实测在宽环绕、梳状和耳谱误差上综合优于侧后两点 `.points`；若偏爱离散侧后定点包围，可在「空间调校 → 环境发送」把环境形态切为「侧后独立点声源」。若手动切换协方差模型为 v1/P2/APES 后想试「纯 DSP 相干中置」，可在「前方布局」切换前方中置/双音箱（比例 `next.centerAllocation`，手动开启时默认 0.35；开关本身默认关闭）。
 - 预设不承诺兼容 0.18.1 之前的旧配置：反过来，旧版本文件里若残留已删字段或已删枚举字符串，在 0.18.1 中解码会被忽略或回退到新默认值，导入后请确认房间与路由面板显示符合预期再应用。
+
+
+## 中心结像稳定专项（CTR-1 / CTR-2）说明
+
+### 定位与适用场景
+
+`CTR-1` / `CTR-2` 专为**中心幻像结像不稳（人声听起来左右游移、转头时中心漂离原方位）**而设，核心手段是开启纯 DSP 相干中置 L/C/R（把主声中稳定相干成分抽到 0° 独立点源 C，L' + C 严格互补闭合），配合接近 1× 的灵敏度与低延迟头动滤波链（默认开启头动追踪），在头位变化时把中心人声钉在正前方。它们也保留了对非中心声部的保真：输入预置在 ±6° / ±12° 的声源不会被强行吸附回 0°（输出仍在 ±6° / ±13° 附近）。
+
+### 冻结后留出集（12 首未参与选参的居中主唱曲）与体检实测
+
+选参仅用 Dev 12 首人声池（>350 组候选对比），参数冻结写入文件后才在 12 首留出曲 `V-H01…V-H12`（与 Dev 完全不重叠）上一次性验证，未按留出结果回头改参。
+
+产品离线双耳体检（`SpatialBinauralLab`、HRTF HQ、`.centerLock` 目标，全部 `safetyGatePassed = true`）：
+
+| 候选 | `.centerLock` / 外部化 / 保真分 | 静态中心偏角 (°) | 头位 -30°…+30° 锁定误差 RMS (°) | 动态转头漂移 RMS / P95 (°) | 宽度窄化 dB（`sideMidVsRefDb`） | 频谱误差 / 梳状 (dB) | 早场 / 晚场 IACC |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **CTR-1 · 人声钉心** | **73.26** / 65.57 / 75.46 | 0.189 | 2.52 | 4.70 / 8.26 | 1.00（−1.00） | 0.775 / 1.253 | 0.968 / 0.836 |
+| **CTR-2 · 稳心宽场** | **75.96** / 72.66 / 73.84 | **0.128** | **1.81** | **4.59** / 8.78 | **0.46（−0.46）** | 1.206 / **0.892** | 0.966 / **0.431** |
+| 同底座 pair（关 LCR，CTR-1 底座） | 69.74 / 63.03 / 73.59 | 0.384 | 3.50 | 4.51 / 8.73 | 1.66（−1.66） | 0.839 / 1.310 | 0.959 / 0.850 |
+| 内置 FID-2（对照） | 52.66 / 55.06 / 63.61 | 0.318 | 3.32 | 21.81 / 40.46 | 2.03（−2.03） | 0.954 / 1.594 | 0.959 / 0.858 |
+| 内置 EXT-1（sens=2 对照） | 48.88 / 60.80 / 62.52 | 0.584 | 6.55 | 20.83 / 44.54 | 1.04（−1.04） | 1.164 / 0.943 | 0.956 / 0.440 |
+
+多探针压力测试（10 个探针：5 个 S/M = −12/−6/−2 dB 与换种子合成探针 + 5 个真实人声带 M 混去相关 S′ 含 ±4 dB 不对称侧向拉力的探针）：
+- 干净对称合成探针静态偏角均值：CTR-1 **0.209°**、CTR-2 **0.174°**，比同底座 pair（0.317° / 0.309°）降低约 34–44%。
+- 动态转头声像漂移 `measure` 均值在 30 / 60 / 100 Hz 三档传感器速率下：CTR-1 为 **8.05 / 7.95 / 7.90°**（关追踪 22.04°），CTR-2 为 **8.79 / 8.69 / 8.62°**（关追踪 22.01°）；纯追踪链跟随角误差在 60 Hz 仅 **0.40–0.41° RMS**（残余声像漂移主要来自多点源 HRTF 叠加的 ILD 非线性与侧向能量波动，不是追踪器滞后）。
+
+### 宽度窄化实测与补偿机制
+
+- **L/C/R 并不必然比 pair 窄**：不开启 LCR 的同底座 `pair` 在体检口径下自身已比参考窄 1.37–1.66 dB（P/A 把中置成分收回前方 pair 的代价）。若 LCR 配低 `sideSend` 会进一步窄化（早期候选测到 `centerWidthNarrowDb` 达 2.8–3.2 dB）；采用 **`.quad` 四声道环境床 + 高 `sideSend`（或干房保守 `sideSend` 配合其它比例）** 后，Holdout 12 首原曲在 `yaw=0` 的输出 S/M 相对同底座 pair **上升 +0.80 dB（CTR-1）/ +0.99 dB（CTR-2）**，双耳 IACC 反而下降 −0.019 / −0.028。
+- **轻 Apple `smallRoom` 晚混响的作用**：主要降低晚场双耳相关性（CTR-2 `lateIacc` 0.431 vs CTR-1 0.836），提高环绕包裹比（`wrapAround` 0.10 → 0.255）与外部化得分（72.66 vs 65.57），而早场直达像 IACC 保持 ~0.966（不糊中心）；代价是整体耳谱误差高于干房 CTR-1（1.206 vs 0.775 dB）。因此想最干净选 `CTR-1`，想更宽包围选 `CTR-2`。
+
+### 使用边界（如实说明）
+
+- 当原曲/探针存在强左右不对称侧向干扰（一侧侧声比另一侧大 3–4 dB）时，所有方案（包括不开 LCR 的 pair）都会出现约 3–4° 量级的物理 ILD 偏移，LCR 不能消除这种真实侧向能量差带来的拉力。
+- 在强侧向窄带合成探针（工况 A）上，LCR 自研耳谱/梳状误差高于 pair（人声带梳状 0.59–0.79 dB vs pair 0.08–0.44 dB）；但在产品默认体检语料上 CTR-1 频谱误差低于 pair、CTR-2 梳状残差低于 pair。两者口径不同已如实并列。
+- 在线性相位 FIR 与 `CenterLockProbe` 测量中，多声源+混响环境下互相关 ITD 峰位非线性较强，本说明主表统一采用参考点源校准的 ILD 曲线测角并附带 ITD 参考。

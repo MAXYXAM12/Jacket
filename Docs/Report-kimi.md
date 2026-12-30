@@ -1,15 +1,149 @@
 # Build 94 增补报告：PHASE 修正版回归、升频位置与 Float64/Float32 精度调查
 
-> **版本与口径**：`0.18.1 (94)` · 分支 `kimi` · 本机实测与构建日期 2026-12-30。
+> **版本与口径**：当前最新交付为 `0.18.1 (95)`（Build 94 已完成 PHASE 回归与升频/精度调查；Build 95 按用户要求把 `EXT-1` / `EXT-2` 默认头动追踪开启并设灵敏度为 `2.0`，见下方 Build 95 增补） · 分支 `kimi` · 本机实测与构建日期 2026-12-30。
 > **重要历史口径提示**：本文件下方紧跟的第 1–N 节及后续章节为 **Build 91（0.17.1）、Build 92（0.18.0）与 Build 93（0.18.1）** 各历史节点的里程碑记录原文。其中关于「PHASE 彻底删除、不再加回」「参数目录 80 键」「参数目录 103 键 / 6 预设」等描述仅对应当时的构建状态；**当前交付版本的一切结论以本 Build 94 增补章节为准**。下文引用的本机实测原始数据均来自本机独立实验记录与本机 CoreAudio 实测日志，曲目仅以留出集 ID 或曲风层描述标识。commit SHA 与最终 DMG SHA256 记录在随交付提供的本地工作报告与 `.dmg.sha256` 文件中；本报告统一以 git `kimi` 分支最新提交和随附 `.dmg.sha256` 为准。
+
+## Build 95 增补：外部化预设默认开启头动追踪、灵敏度 2.0
+
+- **版本号**：`CFBundleShortVersionString` 保持 `0.18.1`，`CFBundleVersion` 从 `94` 升为 **`95`**（`0.18.1 (95)`）。
+- **内置预设阵容**：在保留原 4 个（`EXT-1`、`EXT-2`、`FID-1`、`FID-2`，其中 EXT-1/EXT-2 按用户要求改 `trackingEnabled = true` 与 `sensitivity = 2`，其余空间/房间/升频参数不变）基础上，**另新增 2 个中心结像稳定专项预设 `CTR-1` / `CTR-2`**（见下节），内置精选总数变为 **6 个**；6 个的后端全部为 `HRTF HQ`，参数目录仍为 81 键。
+- **按用户要求改动的两个外部化预设**（`Resources/Presets/EXT-1.json` 与 `EXT-2.json`，canonical 导出器写出、原始预设 UUID 保持不变）：
+  - `trackingEnabled`: `false` → **`true`**（默认开启头动追踪）；
+  - `sensitivity`: `1` → **`2`**（头动追踪偏航增益灵敏度 2×）；
+  - `manualYawEnabled` 保持 `false`（手动偏航不抢占自动追踪）；`trackerSource` 沿用原值 `"visionCamera"`（摄像头 Vision 人脸），`maxYawDeg = 60`、`smoothing = 0.2` 不变；应用预设时仍保留用户本机偏航方向校准。
+  - 产品链路即时生效核对：`AudioPlayer.applyListeningPreset` 应用后更新 `spatialSettings`，`applySpatialSettingsChange` 调用 `configureTrackers()`，追踪器配置直接读取 `s.sensitivity` 并在 `trackingEnabled && !manualYawEnabled` 时启动追踪。首次开启如系统请求摄像头权限需允许；也可在「双耳与头动 → 头动追踪」切换来源或关闭。
+- **保真两个预设未动**：`FID-1` / `FID-2` 仍为 `trackingEnabled = false`（固定正前保干声结像）。`Resources/Presets/README.md` 的头动默认说明与适用版本号已同步更新，并随包打入 App `Presets/README.md` 与 DMG「精选预设/预设说明.md」。
+- **回归门禁加固**：在 `--spatial-lab-core` 的内置预设 JSON 门禁中新增断言：任何 `EXT` 开头的内置预设必须满足 `trackingEnabled == true`、`manualYawEnabled == false` 且 `sensitivity == 2.0`，防止后续预设编辑把这项要求改丢。24 项打包门禁 + 5 项 CI 套件在 Build 95 上全部通过。
+
+## 中心结像稳定专项：两个新 `CTR` 预设与评价体系加强（Build 95 增补）
+
+### 1. 测量机制与工具（`Sources/JacketCore/CenterLockProbe.swift`）
+
+- **为什么要用 ILD 曲线测角**：实测中发现，对双点源合成的幻象中置，波形互相关 ITD 在多路径 HRTF 叠加下非线性很强（头转到 ±30° 时互相关 ITD 只偏移约三分之一角度，出现假漂移）；而耳间电平差 ILD 是能量比，单调性好。`CenterLockProbe` 用参考 `AVAudioEnvironmentNode` HRTF HQ 点源在 `-60°…+60°`（2° 间隔）渲染建立零偏归一化的 ILD→角度单调查表，纯点源自检在 ±10° 内误差 <0.2°（±33° 内最大误差 3.09°、RMS 1.38°）。
+- **静态指标**：在 listener 头位 `yaw ∈ {-30°, -15°, 0°, +15°, +30°}` 下离线渲染同一组预处理后总线（每个候选只跑一次 P/A 预处理，5 次纯离线 HRTF 总线渲染，快且一致）。输出静态偏角 `centerOffsetDeg`（yaw=0 的有符号/绝对偏角 °）、`staticWorldLockRmsDeg`（5 个头位下 `theta_ear(y) + y` 相对理想 `-y` 的 RMS 误差 °，衡量纯几何世界锁定）。
+- **动态转头指标（模拟真实追踪链 + 真实 HRTF）**：先按给定 `sensorRate`（30 / 60 / 100 Hz）模拟物理头动轨迹 `Y_true(t)`（0.45 Hz ±29° 加 1.05 Hz 分量，峰值约 ±38°），逐传感器帧跑产品真实的 `FacePoseTracker` 滤波公式（One-Euro + `sensitivity` + 限幅）+ `HeadPrediction`（`predictionMS`）+ `SpatialRenderer` 平滑响应（`motionResponse`/`response`），并在传感器间隔做零阶保持（模拟真实离散传感器更新）。然后驱动单个离线 `AVAudioEngine` + `SpatialRenderer` **每 10 ms 块更新 listener yaw** 连续播放 3.2 s，用 80 ms 滑窗（20 ms 步进）测 ILD→角度并计算感知世界角 `thetaWorld(t) = Y_true(t) + theta_ear(t)` 相对静态位置的变化 RMS 与 P95。
+  - 自检（`CenterLockChecks.swift` 自动门禁断言）：完美跟踪下世界位置误差 RMS **1.11°**（验证块间 listener 更新确实生效）；不开追踪时世界摆动 RMS **22.3°**；灵敏度 2 在 ±35° 轨迹下追踪角误差 RMS **17.76°** vs 灵敏度 1 **2.11°**。
+
+### 2. 评分与评测/寻优标准的加强
+
+- **新目标视角**：`SpatialLabGoal` 新增 `centerLock`（`title = "中心结像稳定"`，UI 第 4 段「中心结像稳定」分段按钮，截图确认 4 段完整显示无截断）。搜索 `中心结像稳定` 或 `中心稳定` 会路由到「探针与评测 → 体检与对比」的目标视角选择器。
+- **指标字段**（`SpatialMetricVector` 新增 7 个字段，全部有 Codable 默认值兼容旧 JSON）：`centerOffsetDeg`、`centerSignedOffsetDeg`、`staticWorldLockRmsDeg`、`headDriftRmsDeg`、`headDriftP95Deg`、`centerWidthNarrowDb`（Side/Mid 相对参考窄化损失 dB）与 `sideMidVsRefDb`（有符号 Side/Mid 差）。全部在 `measureFullBinaural` 中用真实双耳渲染计算并写入 `notes`（含测量口径说明）。
+- **计分公式**：
+  - `imaging`（结像定位）加入 `- centerOffsetDeg*5 - staticWorldLockRmsDeg*4`（原 `centerIldAbsDb` 权重调为 2）；
+  - `stability`（空间稳定）加入温和动态漂移与宽度项 `- headDriftRmsDeg*0.45 - headDriftP95Deg*0.2 - staticWorldLockRmsDeg*3 - centerWidthNarrowDb*2.5`（刻意不把未开追踪的固定头位预设打成极低分——固定正前聆听本身是合理模式；`.centerLock` 目标权重给到 `imaging 0.34 + stability 0.34`，让中心锁定好的方案在专项目标下大幅领先）；
+  - `externalization` 加入宽度窄化保护 `- centerWidthNarrowDb*2`（防止靠牺牲侧向宽度去换窄中置）。
+  - 原有 3 个目标的 `stability` 权重也适度上调（如 `balanced` 0.08→0.13），让现有评价标准整体加强对中心与头动稳定的考量。
+- **UI 展示**：「体检与对比 → 并排指标对比」新增「中心结像与头动稳定类（ILD 曲线实测）」7 行指标（含方向箭头与最优高亮），详情卡「结像定位 / 空间稳定」副标题同步更新。所有新增指标在 `--spatial-lab-binaural` 门禁中检查有限性与非负性。
+- **统筹寻优**：新增 `next.centerAllocation` 连续基因（`0.15–0.85`，仅 `usesIndependentCenter` 时激活，与 `inspect` 严格一致）与 `.centerLock` 专用候选模板族（LCR 比例甜区扫描 + 侧向环境发送补偿 + 干房/轻房间 + 快响应头追滤波组合）。所有离线寻优仍强制 HRTF HQ。
+
+### 3. 两个新内置预设：选参纪律与真实参数
+
+- **选参纪律**：只用曲库 **Dev 人声池 12 首**（覆盖流行人声、摇滚/乐队、民谣/唱作人、R&B/说唱人声、电子人声、爵士/古典等 6 个曲风层各 2 首）+ 合成随机探针搜索 **>350 组候选**（含 1680 组追踪滤波参数纯数学初筛）。参数写入 `frozen_presets.json` 冻结后，才在**完全不重叠的 12 首留出曲 `V-H01…V-H12`** 上一次性运行验证，未按留出结果回头改参。搜索期间曾发现并修正辅助自研 `.quad` 渲染脚本的 `routed` 传参写法（改用原生 `SpatialRenderer.schedule` 调度真实 `SpatialChannels`），按**完全相同的冻结参数**重算辅助指标，参数本身未做任何改动。
+- **共同配置**：自适应布局 `adaptive`、协方差 v1（`spatial-stack-v1`）、四声道环境床 `.quad`、开启纯 DSP 相干中置 L/C/R（`next.lcrEnabled = true`）、`HRTF HQ` 后端、关闭升频（`upsampling = false`，避免把 SRC 频响差异混入中心结像评估）、纯线性电平（`peakProtection/normalization/outputLimiter = false`）、默认开启摄像头头动追踪（`visionCamera`，`manualYawEnabled = false`）。
+
+| 参数 | `CTR-1` · `CTR-1 · 人声钉心`（干房低染色取向） | `CTR-2` · `CTR-2 · 稳心宽场`（宽度/外化补偿取向） |
+| --- | --- | --- |
+| L/C/R 比例 `next.lcrAmount`（centerAllocation） | **0.22** | **0.26** |
+| 环境发送 `next.midSend` / `next.sideSend` | `0.08` / `0.35` | `0.15` / `1.00` |
+| 前方张角 `sideAzimuthDeg` / 半径 `speakerRadiusMeters` | `30°` / `1.8 m` | `28°` / `1.5 m` |
+| 房间 | **关**（`adaptiveRoom = false`，干房） | **轻 Apple Reverb 开**（`smallRoom`，`sideReverbBlend = 0.12`、`lateLevelDb = -26`、晚混响开） |
+| 头动追踪 | 开，`sensitivity = 0.99`、`smoothing = 0.85`、`oneEuroMinCutoff = 7.0`、`oneEuroBeta = 0.10`、`predictionMS = 35` | 开，`sensitivity = 0.98`、其余滤波参数与 CTR-1 相同（`beta = 0.12`） |
+
+### 4. 验证结果：人声偏了几度、转头时漂不漂
+
+**A. 产品双耳体检（`SpatialBinauralLab.evaluate`，`goal: .centerLock`，真实 HRTF HQ 双耳渲染，全部 `safetyGatePassed = true`）**：
+
+| 候选 | `.centerLock` / `.ext` / `.fidelity` 总分 | 静态偏角 (°) | 头位世界锁定 RMS (°) | 动态转头漂移 RMS / P95 (°) | 宽度窄化 dB（Side/Mid vs 参考） | 频谱误差 / 梳状 (dB) | 晚场 IACC / wrap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **CTR-1** | **73.26** / 65.57 / 75.46 | **0.189°** | 2.52° | 4.70° / 8.26° | 1.00 dB | **0.775 / 1.253** | 0.836 / 0.100 |
+| **CTR-2** | **75.96** / 72.66 / 73.84 | **0.128°** | **1.81°** | **4.59°** / 8.78° | **0.46 dB** | 1.206 / **0.892** | **0.431 / 0.255** |
+| pair（CTR-1 同底座关 LCR） | 69.74 / 63.03 / 73.59 | 0.384° | 3.50° | 4.51° / 8.73° | 1.66 dB | 0.839 / 1.310 | 0.850 / 0.095 |
+| pair（CTR-2 同底座关 LCR） | 70.06 / 68.81 / 71.38 | 0.416° | 3.64° | 5.17° / 9.73° | 1.37 dB | 1.194 / 0.946 | 0.448 / 0.226 |
+| 内置 FID-2（追踪关对照） | 52.66 / 55.06 / 63.61 | 0.318° | 3.32° | **21.81° / 40.46°** | 2.03 dB | 0.954 / 1.594 | 0.858 / 0.085 |
+| 内置 EXT-1（sens=2 对照） | 48.88 / 60.80 / 62.52 | 0.584° | 6.55° | **20.83° / 44.54°** | 1.04 dB | 1.164 / 0.943 | 0.440 / 0.304 |
+
+**B. 多探针压力测试（10 个探针，含 5 个 S/M = −12/−6/−2 dB 与换种子合成探针 + 5 个真实人声带 M 混去相关侧向的留出探针）**：
+
+- **干净对称合成探针静态偏角均值**：CTR-1 **0.209°**、CTR-2 **0.174°**（同底座 pair 为 0.317° / 0.309°，LCR 降低约 **34–44%**）；全 10 探针均值约 1.03–1.07°，因为其中包含人为加入 ±4 dB 左右不对称侧向拉力的极端探针（这种物理能量失衡下 pair 同样偏约 1°、单点最大约 3.7–4.1°）。
+- **12 首留出原曲全频静态（`yaw=0`）**：CTR-1 平均 ILD 偏角 **0.659°**（最大 1.75°）、CTR-2 **0.650°**（最大 1.81°），同底座 pair 为 0.60° / 0.57°——即**在这些本身居中人声录音上，静态人声本来就基本在 1° 以内**，L/C/R 的真正价值是头位变化时的世界锁定和耳机空间化处理后的稳定性。
+- **头位世界锁定（原曲复杂混合场）**：5 静态头位下 LCR 与 pair 的 ILD 锁定 RMS 接近（±15° 约 7.7°、±30° 约 15.6–15.9°）；在默认/干净人声探针与产品体检探针上 LCR 锁定优势显著（如上表 2.52° / 1.81° vs pair 3.50° / 3.64°）。多声源+环境混合场中 ITD 互相关口径误差大且非线性，已作为参考列在 `ctr_report.md` 口径中。
+- **动态转头漂移（`CenterLockProbe` 合成轨迹，10 探针均值）**：CTR-1 在 **30 / 60 / 100 Hz** 传感器速率下分别为 **8.05 / 7.95 / 7.90° RMS**（P95 ~17.0°），CTR-2 为 **8.79 / 8.69 / 8.62° RMS**——跨帧率非常稳定；而不开追踪时两者均为 **22.0° RMS**（P95 ~41°）。纯追踪链跟随角误差在 60/100 Hz 仅 **0.40–0.41° / 0.32–0.36° RMS**（30 Hz 约 1.1°），说明残余声像漂移主要来自幻像多声源 ILD 合成非线性与侧向能量波动，而不是追踪器延迟。
+
+**C. 宽度窄化怎么弥补（实测机制与数据）**：
+
+- **发现**：L/C/R 本身不必然让宽度变窄——不开 LCR 的同底座 pair 在体检里反而比参考窄 1.37–1.66 dB（P/A 抽离环境后前方 pair 自身的中侧比损失）。如果 LCR 配低 `sideSend`，中置聚焦更强会显得窄（早期候选测到宽度窄化 2.8–3.2 dB）。
+- **有效补偿手段**：
+  1. **`.quad` 四声道环境床 + 高 `sideSend` / 低 `midSend`**（CTR-2 `sideSend=1.0, midSend=0.15`）：把分离出的侧向能量送进四声道环境床，直接抬升输出 S/M、降低音乐 IACC。Holdout 12 首原曲实测 CTR-2 输出 S/M 比同底座 pair **宽 +0.99 dB**（-11.43 vs -12.42 dB）、IACC **低 0.028**（0.847 vs 0.875），宽声场对比池 `W-01…W-08` 同向（S/M +0.48 dB、IACC −0.024）。CTR-1（`sideSend=0.35` 干房）原曲 S/M 也比 pair **+0.80 dB**。
+  2. **轻 Apple `smallRoom` 晚混响**（CTR-2）：主要大幅降低**晚场双耳相关性**（`lateIacc` 从 0.836 降到 **0.431**）并提升环绕包裹比例（`wrapAround` 0.10 → **0.255**）与外部化总分（65.57 → **72.66**），同时**早场直达像 IACC 保持 ~0.966**（中心直达像不被糊掉）；代价是晚场带来更高整体耳谱变化（体检 `spectrumErrorDb` 1.206 vs 干房 CTR-1 的 0.775 dB）。想要低染色选 CTR-1，想要最宽包围选 CTR-2。
+- **其它边界**：工况 B 检验显示两个预设**不会把明确偏在 ±6°/±12° 的声源强行吸附回 0°**（输出仍在 ±6°/±13° 附近）。完整方法与双口径数据见本机 `ctr_report.md` 汇总（已收录关键表于本节与 `Resources/Presets/README.md`）。
+
+---
+
+## 滤波阻带深度、DAC 后级滤波与时域振铃调查（Build 95 增补，纯测量未改滤波预设）
+
+> 问题来源：用户问“为什么升频的几个滤波阻带衰减调得这么深？Jacket 最终输出给 DAC，芯片内依旧有滤波，Jacket 需要压这么低吗？会不会劣化时域性能？”
+> 先澄清来源：4 个预设的 `filter` 字段在本轮 Build 94/95 **没有被改动**——`EXT-1`/`EXT-2` 为 `Halfband 2×`（`passbandEdgeHz = 19 kHz`、`stopbandAttenuationDb = 140`、`passbandRippleDb = 0.01`），`FID-1`/`FID-2` 为 `Kaiser Windowed-Sinc`（`passbandEdgeHz = 18 kHz`、`stopbandAttenuationDb = 150`、`passbandRippleDb = 0.01`）；`FilterDesignSpec` 代码默认就是 `150 dB`（`FilterDesign.swift:77,85,103`），Halfband 的 `140 dB` 来自早期预设规格沿用。
+
+### 1. DAC 内部滤波能不能替代 Jacket 的抗镜像低通？（信号流物理）
+
+1. **2× 升采样不会把镜像混叠回可听带**：升采样只是频谱周期延拓（谱在 `f + k·fs_in` 重复），不产生降采样式的折叠混叠。离可听带最近的镜像位于输入奈奎斯特附近的镜像侧 `fs_in − f`（例如 48 kHz→96 kHz 时，20 kHz 信号的镜像在 **28 kHz**；44.1 kHz→88.2 kHz 时，20 kHz 信号的镜像在 **24.1 kHz**，22.05 kHz 以下任何内容的镜像都 ≥ **22.05 kHz**）。因此 Jacket 的抗镜像滤波**不需要像降采样抗混叠滤波那样紧贴着 20 kHz 做陡降**。
+2. **但 DAC 芯片的数字插值滤波器滤不掉落在它输入奈奎斯特以下的镜像**：当 DAC 输入收到 88.2 kHz / 96 kHz（2× 率）PCM 时，它内部数字插值滤波器保护的是它自己的输入奈奎斯特（44.1 / 48 kHz）及以上的阻带。像 44.1 kHz→88.2 kHz 落在 **25–44 kHz** 之间的半带过渡带镜像，对跑在 88.2 kHz 的 DAC 来说处于其输入通带内，DAC 数字滤波器不会帮你滤掉它们。**真正需要清掉 24–45 kHz 超声能量的正是 Jacket 这一级抗镜像低通**，原因不是防止人耳直接听见超声，而是防止超声能量进入 DAC 模拟输出级/耳放后发生非线性互调（把高频差频折回 1–20 kHz 可听带）。
+3. **但需要“那么深”（140–150 dB）吗？不需要。** 三个原因：
+   - **余量远超物理噪声底**：预设播放链路在 Jacket SRC 后还有 HRTF HQ 空间渲染（内置预设均走 HRTF HQ）。上一轮升频实验已实测 2× HRTF HQ 对超声镜像本身有巨大二次压低（例如 EXT-1 21 kHz 的 27 kHz 镜像从 SRC 输出 −90.05 dBFS 降到双耳输出 **−181.3 dBFS**，22 kHz 的 26 kHz 镜像从 −51.57 dBFS 降到 **−131.8 dBFS**，额外衰减 80–164 dB）。到达 DAC 输入的镜像早已在 −130 ~ −180 dBFS，比 24-bit DAC 噪声底低几个数量级。
+   - **纯 SRC（无空间）下镜像绝对电平也很低**：音乐信号在 18–20 kHz 的能量通常比满幅低 20–40 dB，即使滤波器实测阻带抑制为 **105–120 dB**，实际送到 DAC 的镜像分量也在 **−125 ~ −145 dBFS** 量级，已经低于常规 DAC 可用模拟动态范围/噪声底（典型 DNR 120–130 dB(A)）。140/150 dB 规格比物理需要多出约 20–40 dB 的纸面余量。
+
+### 2. Jacket 代码里阻带深度如何改变时域与延迟（公式与实测）
+
+在 `FilterDesign.solve` / `solveHalfband`（`FilterDesign.swift:270-290,564-585`）中，Kaiser 窗形状参数 `beta` 和初始抽头数 `taps = ceil((A − 8)/(2.285·Δω)) + 1` 都**直接随阻带衰减 `A`（dB）增长**；`verifiedKernel` / `verifiedHalfbandKernel` 在实测响应不满足 `meets(spec)` 时还会把抽头数继续放大（Kaiser 每轮约 ×1.12，Halfband 每轮 ×1.3）。因此：
+
+- **阻带目标拉高通常会拉长滤波器冲激响应和群延迟（lookahead）**，并让主瓣外的振铃能量在更多样本跨度上分布。反直觉但实测成立的是：**提高阻带目标后，“±0.5 ms 主瓣外的振铃能量比”有时反而变差（更高）**——原因是更长的核/更大的窗指数把能量摊进更宽的旁瓣裙，远端底噪是低了，但近处几百微秒尺度的尾巴反而更重。
+- 下面是用 Jacket 产品 `FilterDesign.verifiedKernel` + `PolyphaseResampler.renderFloat64`（与 `SpatialOptimizer` 相同的 ±0.5 ms 主瓣能量比公式）在真实 48→96 kHz 和 44.1→88.2 kHz 下的实测（只读探针运行，未改仓库文件）：
+
+**Halfband（`EXT` 核，通带边 19 kHz，对称阻带边 48k 下 29 kHz / 44.1k 下 25.1 kHz）**
+
+| 源率→目标率 | 阻带目标 `A` | 实测 `taps/phase` | 群延迟 (ms) | 实测阻带抑制 (dB) | 0.1–18/19k 通带平坦 | 20 kHz 增益 | 主瓣(±0.5ms)外前/后振铃能量比 (dB) | ±1 ms 外能量占比 |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 48→96k | 80 dB | 65 | 0.667 | 92.9 dB | 0.000 dB | 0.000 dB | **−62.6 dB** | < −150 dB（接近零） |
+| 48→96k | 110 dB | 65 | 0.667 | 121.0 dB | 0.000 dB | 0.000 dB | **−73.7 dB** | < −150 dB |
+| 48→96k | **140 dB（EXT 当前）** | **65** | **0.667** | **148.5 dB** | 0.000 dB | 0.000 dB | **−84.4 dB** | < −150 dB |
+| 44.1→88.2k | 100 dB | 65 | 0.726 | 107.3 dB | 0.000 dB | 0.000 dB | −62.9 dB | < −150 dB |
+| 44.1→88.2k | **120 dB** | **65** | **0.726** | **127.2 dB** | 0.000 dB | 0.000 dB | **−68.9 dB** | < −150 dB |
+| 44.1→88.2k | **140 dB（EXT 当前）** | **91** | **1.020** | 147.7 dB | 0.000 dB | 0.000 dB | **−53.0 dB（比 120 dB 差 15.9 dB）** | **−146.7 dB（尾能变大）** |
+
+> 关键发现：**48 kHz 源**下半带 `A` 在 80–140 dB 之间全部保持 65 taps（长度和延迟完全不变），此时提高阻带只会压低旁瓣底噪、不会拉长冲激响应；**但在 44.1 kHz 源上**，`A=140` 使校验器把核从 65 撑大到 **91 taps**（群延迟 +41%，0.726→1.020 ms），同时 ±0.5 ms 外振铃能量比从 −68.9 dB **恶化到 −53.0 dB**（多了近 16 dB 的主瓣外振铃能量）。这说明 EXT 预设的 140 dB 半带规格**在 48k 源上无额外代价，在 44.1k 源上则确实劣化了时域振铃与延迟**。
+
+**Kaiser（`FID` 核类型，通带边 18 kHz，阻带边取输入奈奎斯特）**
+
+| 源率→目标率 | 滤波配置 | 实测 `taps/phase` | 群延迟 (ms) | 实测阻带抑制 (dB) | 19 kHz 增益 | 20 kHz 增益 | 21 kHz 增益 | 主瓣(±0.5ms)外振铃能量比 (dB) | ±1 ms 外能量占比 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 48→96k | Kaiser 18k A=110 | 69 | 0.708 | 118.5 dB | −0.02 dB | −0.89 dB | −6.02 dB | **−67.8 dB** | < −150 dB |
+| 48→96k | **Kaiser 18k A=150（FID 当前）** | **87** | **0.896** | 155.9 dB | −0.01 dB | −0.73 dB | −6.02 dB | **−61.2 dB（比 110 dB 差 6.6 dB）** | < −150 dB |
+| 44.1→88.2k | Kaiser 18k A=80 | 69 | 0.771 | 87.9 dB | −0.36 dB | −5.74 dB | −26.1 dB | −53.3 dB | < −150 dB |
+| 44.1→88.2k | Kaiser 18k A=110 | 85 | 0.953 | 117.0 dB | −0.30 dB | −5.73 dB | −27.5 dB | −50.7 dB | < −150 dB |
+| 44.1→88.2k | **Kaiser 18k A=150（FID 当前）** | **115** | **1.293** | 156.2 dB | −0.15 dB | **−5.68 dB** | **−33.0 dB** | **−45.4 dB（比 80 dB 差 7.9 dB）** | **−91.0 dB** |
+| 44.1→88.2k | Kaiser 19k A=110 | 111 | 1.247 | 117.1 dB | 0.00 dB | −1.07 dB | −17.1 dB | −43.0 dB | −79.8 dB |
+
+> 注：群延迟按线性相位核公式 `(taps−1)/2 / fs_in` 计算（与 `verifiedKernel` 返回核一致）。注意 Kaiser 在 `18k` 通带边下 20–21 kHz 的高频滚降很大（44.1k 下 20 kHz 恒为 **−5.7 dB** 左右，21 kHz 达 −26 ~ −33 dB，与 `A` 几乎无关）：**这是因为通带边设在 18 kHz、过渡带太窄，跟阻带压到 150 dB 是两回事**。而 FID-1 / FID-2 预设本身 `upsampling = false`（默认不开启升频），所以这个 Kaiser 18k/150dB 核在预设原样应用时并不运行，只在用户手动打开升频时才生效。
+
+### 3. 对时域性能的最终结论与建议
+
+- **时域劣化的真正来源不是“阻带深”这个标签本身，而是“为了深阻带把过渡带做窄/把核拉长”**：线性相位 FIR 的振铃时长与过渡带宽 `Δf` 成反比，振铃包络衰减由窗函数决定。在本仓库的求解器里，把阻带从 110–120 dB 推到 140–150 dB 恰好触发了抽头数增长（Halfband 44.1k 65→91 taps，Kaiser 48k 69→87、44.1k 69→115 taps），实测主瓣外近场振铃能量比反而上升 **6–16 dB**、群延迟增加 **0.1–0.5 ms**。
+- **140/150 dB 的额外阻带在声学上没有可闻收益**（超过 DAC 物理噪声底和 HRTF 后级滤波数十到上百分贝）。
+- **若用户希望改善（本轮仅给结论与建议，未擅改预设滤波规格）**：
+  - Halfband（EXT 升频路线）：`stopbandAttenuationDb` 降到 **115–120 dB** 是明显甜点位——在 48k 和 44.1k 都保持 **65 taps / 0.67–0.73 ms 延迟**，实测阻带仍有 **121–127 dB**，44.1k 下 ±0.5 ms 外振铃从 −53.0 dB 改善到 **−68.9 dB**，且通带在 21 kHz 内依然 0.00 dB 平坦。
+  - Kaiser（FID 手动开升频时）：阻带 `A` 设 **100–110 dB** 比 150 dB 抽头更少、近场振铃更低；如果介意 20–21 kHz 的高频滚降，应把 `passbandEdgeHz` 从 18 kHz 提到 **19–19.5 kHz**（同时过渡带变窄会增加抽头与振铃，需在通带平直与振铃之间折中——例如 `19 kHz / 110 dB` 在 48k 下 20 kHz 仅 −0.12 dB、21 kHz −2.42 dB、75 taps、振铃 −63.2 dB）。
+  - 若对**前振铃（瞬态前的预回声）**特别敏感，Jacket 已有的 `Minimum Phase`（最小相位）Kaiser 选项在实测中把 ±0.5 ms 前振铃直接降到接近零（−300 dB 量级数值底，预回声基本消除），代价是群延迟随频率不再恒定（非线性相位）且后振铃能量略升（±0.5 ms 后振铃 −23~−31 dB）。追求绝对瞬态干净的用户可在「升频与滤波」中对比线性相位与最小相位试听。
+  - `FID-1`/`FID-2` 默认 `upsampling = false`，日常不升频时上述 FIR 时域特性完全不参与信号链。
+
+---
 
 ## 1. 交付概览
 
 | 项目 | Build 94 实际状态 |
 | --- | --- |
-| 版本号 | `CFBundleShortVersionString = 0.18.1`，`CFBundleVersion = 94`（`0.18.1 (94)`）；部署目标保持 macOS 14.2，构建 SDK 27.3 |
+| 版本号 | 当前最新 `0.18.1 (95)`（`CFBundleShortVersionString = 0.18.1`，`CFBundleVersion = 95`；Build 94 为 `94`）；部署目标保持 macOS 14.2，构建 SDK 27.3 |
 | 分支与发布边界 | 分支 `kimi`；只在本地构建 DMG 并推 `kimi`，**不发 GitHub Release、不推 `main`、不打 tag** |
-| 内置精选预设 | 仍为 4 个：`EXT-1`、`EXT-2`、`FID-1`、`FID-2`；`Resources/Presets/` 与 DMG 内 8 份 JSON 的 `next.backend` 全部为 `"HRTF HQ"`（预设存储键 `backend`） |
+| 内置精选预设 | 当前 Build 95 共 **6 个**（原 `EXT-1`/`EXT-2`/`FID-1`/`FID-2` 加新增 `CTR-1`/`CTR-2`）；`Resources/Presets/` 与 DMG 内 12 份 JSON 的 `next.backend` 全部为 `"HRTF HQ"`（预设存储键 `backend`） |
 | PHASE 定位 | **用户可手动切换的实时实验后端**，仅本地实时播放（虚拟双音箱 `directStereo`、自适应 `adaptive`）输出到系统默认输出设备；不作为任何预设默认值 |
 | 参数目录 | 从 Build 93 的 80 键变为 **81 键**（新增唯一键 `next.backend`，`stage: .binauralRender`，`tier: .simple`），与 `SpatialSettingsView.parameterControl` 的 **81 个 case** 严格一一对应（Python 核对双向差集为空、无重复；所有 `desc("...")` 与字面 `lNReasons["..."]` 键均在目录内） |
 | 升频默认顺序 | **保持现状方案 A**：先 SRC 到目标采样率，再进 `SpatialPreprocessor` 做 P/A 与空间映射；本轮未改产品默认管线 |
