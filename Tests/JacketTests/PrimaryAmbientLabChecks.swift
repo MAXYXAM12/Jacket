@@ -152,11 +152,11 @@ func checkPrimaryAmbientLab() throws {
     var s = SpatialSettings(); s.enabled = true; s.layout = .adaptive
     var modified = s; modified.primaryAmbientAlgorithm = .classic
     try expect(modified.requiresPreparation(comparedTo:s), "切换分解算法应重新准备")
-    var classicControls = modified; classicControls.primaryBassProtection = 0
+    var classicControls = modified; classicControls.sideAzimuthDeg = 42
     try expect(!classicControls.requiresPreparation(comparedTo:modified), "原版不应受增强参数影响")
     var bypass = s; bypass.adaptiveAmbientBlend = 0
     var changedBypass = bypass; changedBypass.primaryAmbientAlgorithm = .classic
-    changedBypass.primaryTransientProtection = 0
+    changedBypass.primaryStatisticalShrinkage = 0.2
     try expect(!changedBypass.requiresPreparation(comparedTo:bypass), "零分解时无需重新处理")
     let encoded = try JSONEncoder().encode(s)
     let decoded = try JSONDecoder().decode(SpatialSettings.self,from:encoded)

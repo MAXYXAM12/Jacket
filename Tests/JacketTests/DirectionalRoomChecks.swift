@@ -12,17 +12,17 @@ func checkDirectionalRoom() throws {
     for k in 1...5 {
         let s=try settings(k)
         let cfg=SpatialPrepConfig(settings:s)
-        try expect(s.usesCalibratedRoom && !cfg.roomEnabled && cfg.separateTail == (k != 1),"no duplicate reverb")
+        try expect(s.usesCalibratedRoom && cfg.separateTail == (k != 1),"no duplicate reverb")
         let left=SpatialScene.reflections(s,side:0), right=SpatialScene.reflections(s,side:1)
         let center=SpatialScene.reflections(s,side:2)
-        try expect(left.count == (k == 3 || k == 4 ? 8 : 6),"path count")
+        try expect(left.count == 6,"six first-order path count")
         try expect(center[0].relativeDelaySeconds==center[1].relativeDelaySeconds,"centre timing")
         for i in left.indices {
             let a=left[i], b=right[i<2 || i>=6 ? i^1 : i]
             try expect(abs(a.gain-b.gain)<1e-10 && abs(a.direction.x+b.direction.x)<1e-10,"mirror gain")
             try expect(a.highShelfDB<0 && a.relativeDelaySeconds>0 && a.gain>0 && a.gain<1,"path bounds")
             let delta=abs(a.relativeDelaySeconds-b.relativeDelaySeconds)
-            try expect(delta <= (k==4 ? 0.000741 : 1e-10),"timing limit")
+            try expect(delta < 1e-10,"mirror timing symmetry")
         }
         let stats=try require(DirectionalRoom.reference(s,side:0),"impulse")
         let ratio=try require(stats.drrDB,"DRR")
@@ -66,7 +66,7 @@ func checkDirectionalRoom() throws {
         }
         try expect(energy>0 && energy.isFinite,"late impulse")
     }
-    s.next.backend = .phase
-    try expect(!s.usesRays && !SpatialPrepConfig(settings:s).separateTail,"PHASE isolation")
+    s.layout = .msThree
+    try expect(s.effectiveRoomEngine == .apple && !s.usesCalibratedRoom && !SpatialPrepConfig(settings:s).separateTail,"M/S calibrated fallback to Apple")
     print("PASS  directional room, 4 rates, independent ER/tail, six controlled presets")
 }

@@ -152,7 +152,7 @@ private func gatePresetAndJSONCompatibility() throws {
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         presetFiles += files.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
-    try expect(presetFiles.count >= 40, "expected bundled preset corpus not found at \(root.path) (found \(presetFiles.count))")
+    try expect(presetFiles.count >= 20, "expected bundled preset corpus not found at \(root.path) (found \(presetFiles.count))")
 
     var rng = GateRNG(state: 99_154)
     for file in presetFiles {
@@ -160,7 +160,7 @@ private func gatePresetAndJSONCompatibility() throws {
         var edited = original
         // Mix S1 edits with unrelated fields that a user might touch in one draft session.
         edited.spatial.setEffectiveAmbientMidSend(rng.unit())
-        edited.spatial.next.ambient = .multiband
+        edited.spatial.next.ambient = .diffuse
         edited.spatial.next.diffusionAmount = rng.unit() * 0.8
         edited.spatial.setEffectiveAmbientSideSend(rng.unit())
         edited.spatial.primaryImagePreservation = 0.2 + rng.unit() * 0.7
@@ -190,8 +190,8 @@ private func gatePresetAndJSONCompatibility() throws {
 }
 
 private func gateConfigurationMatrix() throws {
-    let layouts: [SpatialLayout] = [.adaptive, .directStereo, .msThree, .ambienceBed, .crossfeed]
-    let backends: [SpatialBackend] = [.hrtfHQ, .automatic, .phase]
+    let layouts: [SpatialLayout] = [.adaptive, .directStereo, .msThree, .crossfeed]
+    let backends: [SpatialBackend] = [.hrtfHQ]
     let algorithms: [PrimaryAmbientAlgorithm] = [.covarianceModel, .enhanced, .classic]
     var count = 0
 
@@ -210,24 +210,21 @@ private func gateConfigurationMatrix() throws {
                         switch variant {
                         case 0: break
                         case 1:
-                            s.next.diffusionAmount = 0; s.next.covarianceStrength = 0.8
-                            s.next.directionalSendCovarianceEnabled = true
+                            s.next.ambient = .diffuse; s.experiments.parametricScene = true; s.next.diffusionAmount = 0.6
                         case 2:
-                            s.next.diffusionAmount = 0.7; s.next.covarianceStrength = 0.8
-                            s.next.directionalSendCovarianceEnabled = true
+                            s.next.confidenceProtectionEnabled = true; s.primaryStatisticalShrinkage = 0.25
                         case 3:
-                            s.primaryImagePreservation = 1; s.directionalFocus = 0.9
-                            s.next.covarianceStrength = 0.9
+                            s.primaryImagePreservation = 1; s.primaryStatisticalShrinkage = 0.5
                         case 4:
-                            s.next.independentCenter = false; s.next.nmfEnabled = false
+                            s.next.independentCenter = false
                             s.chooseFront(.center)
                         case 5:
-                            s.chooseFront(.five)
+                            s.chooseFront(.center); s.next.centerAllocation = 0.8
                         case 6:
                             s.chooseFront(.center); s.next.centerAllocation = 0
                         case 7:
                             s.next.room = .calibrated; s.sideReverbBlend = 0
-                            s.next.lateEnabled = true; s.next.jointRoomBudget = true
+                            s.next.lateEnabled = true
                             s.next.fdnEnabled = variant % 4 == 3
                         case 8:
                             s.next.room = .apple; s.sideReverbBlend = 0; s.next.lateEnabled = true
@@ -262,8 +259,8 @@ private func sScheduleCheck(_ s: SpatialSettings, peak: Bool, norm: Bool) throws
     try expect(plan.canAppend == expectedAppend,
                "PlaybackPlan.canAppend disagrees with progressiveBlockReason/start")
     if plan.canAppend {
-        try expect(plan.spatial != nil && (plan.streaming || SpatialPrepConfig(settings: s).refine),
-                   "canAppend enabled without refinement or streaming")
+        try expect(plan.spatial != nil && plan.streaming,
+                   "canAppend enabled without streaming")
     }
 }
 
@@ -272,18 +269,8 @@ private func checkOneCombination(_ input: SpatialSettings, label: String) throws
     let cfg = SpatialPrepConfig(settings: s)
     try expect(cfg.bassMonoHz < cfg.sideMidCrossoverHz && cfg.sideMidCrossoverHz < cfg.hfSoftenFcHz,
                "\(label): SpatialPrepConfig crossovers not ascending")
-    try expect(!(cfg.covarianceStrength > 0 && cfg.directionalSendCovariance > 0),
-               "\(label): covariance active in both residual and send stages")
-    if s.primaryImagePreservation >= 1 {
-        try expect(cfg.covarianceStrength == 0 && cfg.directionalSendCovariance == 0 &&
-                   SpatialPrepConfig(settings: s).effectiveFocus == 0,
-                   "\(label): image preservation=1 left directional processing active")
-    }
-    if !s.hasModel {
-        try expect(cfg.refinement == .off, "\(label): refinement active without covariance model")
-    }
     try expect(!cfg.fdnEnabled || cfg.separateTail, "\(label): FDN active without separate tail")
-    for value in [cfg.midSend, cfg.sideSend, cfg.covarianceStrength, cfg.directionalSendCovariance, cfg.effectiveFocus] {
+    for value in [cfg.midSend, cfg.sideSend, cfg.primaryStatisticalShrinkage] {
         try expect(value.isFinite, "\(label): non-finite effective parameter")
     }
     if !s.hasArtificialRoomWetSignal && s.effectiveRoomEnabled {
@@ -293,7 +280,7 @@ private func checkOneCombination(_ input: SpatialSettings, label: String) throws
         try expect(s.ambientAzimuths.isEmpty || s.layout == .adaptive, "\(label): ambient azimuth outside adaptive")
     }
     // Actual ambient geometry constant and UI helper share one source of truth.
-    if s.hasPA && (s.effectiveAmbient == .diffuse || (s.effectiveAmbient == .multiband && s.next.diffusionAmount > 0)) {
+    if s.hasPA && s.effectiveAmbient == .diffuse {
         try expect(s.ambientAzimuths.count == 4 &&
                    s.ambientAzimuths[2] == -SpatialSettings.secondaryAmbientPointAzimuthDeg &&
                    s.ambientAzimuths[3] == SpatialSettings.secondaryAmbientPointAzimuthDeg,
@@ -316,13 +303,13 @@ private func checkOneCombination(_ input: SpatialSettings, label: String) throws
         try expect(!z.usesIndependentCenter && SpatialPrepConfig(settings: z).centerAllocation == 0,
                    "\(label): zero center allocation still active")
         z.chooseFront(.center)
-        try expect(z.next.centerAllocation == 0.5 && z.next.nmfEnabled && z.usesIndependentCenter,
-                   "\(label): reselecting center did not recover 0.5 allocation")
+        try expect(abs(z.next.centerAllocation - 0.35) < 1e-12 && z.usesIndependentCenter,
+                   "\(label): reselecting center did not recover 0.35 allocation")
     }
 }
 
 private func variantIsCenterCandidate(_ s: SpatialSettings) -> Bool {
-    s.layout == .adaptive && s.hasModel && !s.usesPhase
+    s.layout == .adaptive && s.hasModel
 }
 
 private func makeSyntheticSpatialFile(rate: Double, seconds: Double) throws -> URL {
@@ -424,18 +411,17 @@ private func gatePreparedPCMEquivalence() throws {
     templates.append(basic)
 
     var cov = basic
-    cov.next.ambient = .multiband; cov.next.diffusionAmount = 0.65
-    cov.next.covarianceStrength = 0.5; cov.next.directionalSendCovarianceEnabled = true
-    cov.next.covarianceStrength = 0.4
+    cov.next.ambient = .diffuse; cov.next.diffusionAmount = 0.65
+    cov.experiments.parametricScene = true
     templates.append(cov)
 
     var center = cov
     center.chooseFront(.center); center.next.centerAllocation = 0.4
     templates.append(center)
 
-    var five = basic
-    five.chooseFront(.five)
-    templates.append(five)
+    var shrinkB = basic
+    shrinkB.primaryStatisticalShrinkage = 0.25
+    templates.append(shrinkB)
 
     for (index, template) in templates.enumerated() {
         let m0 = template.effectiveAmbientMidSend
@@ -472,8 +458,8 @@ private func gatePreparedPCMEquivalence() throws {
         var streamA = template; streamA.streamingAnalysis = true
         var streamB = viaSetters; streamB.streamingAnalysis = true
         let ends1 = PrefixEnds(), ends2 = PrefixEnds()
-        let w1 = PreparationWork(expectsMusic: false, prefix: { _, end in ends1.append(end) })
-        let w2 = PreparationWork(expectsMusic: false, prefix: { _, end in ends2.append(end) })
+        let w1 = PreparationWork(prefix: { _, end in ends1.append(end) })
+        let w2 = PreparationWork(prefix: { _, end in ends2.append(end) })
         let sa = try AudioPipeline.prepare(url: url, targetSampleRate: 48_000, peakProtection: false,
                                            ceilingDb: -1, spatial: SpatialPrepConfig(settings: streamA), work: w1)
         let sb = try AudioPipeline.prepare(url: url, targetSampleRate: 48_000, peakProtection: false,
@@ -500,35 +486,25 @@ private func gatePreparedPCMEquivalence() throws {
 }
 
 private func gateRoomStageInvariants() throws {
-    // Calibrated room: LateField uses send=1 and lateGain; sideReverbBlend only gates early mirrors.
     var a = SpatialSettings.modeDefaults(.directStereo)
     a.enabled = true; a.next.backend = .hrtfHQ; a.next.room = .calibrated
     a.roomEnabledAcrossLayouts = true; a.next.lateEnabled = true
-    a.next.jointRoomBudget = false
     a.sideReverbBlend = 0
     var b = a; b.sideReverbBlend = 0.85
     let ca = SpatialPrepConfig(settings: a), cb = SpatialPrepConfig(settings: b)
     try expect(ca.separateTail && cb.separateTail && ca.lateLevelDb == cb.lateLevelDb &&
                a.hasArtificialRoomWetSignal && b.hasArtificialRoomWetSignal &&
                a.roomLabel == "仅晚场", "calibrated late level coupled to early send contrary to DSP")
-
-    // With joint budget enabled and wet power above -9 dB, early send enters the
-    // shared trim cap and therefore moves the effective late level (late + trim).
-    var j = a; j.next.jointRoomBudget = true; j.earlyLevelDb = 12; j.lateLevelDb = 0
-    j.sideReverbBlend = 1.0
-    var j2 = j; j2.sideReverbBlend = 0.01
-    let trimHot = DirectionalRoom.wetTrimDB(j), trimCold = DirectionalRoom.wetTrimDB(j2)
-    try expect(trimHot < 0 && trimCold > trimHot &&
-               SpatialPrepConfig(settings: j).lateLevelDb == j.lateLevelDb + trimHot &&
-               SpatialPrepConfig(settings: j2).lateLevelDb == j2.lateLevelDb + trimCold &&
-               SpatialPrepConfig(settings: j).lateLevelDb != SpatialPrepConfig(settings: j2).lateLevelDb,
-               "joint budget cap above -9 dB should link ER send and effective late level")
+    try expect(DirectionalRoom.earlySend(a) == 0 && DirectionalRoom.earlySend(b) > 0 &&
+               DirectionalRoom.earlySend(b).isFinite, "calibrated early send follows sideReverbBlend independently")
+    var off = a; off.next.lateEnabled = false
+    _ = off
 }
 
 private func gateUINestedComposition() throws {
     var rng = GateRNG(state: 0xF00D65)
     let routeCases: [(AmbientRoute, Double, Int)] = [
-        (.points, 0, 2), (.diffuse, 0, 4), (.multiband, 0, 2), (.multiband, 0.6, 4)
+        (.points, 0, 2), (.diffuse, 0, 4), (.diffuse, 0.6, 4), (.quad, 0, 0)
     ]
     for (route, diffusion, expectedPoints) in routeCases {
         for _ in 0..<40 {
@@ -569,7 +545,7 @@ private func gateUINestedComposition() throws {
     try expect(!g.hasPA && g.change(from: beforeOff) == .audio,
                "explicit global send strength zero did not take P/A bypass preparation path")
 
-    // Center slider at 0 vs NMF off have distinct recovery paths matching stageSection.
+    // Center slider at 0 vs independentCenter off have distinct recovery paths.
     var c = SpatialSettings.adaptiveReference
     c.enabled = true; c.layout = .adaptive; c.next.backend = .hrtfHQ
     c.primaryAmbientAlgorithm = .covarianceModel
@@ -581,12 +557,12 @@ private func gateUINestedComposition() throws {
     c.next.centerAllocation = 0.25
     try expect(c.usesIndependentCenter && abs(c.next.centerAllocation - 0.25) < 1e-12,
                "slider raise from zero failed to reactivate independent center")
-    c.next.nmfEnabled = false
+    c.next.independentCenter = false
     c.next.centerAllocation = 0.3
-    try expect(!c.usesIndependentCenter, "independent center active without NMF")
+    try expect(!c.usesIndependentCenter, "independent center active after toggle off")
     c.chooseFront(.center)
-    try expect(c.usesIndependentCenter && c.next.nmfEnabled && abs(c.next.centerAllocation - 0.3) < 1e-12,
-               "chooseFront center recovery did not re-enable NMF")
+    try expect(c.usesIndependentCenter && c.next.independentCenter && abs(c.next.centerAllocation - 0.3) < 1e-12,
+               "chooseFront center recovery did not restore independent center")
 
     // SpatialQuickControl edits and scoped restores never clobber S1 effective sends.
     var q = g
@@ -649,9 +625,9 @@ private func gateModelVersionAndGovernance() throws {
     base.enabled = true; base.layout = .adaptive; base.next.backend = .hrtfHQ
     base.primaryAmbientAlgorithm = .covarianceModel
     base.adaptiveAmbientBlend = 0.6
-    base.modelVersion = SpatialModelVersion.posteriorWiener
-    try expect(base.effectiveModelVersion == SpatialModelVersion.posteriorWiener &&
-               SpatialPrepConfig(settings: base).modelVersion == SpatialModelVersion.posteriorWiener &&
+    base.modelVersion = SpatialModelVersion.priorAPES
+    try expect(base.effectiveModelVersion == SpatialModelVersion.priorAPES &&
+               SpatialPrepConfig(settings: base).modelVersion == SpatialModelVersion.priorAPES &&
                base.change(from: SpatialSettings.adaptiveReference) == .audio,
                "posterior v2 did not enter effective prep config / audio change")
     var classicV2 = base; classicV2.primaryAmbientAlgorithm = .classic
@@ -659,8 +635,6 @@ private func gateModelVersionAndGovernance() throws {
     try expect(classicV2.effectiveModelVersion == SpatialModelVersion.legacy &&
                SpatialPrepConfig(settings: classicV2) == SpatialPrepConfig(settings: legacyClassic),
                "posterior v2 config leaked into classic algorithm")
-    var phaseV2 = base; phaseV2.next.backend = .phase
-    try expect(phaseV2.effectiveModelVersion == SpatialModelVersion.legacy, "posterior v2 active under PHASE")
     var unknownV = base; unknownV.modelVersion = "bogus-version"
     unknownV.normalize()
     try expect(unknownV.modelVersion == SpatialModelVersion.legacy, "unknown modelVersion not normalized")
@@ -675,33 +649,10 @@ private func gateModelVersionAndGovernance() throws {
                "renderer softYawLimit should be live, not offline prep config")
     var soft = legacyBase; soft.experiments.softYawLimit = true
     try expect(soft.change(from: legacyBase) == .live, "softYawLimit change not classified live")
-    // Cross-window B(f) prior smoothing belongs to decomposition and works even
-    // when NMF/WPE refine is off; it only turns off for non-model or bypassed P/A.
-    var priorOnly = legacyBase; priorOnly.experiments.refineContinuity = true
-    try expect(SpatialPrepConfig(settings: priorOnly) != SpatialPrepConfig(settings: legacyBase) &&
-               priorOnly.change(from: legacyBase) == .audio,
-               "refineContinuity prior smoothing should invalidate audio prep on model")
-    var nonModelBase = legacyBase; nonModelBase.primaryAmbientAlgorithm = .enhanced
-    var nonModelExp = nonModelBase; nonModelExp.experiments.refineContinuity = true
-    try expect(SpatialPrepConfig(settings: nonModelExp) == SpatialPrepConfig(settings: nonModelBase),
-               "refineContinuity should canonicalize off for non-covariance algorithm")
-    var blendLow = priorOnly; blendLow.experiments.crossWindowPriorBlend = 0.2
-    try expect(SpatialPrepConfig(settings: blendLow) != SpatialPrepConfig(settings: priorOnly) &&
-               !cfgChanged { $0.experiments.crossWindowPriorBlend = 0.1 },
-               "crossWindowPriorBlend canonicalization wrong")
     var nonAdaptive = SpatialSettings.modeDefaults(.msThree)
     var nonAdaptiveExp = nonAdaptive; nonAdaptiveExp.experiments.parametricScene = true
     try expect(SpatialPrepConfig(settings: nonAdaptiveExp) == SpatialPrepConfig(settings: nonAdaptive),
                "parametricScene leaked into non-adaptive prep config")
-    var noMusic = legacyBase; noMusic.next.understand = false
-    var noMusicExp = noMusic; noMusicExp.experiments.nonBlockingMusicPrior = true
-    try expect(SpatialPrepConfig(settings: noMusicExp) == SpatialPrepConfig(settings: noMusic),
-               "nonBlockingMusicPrior active while understand is off")
-    var withMusic = legacyBase; withMusic.next.understand = true
-    var withMusicExp = withMusic; withMusicExp.experiments.nonBlockingMusicPrior = true
-    try expect(SpatialPrepConfig(settings: withMusicExp) != SpatialPrepConfig(settings: withMusic),
-               "nonBlockingMusicPrior ignored when understand is on")
-
     // Soft yaw limiter properties: identity below knee, monotonic, bounded, odd symmetric.
     let limit = 60.0
     try expect(SpatialSettings.softLimitedYaw(0, limit: limit) == 0 &&
@@ -722,7 +673,7 @@ private func gateModelVersionAndGovernance() throws {
     risky.peakProtection = false
     var riskySpatial = risky.spatial
     riskySpatial.outputLimiter = false
-    riskySpatial.modelVersion = SpatialModelVersion.posteriorWiener
+    riskySpatial.modelVersion = preset.spatial.modelVersion == SpatialModelVersion.paramWiener ? SpatialModelVersion.legacy : SpatialModelVersion.paramWiener
     risky.spatial = riskySpatial
     var protectedCurrent = riskySpatial
     protectedCurrent.outputLimiter = true

@@ -65,37 +65,21 @@ private func testAnalysis14(_ rate:Double) throws {
         r[i]=center+0.07*noise()+Float(0.09*sin(t*214))
         if i%2301==0 { l[i]+=0.3 }
     }
-    func process(_ x:[Float],_ y:[Float],_ multi:Bool,_ target:Double,_ parallel:Bool=false) throws ->([Float],[Float],Double) {
-        guard let m=ModelPrimaryAmbientProcessor(sampleRate:rate,stabilizeCenter:true,multiResolution:multi,covarianceStrength:target) else { throw CheckError(message:"FFT") }
+    func process(_ x:[Float],_ y:[Float],_ protect:Bool,_ shrink:Double,_ parallel:Bool=false) throws ->([Float],[Float],Double) {
+        guard let m=ModelPrimaryAmbientProcessor(sampleRate:rate,transientProtection:0.65,bassProtection:0.6,ambientLearning:0.9,imagePreservation:0.35,statisticalShrinkage:shrink,stabilizeCenter:true,confidenceProtection:protect) else { throw CheckError(message:"FFT") }
         var p=[Float](repeating:0,count:n),q=p,a=p,b=p
         let t=ProcessInfo.processInfo.systemUptime
         try expect(m.process(left:x,right:y,primaryLeft:&p,primaryRight:&q,ambientLeft:&a,ambientRight:&b,frameCount:n,parallel:parallel),"window analysis")
         let elapsed=ProcessInfo.processInfo.systemUptime-t
-        for i in 0..<n {
-            try expect(abs(x[i]-p[i]-a[i])<1e-6 && abs(y[i]-q[i]-b[i])<1e-6,"P+A reconstruction")
-        }
+        for i in 0..<n { try expect(abs(x[i]-p[i]-a[i])<1e-6 && abs(y[i]-q[i]-b[i])<1e-6,"P+A reconstruction") }
         return (p,q,elapsed)
     }
-    let base=try process(l,r,false,0), long=try process(l,r,true,0)
-    let both=try process(l,r,true,0.7), mirror=try process(r,l,true,0.7)
-    var err:Float=0,delta:Float=0,cov:Float=0
-    for i in 0..<n {
-        err=max(err,abs(both.0[i]-mirror.1[i]),abs(both.1[i]-mirror.0[i]))
-        delta=max(delta,abs(base.0[i]-long.0[i]))
-        cov=max(cov,abs(both.0[i]-long.0[i]))
-    }
-    try expect(err<1e-5 && delta>1e-5 && cov>1e-6,"symmetry or inactive analysis \(err), \(delta), \(cov)")
-    if rate==48000 {
-        let parallel=try process(l,r,true,0.7,true)
-        try expect(parallel.0==both.0 && parallel.1==both.1,"lane boundaries")
-        let mono=try process(l,l,true,0.8)
-        let hard=try process(l,[Float](repeating:0,count:n),true,0.8)
-        let anti=try process(l,l.map { -$0 },true,0.8)
-        for i in 0..<n {
-            try expect(abs(mono.0[i]-mono.1[i])<1e-6 && abs(hard.1[i])<1e-6 && abs(anti.0[i]+anti.1[i])<1e-6,"mono, hard, inverted")
-        }
-    }
-    print(String(format:"PASS  %.0f Hz single %.1f ms, multiscale %.1f ms, combined %.1f ms / %.2f s; mirror %.3g, changes %.3g / %.3g", rate,base.2*1000,long.2*1000,both.2*1000,Double(n)/rate,err,delta,cov))
+    let base=try process(l,r,false,0.6), alt=try process(l,r,true,0.2)
+    let mirror=try process(r,l,true,0.2)
+    var err:Float=0
+    for i in 0..<n { err=max(err,abs(alt.0[i]-mirror.1[i]),abs(alt.1[i]-mirror.0[i])) }
+    try expect(err<1e-5,"L/R mirror symmetry")
+    print(String(format:"PASS  %.0f Hz pure P/A closure & mirror symmetry err=%.3g", rate, err))
 }
 
 private func testFDN14(_ rate:Double,_ settings:SpatialSettings) throws {
@@ -147,13 +131,11 @@ func checkSpatial14() throws {
         let p=try ListeningPreset.imported(Data(contentsOf:file),existing:[])
         let back=try ListeningPreset.imported(p.exported(),existing:[])
         let s=p.spatial
-        try expect(s==back.spatial && s.next.multiResolution == [1,3,5,6,7].contains(i),"preset migration")
-        try expect((s.next.covarianceStrength>0)==[2,3,5,6,7].contains(i) && s.next.fdnEnabled==(i>=4) && (s.next.predictionMS>0)==(i==7),"preset matrix")
+        try expect(s==back.spatial, "preset migration round trip")
+        try expect(s.next.fdnEnabled==(i>=4) && (s.next.predictionMS>0)==(i==7),"surviving preset flags")
         presets.append(s)
     }
     try expect(presets[7].change(from:presets[6]) == .live,"prediction does not reload")
-    var phase=presets[5]; phase.next.backend = .phase
-    try expect(!SpatialPrepConfig(settings:phase).fdnEnabled,"PHASE fallback")
     for rate in [44100.0,48000,88200,96000] {
         try testAnalysis14(rate)
         try testFDN14(rate,presets[5])
@@ -209,7 +191,7 @@ func benchmarkSpatial14() throws {
             var s=p.spatial; s.streamingAnalysis=rolling
             let start=ProcessInfo.processInfo.systemUptime
             var first:Double?
-            let work=PreparationWork(expectsMusic:false,prefix:{ _,_ in
+            let work=PreparationWork(prefix:{ _,_ in
                 if first==nil { first=ProcessInfo.processInfo.systemUptime-start }
             })
             let result=try AudioPipeline.prepare(url:source,targetSampleRate:96000,peakProtection:false,

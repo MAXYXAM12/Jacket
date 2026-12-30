@@ -215,7 +215,6 @@ struct SpatialProbeView: View {
                     Text("测量后端").font(.system(size: 12.5)).frame(width: 76, alignment: .leading)
                     Picker("测量后端", selection: $session.backend) {
                         Text("HRTF HQ").tag(SpatialBackend.hrtfHQ)
-                        Text("Apple Auto").tag(SpatialBackend.automatic)
                     }
                     .labelsHidden().pickerStyle(.menu).frame(width: 200, alignment: .leading)
                     Spacer()
@@ -471,7 +470,6 @@ struct SpatialProbeView: View {
         if grid.failedRenders > 0 { return "标定存在 \(grid.failedRenders) 次失败渲染，为保护听感已停用写入" }
         if session.running { return "正在测量中，请等待完成或取消后写入" }
         if !settings.enabled { return "当前空间草稿的总开关关闭：请先开启空间音频" }
-        if settings.usesPhase { return "PHASE 不支持按此标定写入：请在空间调校把后端改为 HRTF HQ 或 Apple Auto" }
         if settings.effectiveBackend.rawValue != grid.backendRaw { return "草稿渲染后端与标定后端不一致：请在空间调校切换渲染后端（或按当前后端重新标定）" }
         if ![SpatialLayout.directStereo, .adaptive].contains(settings.layout) { return "标定参数写入仅适用于「虚拟双音箱」或「自适应空间增强」布局" }
         return nil
@@ -498,11 +496,6 @@ struct SpatialProbeView: View {
                             LabeledContent(row.scheme + " ±\(Int(row.baseAngleDeg))°",
                                            value: String(format: "平均 %.1f° · 最大 %.1f° · %d/%d",
                                                          row.meanAbsAzimuthErrorDeg, row.maxAbsAzimuthErrorDeg, row.matchedTargets, row.totalTargets))
-                                .font(.caption)
-                        }
-                        if let p = grid.frontPannerComparison {
-                            Text(String(format: "五方向 · 原分配 / 参数化 · 等效偏差 %.1f° / %.1f° · 梳状残差 %.2f / %.2f dB",
-                                        p.legacyMeanAbsErrorDeg, p.parametricMeanAbsErrorDeg, p.legacyMeanCombDb, p.parametricMeanCombDb))
                                 .font(.caption)
                         }
                     }

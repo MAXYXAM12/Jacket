@@ -116,14 +116,6 @@ public enum SpatialOptimizer {
                      isActive: { s, f in s.hasModel && s.primaryImagePreservation < 1 && f["primaryImagePreservation"] == nil },
                      get: { $0.primaryImagePreservation },
                      set: { s, v in normSet(s) { $0.primaryImagePreservation = v } }),
-            GeneSpec(key: "primaryTransientProtection", lo: 0.4, hi: 0.95, step: 0.15,
-                     isActive: { s, f in s.hasPA && s.primaryAmbientAlgorithm != .classic && f["primaryTransientProtection"] == nil },
-                     get: { $0.primaryTransientProtection },
-                     set: { s, v in normSet(s) { $0.primaryTransientProtection = v } }),
-            GeneSpec(key: "primaryBassProtection", lo: 0.3, hi: 0.92, step: 0.15,
-                     isActive: { s, f in s.hasPA && s.primaryAmbientAlgorithm != .classic && f["primaryBassProtection"] == nil },
-                     get: { $0.primaryBassProtection },
-                     set: { s, v in normSet(s) { $0.primaryBassProtection = v } }),
             GeneSpec(key: "primaryStatisticalShrinkage", lo: 0.2, hi: 0.9, step: 0.2,
                      isActive: { s, f in s.hasModel && f["primaryStatisticalShrinkage"] == nil },
                      get: { $0.primaryStatisticalShrinkage },
@@ -137,7 +129,7 @@ public enum SpatialOptimizer {
                      get: { $0.sideAzimuthDeg },
                      set: { s, v in normSet(s) { $0.sideAzimuthDeg = v; $0.layoutAzimuths.set(v, for: s.layout) } }),
             GeneSpec(key: "next.ambientAngle", lo: 98, hi: 148, step: 8,
-                     isActive: { s, f in s.hasPA && s.effectiveAmbient != .bed && s.effectiveAmbient != .quad && f["next.ambientAngle"] == nil },
+                     isActive: { s, f in s.hasPA && s.effectiveAmbient != .quad && f["next.ambientAngle"] == nil },
                      get: { $0.next.ambientAngle },
                      set: { s, v in normSet(s) { $0.next.ambientAngle = v } }),
             GeneSpec(key: "speakerRadiusMeters", lo: 1.0, hi: 3.2, step: 0.4,
@@ -149,40 +141,29 @@ public enum SpatialOptimizer {
                      get: { $0.distanceRolloffFactor },
                      set: { s, v in normSet(s) { $0.distanceRolloffFactor = v } }),
             GeneSpec(key: "next.diffusionAmount", lo: 0.25, hi: 0.95, step: 0.2,
-                     isActive: { s, f in s.hasPA && s.effectiveAmbient == .multiband && f["next.diffusionAmount"] == nil },
+                     isActive: { s, f in s.hasPA && s.canUseParametricScene && s.experiments.parametricScene && f["next.diffusionAmount"] == nil },
                      get: { $0.next.diffusionAmount },
                      set: { s, v in normSet(s) { $0.next.diffusionAmount = v } }),
-            GeneSpec(key: "next.covarianceStrength", lo: 0.1, hi: 0.8, step: 0.2,
-                     isActive: { s, f in s.hasModel && s.primaryImagePreservation < 1 && f["next.covarianceStrength"] == nil },
-                     get: { $0.next.covarianceStrength },
-                     set: { s, v in normSet(s) { $0.next.covarianceStrength = v } }),
             GeneSpec(key: "sideReverbBlend", lo: 0.12, hi: 0.65, step: 0.1,
                      isActive: { s, f in s.effectiveRoomEnabled && f["sideReverbBlend"] == nil },
                      get: { $0.sideReverbBlend },
                      set: { s, v in normSet(s) { $0.sideReverbBlend = v } }),
             GeneSpec(key: "earlyLevelDb", lo: -30, hi: -10, step: 4,
-                     isActive: { s, f in s.effectiveRoomEnabled && f["earlyLevelDb"] == nil },
+                     isActive: { s, f in s.usesCalibratedRoom && f["earlyLevelDb"] == nil },
                      get: { $0.earlyLevelDb },
                      set: { s, v in normSet(s) { $0.earlyLevelDb = v } }),
             GeneSpec(key: "lateLevelDb", lo: -36, hi: -14, step: 4,
-                     isActive: { s, f in s.effectiveRoomEnabled && f["lateLevelDb"] == nil },
+                     isActive: { s, f in s.effectiveRoomEnabled && s.next.lateEnabled && f["lateLevelDb"] == nil },
                      get: { $0.lateLevelDb },
                      set: { s, v in normSet(s) { $0.lateLevelDb = v } }),
             GeneSpec(key: "lateRt60Seconds", lo: 0.35, hi: 1.4, step: 0.25,
-                     isActive: { s, f in s.effectiveRoomEnabled && f["lateRt60Seconds"] == nil },
+                     isActive: { s, f in s.usesCalibratedRoom && s.next.lateEnabled && f["lateRt60Seconds"] == nil },
                      get: { $0.lateRt60Seconds },
                      set: { s, v in normSet(s) { $0.lateRt60Seconds = v } }),
             GeneSpec(key: "lateDampingHz", lo: 3000, hi: 9500, step: 1500,
-                     isActive: { s, f in s.effectiveRoomEnabled && f["lateDampingHz"] == nil },
+                     isActive: { s, f in s.usesCalibratedRoom && s.next.lateEnabled && f["lateDampingHz"] == nil },
                      get: { $0.lateDampingHz },
                      set: { s, v in normSet(s) { $0.lateDampingHz = v } }),
-            GeneSpec(key: "directionalFocus", lo: 0, hi: 0.6, step: 0.2,
-                     isActive: { s, f in
-                         let cfg = SpatialPrepConfig(settings: s)
-                         return s.hasModel && s.primaryImagePreservation < 1 && (s.effectiveModelVersion == SpatialModelVersion.legacy || cfg.refine) && f["directionalFocus"] == nil
-                     },
-                     get: { $0.directionalFocus },
-                     set: { s, v in normSet(s) { $0.directionalFocus = v } }),
             GeneSpec(key: "activeCrossfeedGain", lo: -20, hi: -7, step: 2.5,
                      isActive: { s, _ in s.enabled && s.layout.usesCrossfeed },
                      get: { $0.activeCrossfeedGain },
@@ -231,7 +212,7 @@ public enum SpatialOptimizer {
     static func structureSignature(_ s: SpatialSettings) -> String {
         let cfg = SpatialPrepConfig(settings: s)
         let room = s.effectiveRoomEnabled ? s.effectiveRoomEngine.rawValue : "dry"
-        return "\(s.layout.rawValue)|\(s.primaryAmbientAlgorithm.rawValue)|\(s.effectiveModelVersion)|\(s.effectiveAmbient.rawValue)|\(s.frontLayout.rawValue)|\(room)|\(cfg.refinement.rawValue)"
+        return "\(s.layout.rawValue)|\(s.primaryAmbientAlgorithm.rawValue)|\(s.effectiveModelVersion)|\(s.effectiveAmbient.rawValue)|\(s.frontLayout.rawValue)|\(room)|norefine"
     }
 
     static func geneVectorDistance(_ a: SpatialSettings, _ b: SpatialSettings) -> Double {
@@ -257,7 +238,7 @@ public enum SpatialOptimizer {
 
     static func passesHardStage1Gate(_ est: SpatialStage1Estimate, settings: SpatialSettings) -> Bool {
         let cfg = SpatialPrepConfig(settings: settings)
-        if cfg.covarianceStrength > 0 && cfg.directionalSendCovariance > 0 { return false }
+        
         if !est.scores.safetyGatePassed || est.metrics.nonfiniteSamples != 0 || est.metrics.paClosureMaxAbs >= 1e-4 { return false }
         if est.staticChecks.contains(where: { $0.severity == .error }) { return false }
         return true
@@ -265,7 +246,7 @@ public enum SpatialOptimizer {
 
     static func passesFullGate(_ c: SpatialEvaluatedCandidate, settings: SpatialSettings) -> Bool {
         let cfg = SpatialPrepConfig(settings: settings)
-        if cfg.covarianceStrength > 0 && cfg.directionalSendCovariance > 0 { return false }
+        
         return c.scores.safetyGatePassed && c.metrics.nonfiniteSamples == 0 && c.metrics.paClosureMaxAbs < 1e-4
     }
 
@@ -281,8 +262,7 @@ public enum SpatialOptimizer {
         s.trackingEnabled = false
         s.manualYawEnabled = false
         s.manualYawDeg = 0
-        s.next.backend = backend == .phase ? .hrtfHQ : backend
-        s.next.understand = false
+        s.next.backend = backend
         s.streamingAnalysis = false
         s.outputLimiter = false
         s.normalize()
@@ -297,7 +277,7 @@ public enum SpatialOptimizer {
         } else {
             layouts = allowedSelectable.isEmpty ? [SpatialLayout.adaptive] : allowedSelectable
         }
-        let be: SpatialBackend = request.backend == .phase ? .hrtfHQ : request.backend
+        let be: SpatialBackend = request.backend
         let isFast = request.budget == .fast
         let isDeep = request.budget == .deep
 
@@ -306,13 +286,8 @@ public enum SpatialOptimizer {
             var t = s
             t.normalize()
             let cfg = SpatialPrepConfig(settings: t)
-            guard !(cfg.covarianceStrength > 0 && cfg.directionalSendCovariance > 0) else { return }
             let lint = SpatialPresetLinter.check(t, peakProtection: true)
             guard !lint.contains(where: { $0.severity == .error }) else { return }
-            if t.layout == .adaptive && request.includeRefinement == false {
-                t.next.refinement = .off
-                t.normalize()
-            }
             templates.append((label, t))
         }
 
@@ -339,40 +314,37 @@ public enum SpatialOptimizer {
             case .externalization:
                 roomModes = [
                     ("干房P/A", { s in s.roomEnabledAcrossLayouts = false }),
-                    ("Jacket房", { s in
-                        s.roomEnabledAcrossLayouts = true; s.next.room = .jacket; s.erPreset = .mediumRoom
-                        s.lateRt60Seconds = 0.8; s.lateDampingHz = 6000; s.sideReverbBlend = 0.3
-                        s.lateLevelDb = -22; s.earlyLevelDb = -20; s.next.lateEnabled = true
+                    ("轻Apple房", { s in
+                        s.roomEnabledAcrossLayouts = true; s.next.room = .apple; s.erPreset = .smallRoom
+                        s.sideReverbBlend = 0.12; s.lateLevelDb = -24; s.next.lateEnabled = true
                     }),
-                    ("镜像晚场", { s in
+                    ("分频FDN房", { s in
                         s.roomEnabledAcrossLayouts = true; s.next.room = .calibrated; s.erPreset = .mediumRoom
-                        s.next.jointRoomBudget = true
+                        s.sideReverbBlend = 0.2; s.lateLevelDb = -24; s.next.lateEnabled = true; s.next.fdnEnabled = true
                     }),
                     ("Apple房", { s in
-                        s.roomEnabledAcrossLayouts = true; s.next.room = .apple; s.erPreset = .smallRoom
+                        s.roomEnabledAcrossLayouts = true; s.next.room = .apple; s.erPreset = .mediumRoom
                         s.sideReverbBlend = 0.22; s.lateLevelDb = -24; s.next.lateEnabled = true
                     }),
                 ]
             case .fidelity:
                 roomModes = [
                     ("干房P/A", { s in s.roomEnabledAcrossLayouts = false }),
-                    ("Jacket微房", { s in
-                        s.roomEnabledAcrossLayouts = true; s.next.room = .jacket; s.erPreset = .smallRoom
-                        s.lateRt60Seconds = 0.55; s.lateDampingHz = 7000; s.sideReverbBlend = 0.18
-                        s.lateLevelDb = -28; s.earlyLevelDb = -24; s.next.lateEnabled = true
+                    ("轻Apple微房", { s in
+                        s.roomEnabledAcrossLayouts = true; s.next.room = .apple; s.erPreset = .smallRoom
+                        s.sideReverbBlend = 0.12; s.lateLevelDb = -28; s.next.lateEnabled = true
                     }),
                 ]
             case .balanced:
                 roomModes = [
                     ("干房P/A", { s in s.roomEnabledAcrossLayouts = false }),
-                    ("Jacket房", { s in
-                        s.roomEnabledAcrossLayouts = true; s.next.room = .jacket; s.erPreset = .mediumRoom
-                        s.lateRt60Seconds = 0.8; s.lateDampingHz = 6000; s.sideReverbBlend = 0.28
-                        s.lateLevelDb = -23; s.earlyLevelDb = -20; s.next.lateEnabled = true
+                    ("轻Apple房", { s in
+                        s.roomEnabledAcrossLayouts = true; s.next.room = .apple; s.erPreset = .smallRoom
+                        s.sideReverbBlend = 0.12; s.lateLevelDb = -24; s.next.lateEnabled = true
                     }),
-                    ("镜像晚场", { s in
+                    ("分频FDN房", { s in
                         s.roomEnabledAcrossLayouts = true; s.next.room = .calibrated; s.erPreset = .mediumRoom
-                        s.next.jointRoomBudget = true
+                        s.sideReverbBlend = 0.2; s.lateLevelDb = -24; s.next.lateEnabled = true; s.next.fdnEnabled = true
                     }),
                     ("Apple房", { s in
                         s.roomEnabledAcrossLayouts = true; s.next.room = .apple; s.erPreset = .mediumRoom
@@ -396,8 +368,7 @@ public enum SpatialOptimizer {
             for (mLabel, mBase) in models {
                 for route in routes {
                     for (rLabel, applyRoom) in roomModes {
-                        if route == .bed && rLabel == "镜像晚场" { continue }
-                        let angles: [Double] = route == .bed ? [baseAngle] : [baseAngle - 10, baseAngle + 4, baseAngle + 18]
+                                                let angles: [Double] = [baseAngle - 10, baseAngle + 4, baseAngle + 18]
                         for angle in angles {
                             for sv in sendVariants {
                                 var s = mBase
@@ -408,11 +379,9 @@ public enum SpatialOptimizer {
                                 s.setEffectiveAmbientSideSend(sv.side)
                                 s.setEffectiveAmbientMidSend(sv.mid)
                                 s.primaryImagePreservation = sv.ip
-                                s.next.directionalSendCovarianceEnabled = false
-                                s.next.covarianceStrength = 0
                                 applyRoom(&s)
                                 s.normalize()
-                                let angleTag = route == .bed ? "" : "·\(Int(angle))°"
+                                let angleTag = "·\(Int(angle))°"
                                 pairTemplates.append(("\(mLabel)·\(route.rawValue)·\(rLabel)\(angleTag)·\(sv.tag)", s))
                             }
                         }
@@ -426,45 +395,17 @@ public enum SpatialOptimizer {
             let cap = isFast ? 18 : (isDeep ? 56 : 36)
             for item in pool.prefix(cap) { add(item.label, item.settings) }
 
-            // Wide front (.five) variants (only with model P/A active; E6 front matrix bypassed on five directions).
-            for (mLabel, mBase) in models where mLabel != "稳健 Wiener" {
-                for route in [AmbientRoute.points, AmbientRoute.diffuse] {
+            // Coherent L/C/R variants on model P/A.
+            for (mLabel, mBase) in models {
+                for amt in [0.35, 0.6] {
                     var s = mBase
-                    s.next.ambient = route
-                    s.next.ambientAngle = 120
-                    s.setEffectiveAmbientSideSend(request.goal == .externalization ? 0.65 : 0.5)
-                    s.setEffectiveAmbientMidSend(0.32)
-                    s.primaryImagePreservation = 0.45
-                    s.experiments.parametricScene = (route == .diffuse)
-                    s.next.directionalSendCovarianceEnabled = false
-                    s.next.covarianceStrength = 0
-                    s.chooseFront(.five)
-                    add("\(mLabel)·五方向·\(route.rawValue)", s)
-                }
-            }
-
-            // Refinement candidates only when explicitly enabled.
-            // WPE 与 NMF+WPE 在真实曲库全链路实测中同时拉低 F 与 X，不再生成 WPE 模板；只保留 NMF 及 NMF+E3 跨窗连续候选
-            //（E3 在 NMF 上实测提升 F 并降低梳状）。
-            // 测试未对 includeRefinement 的模板数量下限或 LCR 存在性作硬性断言，且 LCR 在真实歌曲对照中未体现稳定收益，故不生成 LCR 模板。
-            if request.includeRefinement {
-                for (mLabel, mBase) in models where mLabel == "协方差 v1" || mLabel == "方向 APES" {
-                    for route in [AmbientRoute.points, AmbientRoute.diffuse] {
-                        var nmf = mBase
-                        nmf.next.ambient = route
-                        nmf.next.refinement = .nmf
-                        nmf.next.sustainProtectionEnabled = false
-                        nmf.experiments.parametricScene = (route == .diffuse)
-                        nmf.next.directionalSendCovarianceEnabled = false
-                        nmf.next.covarianceStrength = 0
-                        nmf.setEffectiveAmbientSideSend(0.6)
-                        nmf.setEffectiveAmbientMidSend(0.3)
-                        add("\(mLabel)·NMF·\(route.rawValue)", nmf)
-
-                        var nmfE3 = nmf
-                        nmfE3.experiments.refineContinuity = true
-                        add("\(mLabel)·NMF+跨窗连续·\(route.rawValue)", nmfE3)
-                    }
+                    s.next.ambient = .diffuse
+                    s.setEffectiveAmbientSideSend(request.goal == .externalization ? 0.55 : 0.4)
+                    s.setEffectiveAmbientMidSend(0.3)
+                    s.primaryImagePreservation = 0.5
+                    s.chooseFront(.center)
+                    s.next.centerAllocation = amt
+                    add("\(mLabel)·相干中置\(Int(amt*100))%", s)
                 }
             }
         }
@@ -478,15 +419,6 @@ public enum SpatialOptimizer {
                 }
             }
             for preset in [SpatialReverbPreset.smallRoom, SpatialReverbPreset.mediumRoom] {
-                var jk = baseClean(.directStereo, backend: be, angle: 30)
-                jk.roomEnabledAcrossLayouts = true
-                jk.next.room = .jacket
-                jk.erPreset = preset
-                jk.sideReverbBlend = 0.24
-                jk.lateLevelDb = -26
-                jk.earlyLevelDb = -20
-                jk.lateRt60Seconds = 0.7
-                add("虚拟双音箱 Jacket \(preset.rawValue)", jk)
                 var ap = baseClean(.directStereo, backend: be, angle: 30)
                 ap.roomEnabledAcrossLayouts = true
                 ap.next.room = .apple
@@ -533,18 +465,6 @@ public enum SpatialOptimizer {
             add("M/S 三路 + Apple 微混响", msRoom)
         }
 
-        if layouts.contains(.ambienceBed) {
-            var bedDry = baseClean(.ambienceBed, backend: be, angle: 30)
-            bedDry.roomEnabledAcrossLayouts = false
-            add("立体声环境床（干）", bedDry)
-            var bedJ = baseClean(.ambienceBed, backend: be, angle: 30)
-            bedJ.roomEnabledAcrossLayouts = true
-            bedJ.next.room = .jacket
-            bedJ.sideReverbBlend = 0.3
-            bedJ.lateLevelDb = -22
-            add("立体声环境床 + Jacket 房间", bedJ)
-        }
-
         // Deduplicate identical settings while preserving deterministic order.
         var seen: [SpatialSettings] = []
         var unique: [(label: String, settings: SpatialSettings)] = []
@@ -562,10 +482,10 @@ public enum SpatialOptimizer {
         progress: @escaping @Sendable (SpatialLabProgress) -> Void,
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) async throws -> SpatialOptimizationResult {
-        let be: SpatialBackend = request.backend == .phase ? .hrtfHQ : request.backend
+        let be: SpatialBackend = request.backend
         let defaultBatch: SpatialBatchEvaluator = { candidates, weights, goal, rate, backend, useBinaural, offset, cb in
             try await SpatialBinauralLab.evaluate(
-                candidates, weights: weights, goal: goal, sampleRate: rate, backend: be == .phase ? .hrtfHQ : backend,
+                candidates, weights: weights, goal: goal, sampleRate: rate, backend: backend,
                 useAppleBinaural: useBinaural, devSeedOffset: offset, isCancelled: { Task.isCancelled || isCancelled() },
                 perCandidate: { done, total, _ in cb(done, total) }
             )
@@ -582,7 +502,7 @@ public enum SpatialOptimizer {
         let started = ProcessInfo.processInfo.systemUptime
         let weights = request.weights.normalized()
         let goal = request.goal
-        let be: SpatialBackend = request.backend == .phase ? .hrtfHQ : request.backend
+        let be: SpatialBackend = request.backend
         let rate = request.sampleRate
         let useBinaural = request.allowAppleBinaural && AppleCapabilities.spatialMixer
         let osBuild = SpatialBasisProbe.currentOSBuild
@@ -1014,7 +934,7 @@ public enum SpatialOptimizer {
         let maxGenes = templates.map { continuousGeneCount(in: $0.settings) }.max() ?? 0
         let layoutDesc = templates.map { $0.settings.layout.title }.reduce(into: [String]()) { acc, t in if !acc.contains(t) { acc.append(t) } }.joined(separator: " / ")
         var methodNotes: [String] = [
-            "搜索空间：离散结构模板 \(templates.count) 个（布局：\(layoutDesc)；lockLayout=\(request.lockLayout)，includeRefinement=\(request.includeRefinement)），连续基因严格按 SpatialDspHierarchy.inspect 非活动项过滤后生成（各模板激活基因数 \(minGenes)–\(maxGenes) 个）；blend=0、ip=1、房间关闭、非分频扩散等死参数不进入扰动。发送量一律通过 setEffectiveAmbientSideSend / setEffectiveAmbientMidSend 修改有效发送。",
+            "搜索空间：离散结构模板 \(templates.count) 个（布局：\(layoutDesc)；lockLayout=\(request.lockLayout)），连续基因严格按 SpatialDspHierarchy.inspect 非活动项过滤后生成（各模板激活基因数 \(minGenes)–\(maxGenes) 个）；blend=0、ip=1、房间关闭、非分频扩散等死参数不进入扰动。发送量一律通过 setEffectiveAmbientSideSend / setEffectiveAmbientMidSend 修改有效发送。",
             "漏斗规模：Stage 1 评估 \(poolInputs.count) 个候选（其中硬门通过 \(passingIndices.count) 个，纯 CPU 耗时 \(String(format: "%.2f", stage1Elapsed)) s，P/A 分解按提取有效配置指纹缓存（Stage 1 短测试取 2 场景 × 1.0 s））；多样性去重后 Stage 2 短名单 \(shortlistIndices.count) 个（目标上限 \(shortlistTarget)）；Stage 2 总评测次数 \(stage2EvalCount)（其中坐标模式搜索邻域评估 \(coordDone) 次，最多 3 条独立链、步长逐级减半）。",
             useBinaural
                 ? "Stage 2、坐标精修、基准与留出集验证均使用真实 Apple Spatial Mixer 离线双耳渲染（后端 \(be.rawValue)）与 4 场景全量 P/A 真值指标，统一经 SpatialScoreCard.make 计分，避免代理/实测混排。"

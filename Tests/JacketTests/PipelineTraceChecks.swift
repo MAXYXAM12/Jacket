@@ -19,10 +19,13 @@ func checkPipelineTrace() throws {
                "actual FIR, three sound sources and effective crossovers")
     try expect(mt.observations.allSatisfy{$0.rate==96_000 && $0.nonfiniteSamples==0},"sample format and finite data")
     _ = try JSONEncoder().encode(mt)
-    var phase = s
-    phase.selectLayout(.directStereo); phase.next.backend = .phase
-    var av = phase; av.next.backend = .hrtfHQ
-    try expect(phase.change(from:av) == .audio && av.change(from:phase) == .audio,"renderer clock changes need preparation")
-    try expect(!phase.customBinauralBlockers.isEmpty,"PHASE blocks static HRIR")
-    print("PASS actual direct/SRC/M-S PCM trace, finite JSON, ordered crossovers, PHASE clock transition")
+    var changedLayout = s
+    changedLayout.selectLayout(.directStereo)
+    try expect(changedLayout.change(from:s) != .live, "layout change cannot be live-only")
+    var cleanHRIR = SpatialSettings()
+    cleanHRIR.enabled = true; cleanHRIR.selectLayout(.directStereo)
+    cleanHRIR.roomEnabledAcrossLayouts = false; cleanHRIR.trackingEnabled = false
+    cleanHRIR.manualYawEnabled = false; cleanHRIR.outputLimiter = false
+    try expect(cleanHRIR.customBinauralBlockers.isEmpty, "clean fixed-pose directStereo has no custom HRIR blockers")
+    print("PASS actual direct/SRC/M-S PCM trace, finite JSON, ordered crossovers, layout and HRIR gates")
 }

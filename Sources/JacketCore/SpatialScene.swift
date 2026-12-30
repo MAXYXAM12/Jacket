@@ -37,7 +37,6 @@ public enum SpatialScene {
         let input: AVAudioPCMBuffer
         let buffers: [AVAudioPCMBuffer]
         private var filters = [Diffuser]()
-        private var diffusion: AdaptiveDiffusion?
         private let parametricAmbient: Bool
         private let parametricCoherence: Double
         init?(_ input: AVAudioPCMBuffer, config: SpatialPrepConfig, diskBacked: Bool = false) {
@@ -53,21 +52,16 @@ public enum SpatialScene {
                 return b
             }
             switch route {
-            case .bed: buffers = []
             case .points:
                 guard let l = PCMWindow.view(input,channel:0), let r = PCMWindow.view(input,channel:1) else { return nil }
                 buffers = [l,r]
             case .quad:
                 guard let q = make(SpatialScene.quadFormat(rate)) else { return nil }
                 buffers = [q]
-            case .diffuse, .multiband:
+            case .diffuse:
                 let out = (0..<4).compactMap { _ in make(mono) }
                 guard out.count == 4 else { return nil }
                 buffers = out
-                if route == .multiband {
-                    diffusion=config.makeDiffusion(rate:rate)
-                    return
-                }
                 // Decorrelate the two angles, keeping each mirror pair identical.
                 // Previously both left allpasses used the shorter delay.
                 let delays: [Double] = config.parametricScene
@@ -91,15 +85,6 @@ public enum SpatialScene {
                     if i%32768 == 0 && cancelled() { return false }
                     y[0][i] = 0.5*x[0][i]; y[1][i] = 0.5*x[1][i]
                     y[2][i] = 0.8660254*x[0][i]; y[3][i] = 0.8660254*x[1][i]
-                }
-            }
-            if let diffusion {
-                let out=buffers.compactMap { $0.floatChannelData?[0] }
-                guard out.count==4 else { return false }
-                for i in span {
-                    if i%8192==0 && cancelled() { return false }
-                    let y=diffusion.process(x[0][i],x[1][i])
-                    out[0][i]=y[0]; out[1][i]=y[1]; out[2][i]=y[2]; out[3][i]=y[3]
                 }
             }
             if parametricAmbient, !filters.isEmpty, buffers.count == 4 {

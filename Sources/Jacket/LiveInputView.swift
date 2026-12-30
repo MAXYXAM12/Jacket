@@ -88,7 +88,7 @@ struct LiveInputView: View {
                     Text(session.gain>0 ? String(format:"%.1f dB",20*log10(Double(session.gain))) : "静音")
                         .monospacedDigit().frame(width:65,alignment:.trailing)
                 }
-                Text("使用已应用的空间音频设置。修改设置后返回本页重新启动。PHASE、整曲精修、乐器辅助、Jacket 自定义升频、整曲峰值余量与响度衰减不参与实时输入。")
+                Text("使用已应用的空间音频设置。修改设置后返回本页重新启动。独立中置、自定义 HRIR、Jacket 自定义 FIR 升频、整曲峰值余量与响度衰减不参与实时输入。")
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Label("实时处理",systemImage:"waveform.path") }
 

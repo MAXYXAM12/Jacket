@@ -7,10 +7,9 @@ func checkReview153() throws {
         s.normalize()
         return s
     }
-    let monitor = try decode(#"{"enabled":true,"layout":"stereoMonitor","roomPreference":true,"erEnabled":true,"next":{"adaptiveRoom":true}}"#)
-    try expect(monitor.layout == .directStereo && !monitor.roomEnabledAcrossLayouts &&
-        !monitor.effectiveRoomEnabled && !monitor.erEnabled && !monitor.next.adaptiveRoom,
-        "old monitor must remain dry, even with conflicting room preference")
+    let defaultRoom = SpatialSettings()
+    let restoredDefault = try decode(String(decoding: try JSONEncoder().encode(defaultRoom), as: UTF8.self))
+    try expect(restoredDefault.roomEnabledAcrossLayouts == defaultRoom.roomEnabledAcrossLayouts, "room preference round trip")
     for json in [
         #"{"sideHighGainDb":-8,"hfSoftenDb":-5}"#,
         #"{"sideHighGainDb":-8}"#,
@@ -21,12 +20,10 @@ func checkReview153() throws {
         let again = try JSONDecoder().decode(SpatialSettings.self,from:JSONEncoder().encode(s))
         try expect(again.sideHighGainDb == -8,"high gain migration is idempotent")
     }
-    try expect(try decode(#"{"hfSoftenEnabled":true,"hfSoftenDb":-3}"#).sideHighGainDb == -3,"legacy shelf migrates once")
-    try expect(try decode(#"{"hfSoftenEnabled":false,"hfSoftenDb":-3}"#).sideHighGainDb == 0,"disabled legacy shelf")
 
     var s = SpatialSettings.firstLaunchDefaults
     try expect(s.enabled && s.layout == .adaptive && !s.effectiveRoomEnabled,"first launch stays adaptive/dry")
-    for layout in [SpatialLayout.directStereo,.msThree,.ambienceBed,.adaptive,.crossfeed] {
+    for layout in [SpatialLayout.directStereo,.msThree,.adaptive,.crossfeed] {
         s.selectLayout(layout)
         s.roomEnabledAcrossLayouts = true
         let reset = s.restoringModeDefaults()
@@ -38,12 +35,11 @@ func checkReview153() throws {
         "disabled Apple Reverb must not report wet signal")
     s.next.lateEnabled = true
     try expect(s.hasRoomSend && s.hasArtificialRoomWetSignal && s.roomLabel == "Apple Reverb","Apple Reverb enabled")
-    s.next.room = .rays; s.next.lateEnabled = false
-    try expect(s.hasRoomSend && s.usesEarlyRoomStage && s.roomLabel == "仅镜像","mirror ER independent of Apple wet stage")
+    s.next.room = .calibrated; s.next.lateEnabled = false
+    try expect(s.hasRoomSend && s.usesEarlyRoomStage && !s.usesLateRoomStage && s.roomLabel == "仅早反射","calibrated mirror ER independent of late stage")
 
     // Preserve local isolation but portable presets contain full active parameters, no hidden overrides.
-    s.selectLayout(.crossfeed); s.activeCrossfeedGain = -20
-    s.selectLayout(.speakerNatural); s.activeCrossfeedGain = -6; s.activeCrossfeedDelay = 0.45
+    s.selectLayout(.crossfeed); s.activeCrossfeedGain = -6; s.activeCrossfeedDelay = 0.45
     s.roomEnabledAcrossLayouts = true
     let preset = ListeningPreset(name:"Review",spatial:s,upsampling:false,factor:2,converter:.jacket,
         filter:.standard,normalization:false,targetLUFS:-16,peakProtection:false,ceilingDB:-3)
@@ -52,9 +48,7 @@ func checkReview153() throws {
     let sp = try require(obj["spatial"] as? [String:Any],"portable spatial")
     try expect(sp["roomPreference"] == nil && sp["legacyNaturalCrossfeed"] == nil,"portable private overrides removed")
     let restored = try ListeningPreset.imported(data,existing:[]).spatial
-    try expect(restored.layout == .speakerNatural && restored.activeCrossfeedGain == -6 &&
-        restored.activeCrossfeedDelay == 0.45 && restored.roomEnabledAcrossLayouts,"portable active settings round trip")
-    s.selectLayout(.crossfeed)
-    try expect(s.activeCrossfeedGain == -20,"local legacy crossfeed remains isolated")
+    try expect(restored.layout == .crossfeed && restored.activeCrossfeedGain == -6 &&
+        restored.activeCrossfeedDelay == 0.45,"portable active settings round trip")
     print("PASS 0.15.3 partial migration, dry defaults, Apple wet stages and canonical portable preferences")
 }

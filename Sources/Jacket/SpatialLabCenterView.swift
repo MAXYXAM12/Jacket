@@ -181,7 +181,8 @@ enum SpatialLabFixtures {
         s1.selectPAModel(SpatialModelVersion.legacy)
         s1.next.backend = .hrtfHQ
         s1.sideAzimuthDeg = 32
-        s1.next.ambient = .multiband
+        s1.next.ambient = .diffuse
+        s1.experiments.parametricScene = true
         s1.next.ambientAngle = 118
         s1.adaptiveAmbientBlend = 0.68
         s1.setEffectiveAmbientMidSend(0.42)
@@ -195,18 +196,16 @@ enum SpatialLabFixtures {
         s2.sideAzimuthDeg = 28
         s2.adaptiveAmbientBlend = 0.26
         s2.primaryImagePreservation = 0.78
-        s2.stabilizeCenter = true
         s2.roomEnabledAcrossLayouts = false
         s2.normalize()
 
         var s3 = SpatialSettings.adaptiveReference
         s3.selectPAModel(SpatialModelVersion.paramWiener)
-        s3.next.ambient = .multiband
+        s3.next.ambient = .quad
         s3.next.ambientAngle = 126
         s3.next.diffusionAmount = 0.88
         s3.adaptiveAmbientBlend = 0.85
         s3.primaryImagePreservation = 0.35
-        s3.next.covarianceStrength = 0.25
         s3.normalize()
 
         var s4 = SpatialSettings.adaptiveReference
@@ -784,7 +783,6 @@ private struct LabCheckupView: View, Equatable {
                         Text("渲染后端").font(.system(size: 12.5))
                         Picker("渲染后端", selection: $backend) {
                             Text("HRTF HQ").tag(SpatialBackend.hrtfHQ)
-                            if backend == .automatic { Text("Apple Auto（与 HRTF HQ 等价）").tag(SpatialBackend.automatic) }
                         }
                         .labelsHidden().pickerStyle(.menu).frame(width: 130, alignment: .leading)
                     }
@@ -1395,7 +1393,7 @@ private struct LabOptimizeView: View, Equatable {
     @ViewState private var feedbackIsError = false
     @ViewState private var presetToApply: ListeningPreset? = nil
 
-    private let searchableLayouts: [SpatialLayout] = [.adaptive, .directStereo, .msThree, .crossfeed, .ambienceBed]
+    private let searchableLayouts: [SpatialLayout] = [.adaptive, .directStereo, .msThree, .crossfeed]
 
     private func shortLayoutTitle(_ layout: SpatialLayout) -> String {
         switch layout {
@@ -1403,8 +1401,6 @@ private struct LabOptimizeView: View, Equatable {
         case .directStereo: return "虚拟双音箱"
         case .msThree: return "M/S 三路"
         case .crossfeed: return "独立 Crossfeed"
-        case .ambienceBed: return "立体声环境床"
-        default: return layout.title
         }
     }
 
@@ -1576,7 +1572,6 @@ private struct LabOptimizeView: View, Equatable {
                         Text("后端").font(.system(size: 12.5))
                         Picker("后端", selection: $backend) {
                             Text("HRTF HQ").tag(SpatialBackend.hrtfHQ)
-                            if backend == .automatic { Text("Apple Auto（与 HRTF HQ 等价）").tag(SpatialBackend.automatic) }
                         }
                         .labelsHidden().pickerStyle(.menu).frame(width: 130, alignment: .leading)
                     }
@@ -1645,7 +1640,6 @@ private struct LabOptimizeView: View, Equatable {
                     }
                 }
 
-                LabeledSwitchRow(title: "允许探索 NMF 精修（实验）", caption: "开启后额外评估 NMF（含跨窗连续）实验候选（准备耗时明显增加）", isOn: $includeRefinement)
 
                 VStack(alignment: .leading, spacing: 4) {
                     LabeledSwitchRow(title: "同时优选升频与滤波规格（SRC）", isOn: Binding(
@@ -1702,7 +1696,7 @@ private struct LabOptimizeView: View, Equatable {
                     baseSettings: draftStore.draft,
                     baselineCandidates: baselines,
                     optimizeSrc: optimizeSrc,
-                    includeRefinement: includeRefinement,
+                    includeRefinement: false,
                     allowAppleBinaural: allowAppleBinaural
                 )
                 let job = SpatialLabJob(
@@ -2096,20 +2090,10 @@ private struct LabOptimizeView: View, Equatable {
         add("有效 Mid 发送", pct(base.effectiveAmbientMidSend), pct(cand.effectiveAmbientMidSend))
         add("有效 Side 发送", pct(base.effectiveAmbientSideSend), pct(cand.effectiveAmbientSideSend))
         add("声像保真", pct(base.primaryImagePreservation), pct(cand.primaryImagePreservation))
-        add("起音保护", pct(base.primaryTransientProtection), pct(cand.primaryTransientProtection))
-        add("低频保护", pct(base.primaryBassProtection), pct(cand.primaryBassProtection))
-        add("稳定中央声像", onoff(base.stabilizeCenter), onoff(cand.stabilizeCenter))
-        add("方向聚焦", pct(base.directionalFocus), pct(cand.directionalFocus))
-        add("残差精修模式", base.next.refinement.label, cand.next.refinement.label)
-        add("多分辨率分析", onoff(base.next.multiResolution), onoff(cand.next.multiResolution))
         add("主声置信保护", onoff(base.next.confidenceProtectionEnabled), onoff(cand.next.confidenceProtectionEnabled))
-        add("乐器活动引导", onoff(base.next.understand), onoff(cand.next.understand))
         add("环境形态", base.effectiveAmbient.rawValue, cand.effectiveAmbient.rawValue)
         add("侧后环境角", deg(base.next.ambientAngle), deg(cand.next.ambientAngle))
         add("扩散强度", pct(base.next.diffusionAmount), pct(cand.next.diffusionAmount))
-        add("目标协方差", pct(base.next.covarianceStrength), pct(cand.next.covarianceStrength))
-        add("分频发送去相关", onoff(base.next.directionalSendCovarianceEnabled), onoff(cand.next.directionalSendCovarianceEnabled))
-        add("五方向前方", onoff(base.next.fiveDirections), onoff(cand.next.fiveDirections))
         add("独立中置", onoff(base.next.independentCenter), onoff(cand.next.independentCenter))
         add("中置分配比例", pct(base.next.centerAllocation), pct(cand.next.centerAllocation))
         add("Mid 总电平", String(format: "%.2f×", base.centerGain), String(format: "%.2f×", cand.centerGain))
@@ -2134,9 +2118,6 @@ private struct LabOptimizeView: View, Equatable {
         add("晚混响阻尼", String(format: "%.0f Hz", base.lateDampingHz), String(format: "%.0f Hz", cand.lateDampingHz))
         add("晚混响开关", onoff(base.next.lateEnabled), onoff(cand.next.lateEnabled))
         add("八向 FDN", onoff(base.next.fdnEnabled), onoff(cand.next.fdnEnabled))
-        add("二阶反射", onoff(base.next.extraReflections), onoff(cand.next.extraReflections))
-        add("微时差错位", onoff(base.next.staggeredReflections), onoff(cand.next.staggeredReflections))
-        add("早晚联动预算", onoff(base.next.jointRoomBudget), onoff(cand.next.jointRoomBudget))
         add("双耳后级限幅", onoff(base.outputLimiter), onoff(cand.outputLimiter))
         add("Crossfeed 电平", db(base.activeCrossfeedGain), db(cand.activeCrossfeedGain))
         add("Crossfeed 延迟", String(format: "%.2f ms", base.activeCrossfeedDelay), String(format: "%.2f ms", cand.activeCrossfeedDelay))
@@ -2256,10 +2237,7 @@ private struct LabAuditView: View, Equatable {
                         }
                         Text(audit.path).font(.caption.weight(.medium)).textSelection(.enabled)
                         Text(audit.scope).font(.caption2).foregroundStyle(.secondary)
-                        if s.usesFiveDirections {
-                            FiveDirectionChart(energy: audit.fiveDirectionEnergy)
-                        }
-                        Text(String(format: "前级折叠/五路重构最大偏差：%.2e", audit.foldError))
+                        Text(String(format: "前级折叠最大偏差：%.2e", audit.foldError))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
 
@@ -2402,36 +2380,11 @@ private struct LabAuditView: View, Equatable {
                     .frame(height: 240)
                     .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
                 }
-                if draftStore.draft.canUsePhase && !draftStore.draft.usesPhase {
-                    Text("提示：镜像反射房间还可按声源测量能量时间曲线（ETC）与分频带 IACC，详见空间调校 L7 房间声学预览。")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Text("提示：分频镜像房间的几何早反射与晚场衰减预览可在「空间调校 → 房间声学」中查看。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }
 }
 
-private struct FiveDirectionChart: View {
-    let energy: [Double]
-
-    var body: some View {
-        let sum = max(1e-20, energy.reduce(0, +))
-        VStack(alignment: .leading, spacing: 6) {
-            Text("前方五路相对能量 · 双耳渲染前").font(.caption.weight(.medium))
-            ForEach(0..<min(5, energy.count), id: \.self) { index in
-                HStack(spacing: 10) {
-                    Text(["左", "左中", "中", "右中", "右"][index])
-                        .font(.caption)
-                        .frame(width: 36, alignment: .leading)
-                    ProgressView(value: max(0, min(1, energy[index] / sum)))
-                    Text(energy[index] / sum, format: .percent.precision(.fractionLength(1)))
-                        .font(.caption.monospacedDigit())
-                        .frame(width: 48, alignment: .trailing)
-                }
-            }
-        }
-        .padding(10)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
-    }
-}

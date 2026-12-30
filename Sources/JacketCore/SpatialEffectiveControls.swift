@@ -12,14 +12,14 @@ public extension SpatialSettings {
     /// write-backs stay bit-identical on stored fields.
     private static var ambientSendWriteDeadband: Double { 1e-13 }
 
-    /// Mid share of the estimated ambient bus sent away from the front,
-    /// before Music Understanding modulation.
+    /// Mid share of the estimated ambient bus sent away from the front
+    /// (pure P/A effective send, no external modulation).
     var effectiveAmbientMidSend: Double {
         adaptiveAmbientBlend * next.midSend
     }
 
-    /// Side share of the estimated ambient bus sent away from the front,
-    /// before Music Understanding modulation.
+    /// Side share of the estimated ambient bus sent away from the front
+    /// (pure P/A effective send, no external modulation).
     var effectiveAmbientSideSend: Double {
         adaptiveAmbientBlend * next.sideSend
     }

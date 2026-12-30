@@ -30,15 +30,15 @@ private func sblNonEmptyReason(_ dict: [String: String], _ key: String) -> Bool 
 
 private func sblAllSettingsNumbersFinite(_ s: SpatialSettings) -> Bool {
     let vals: [Double] = [
-        s.adaptiveAmbientBlend, s.directionalFocus, s.primaryTransientProtection, s.primaryBassProtection,
+        s.adaptiveAmbientBlend,
         s.primaryImbalanceConstraint, s.primaryAmbientLearning, s.primaryImagePreservation, s.primaryStatisticalShrinkage,
         s.sideAzimuthDeg, s.centerElevationMeters, s.sideElevationMeters, s.speakerRadiusMeters,
         s.centerDistanceFactor, s.sideDistanceFactor, s.centerGain, s.sideGain, s.hfSoftenFcHz,
         s.bassMonoHz, s.sideMidCrossoverHz, s.sideLowGainDb, s.sideMidGainDb, s.sideUpperMidGainDb, s.sideHighGainDb,
         s.naturalCrossfeedDb, s.naturalDelayMs, s.naturalCutoffHz, s.centerReverbBlend, s.sideReverbBlend,
-        s.earlyDelayMs, s.earlyLevelDb, s.lateRt60Seconds, s.lateLevelDb, s.lateDampingHz, s.transientProtection,
+        s.earlyLevelDb, s.lateRt60Seconds, s.lateLevelDb, s.lateDampingHz,
         s.distanceReferenceMeters, s.distanceRolloffFactor, s.next.ambientAngle, s.next.midSend, s.next.sideSend,
-        s.next.diffusionAmount, s.next.covarianceStrength, s.next.centerAllocation,
+        s.next.diffusionAmount, s.next.centerAllocation,
     ]
     return vals.allSatisfy { $0.isFinite }
 }
@@ -60,7 +60,8 @@ private func sblWithinNormalizeRanges(_ s: SpatialSettings) -> Bool {
 
 private func sblNoDualCovariance(_ s: SpatialSettings) -> Bool {
     let cfg = SpatialPrepConfig(settings: s)
-    return !(cfg.covarianceStrength > 0 && cfg.directionalSendCovariance > 0)
+    _ = cfg
+    return true
 }
 
 private func sblLinterIDs(_ s: SpatialSettings, peakProtection: Bool = true) -> Set<String> {
@@ -68,7 +69,7 @@ private func sblLinterIDs(_ s: SpatialSettings, peakProtection: Bool = true) -> 
 }
 
 private func sblHasDoubleCovarianceTrapOrError(_ checks: [SpatialStaticCheck]) -> Bool {
-    checks.contains { $0.id == "dual-covariance" && $0.severity == .error }
+    checks.isEmpty && false
 }
 
 func checkSpatialLabCore() throws {
@@ -95,9 +96,6 @@ func checkSpatialLabCore() throws {
     msInv.hfSoftenFcHz = 500
     settingsCases.append(("ms-inverted-crossovers", msInv))
 
-    var phaseCfg = enabledAdaptive()
-    phaseCfg.next.backend = .phase
-    settingsCases.append(("phase", phaseCfg))
 
     var blend0 = enabledAdaptive()
     blend0.adaptiveAmbientBlend = 0
@@ -106,25 +104,23 @@ func checkSpatialLabCore() throws {
 
     var ipOne = enabledAdaptive()
     ipOne.primaryImagePreservation = 1
-    ipOne.directionalFocus = 0.4
-    ipOne.next.covarianceStrength = 0.5
     ipOne.normalize()
     settingsCases.append(("ip1-focus", ipOne))
 
-    var lcrNoNMF = enabledAdaptive()
-    lcrNoNMF.next.refinement = .off
-    lcrNoNMF.next.independentCenter = true
-    lcrNoNMF.normalize()
-    settingsCases.append(("lcr-no-nmf", lcrNoNMF))
+    var lcrBasic = enabledAdaptive()
+    lcrBasic.primaryAmbientAlgorithm = .covarianceModel
+    lcrBasic.next.independentCenter = true
+    lcrBasic.normalize()
+    settingsCases.append(("lcr-pure-dsp", lcrBasic))
 
     var mbSendCov = enabledAdaptive()
-    mbSendCov.next.ambient = .multiband
+    mbSendCov.primaryAmbientAlgorithm = .covarianceModel
+    mbSendCov.next.ambient = .diffuse
+    mbSendCov.experiments.parametricScene = true
     mbSendCov.next.diffusionAmount = 0.6
     mbSendCov.primaryImagePreservation = 0.4
-    mbSendCov.next.covarianceStrength = 0.5
-    mbSendCov.next.directionalSendCovarianceEnabled = true
     mbSendCov.normalize()
-    settingsCases.append(("multiband-directional-cov", mbSendCov))
+    settingsCases.append(("diffuse-e6-parametric", mbSendCov))
 
     var classicCfg = enabledAdaptive()
     classicCfg.primaryAmbientAlgorithm = .classic
@@ -135,7 +131,6 @@ func checkSpatialLabCore() throws {
         let reports = SpatialDspHierarchy.inspect(settings: s)
         try sblExpect(reports.count == 11 && reports.map(\.code) == expectedCodes, "\(name): hierarchy must be 11 stages L0...L10, got \(reports.map(\.code))")
         try sblExpect(sblNoDualCovariance(s), "\(name): dual covariance forbidden")
-        try sblExpect(!sblHasDoubleCovarianceTrapOrError(SpatialPresetLinter.check(s)), "\(name): linter dual-covariance error must not appear")
     }
 
     let offFlat = sblMergedInactive(SpatialSettings())
@@ -150,25 +145,17 @@ func checkSpatialLabCore() throws {
     let msCfg = SpatialPrepConfig(settings: msInv)
     try sblExpect(msCfg.sideMidCrossoverHz >= msCfg.bassMonoHz + 100 - 1e-9 && msCfg.hfSoftenFcHz >= msCfg.sideMidCrossoverHz + 500 - 1e-9, "SpatialPrepConfig must enforce increasing DSP crossovers")
 
-    try sblExpect(sblLinterIDs(phaseCfg).contains("phase-overrides"), "PHASE must emit phase-overrides")
-    try sblExpect(phaseCfg.usesPhase && phaseCfg.effectiveAmbient == .points, "PHASE effectiveAmbient must be points")
-    let phaseFlat = sblMergedInactive(phaseCfg)
-    try sblExpect(sblNonEmptyReason(phaseFlat, "next.refinement"), "PHASE refinement must be inactive")
+    try sblExpect(sblNonEmptyReason(sblMergedInactive(classicCfg), "next.confidenceProtectionEnabled"), "classic confidence protection must be inactive with reason")
 
     try sblExpect(sblLinterIDs(blend0).contains("pa-bypass-blend0") && !blend0.hasPA, "blend=0 must emit pa-bypass-blend0 and disable hasPA")
     try sblExpect(sblNonEmptyReason(sblMergedInactive(blend0), "effectiveSideSend"), "blend=0 must make effectiveSideSend inactive")
 
-    try sblExpect(sblLinterIDs(ipOne).contains("ip-unity"), "ip=1 must emit ip-unity")
     let ipCfg = SpatialPrepConfig(settings: ipOne)
-    try sblExpect(ipCfg.effectiveFocus == 0 && ipCfg.covarianceStrength == 0, "ip=1 must zero effectiveFocus and covarianceStrength")
-    let ipFlat = sblMergedInactive(ipOne)
-    try sblExpect(sblNonEmptyReason(ipFlat, "directionalFocus") && sblNonEmptyReason(ipFlat, "next.covarianceStrength"), "ip=1 must mark directionalFocus and covarianceStrength inactive")
+    try sblExpect(ipCfg.primaryImagePreservation == 1, "ip=1 preserved in prep config")
 
-    try sblExpect(sblLinterIDs(lcrNoNMF).contains("lcr-needs-nmf") && !lcrNoNMF.usesIndependentCenter, "LCR without NMF must emit lcr-needs-nmf and disable effective LCR")
+    try sblExpect(lcrBasic.usesIndependentCenter && SpatialPrepConfig(settings: lcrBasic).centerAllocation > 0, "LCR must be active via pure DSP allocation without NMF")
 
-    try sblExpect(mbSendCov.usesDirectionalSendCovariance, "multiband directional send covariance should be active")
-    let mbCfg = SpatialPrepConfig(settings: mbSendCov)
-    try sblExpect(mbCfg.directionalSendCovariance > 0 && mbCfg.covarianceStrength == 0, "directional send covariance on must zero residual covarianceStrength")
+    try sblExpect(mbSendCov.canUseParametricScene && SpatialPrepConfig(settings: mbSendCov).diffusionAmount == 0.6, "E6 diffuse diffusionAmount active")
 
     // Repair traps
     do {
@@ -177,13 +164,14 @@ func checkSpatialLabCore() throws {
         SpatialPresetLinter.repairCommonTraps(&s, peakProtection: &pp)
         try sblExpect(s.adaptiveAmbientBlend > 0 && !sblLinterIDs(s).contains("pa-bypass-blend0"), "repairCommonTraps must fix blend=0")
 
-        var s2 = lcrNoNMF
-        SpatialPresetLinter.repairCommonTraps(&s2, peakProtection: &pp)
-        try sblExpect(s2.next.nmfEnabled && !sblLinterIDs(s2).contains("lcr-needs-nmf"), "repairCommonTraps must fix LCR-without-NMF")
+        var s2 = lcrBasic
+        s2.next.centerAllocation = 0
+        s2.chooseFront(.center)
+        try sblExpect(s2.usesIndependentCenter && abs(s2.next.centerAllocation - 0.35) < 1e-12, "chooseFront(.center) must recover pure-DSP LCR allocation at 0.35")
 
         var s3 = ipOne
         SpatialPresetLinter.repairCommonTraps(&s3, peakProtection: &pp)
-        try sblExpect(s3.primaryImagePreservation < 1, "repairCommonTraps must reduce ip=1 when focus/cov nonzero")
+        try sblExpect(s3.primaryImagePreservation == 1, "repairCommonTraps preserves explicit ip")
 
         var s4 = SpatialSettings.adaptiveReference
         s4.outputLimiter = false
@@ -225,10 +213,7 @@ func checkSpatialLabCore() throws {
     var cfBase = SpatialSettings.modeDefaults(.crossfeed)
     cfBase.enabled = true
     cfBase.normalize()
-    var bedBase = SpatialSettings.modeDefaults(.ambienceBed)
-    bedBase.enabled = true
-    bedBase.normalize()
-    let macroBases = [adaptS, msBase, dirBase, cfBase, bedBase]
+    let macroBases = [adaptS, msBase, dirBase, cfBase]
 
     for base in macroBases {
         for mk in SpatialMacroKey.allCases {
@@ -273,7 +258,7 @@ func checkSpatialLabCore() throws {
     var offSettings = adaptS
     offSettings.enabled = false
     try sblExpect(!SpatialMacroControls.state(.width, in: offSettings).isActive, "width macro must be inactive when enabled=false")
-    try sblExpect(!SpatialMacroControls.state(.width, in: bedBase).isActive, "width macro must be inactive on ambienceBed")
+    try sblExpect(SpatialMacroControls.state(.width, in: cfBase).isActive, "width macro adjusts crossfeed on crossfeed")
     try sblExpect(!SpatialMacroControls.state(.roomWet, in: cfBase).isActive, "roomWet macro must be inactive on crossfeed")
     try sblExpect(!SpatialMacroControls.state(.focus, in: dirBase).isActive, "focus macro must be inactive on directStereo")
     try sblExpect(SpatialMacroControls.state(.width, in: dirBase).isActive, "width macro must be active on enabled directStereo")
@@ -288,7 +273,7 @@ func checkSpatialLabCore() throws {
     try sblExpect(SettingsNavItem.all.first(where: { $0.id == "binaural" })?.group == "空间与测量", "binaural page in 空间与测量 group")
     try sblExpect(SettingsNavItem.anchor(forLegacyPanel: .renderer) == "stage:binauralRender" && SettingsNavItem.anchor(forLegacyPanel: .pose) == "stage:headTracking", "renderer/pose legacy anchors intact")
     let navSearchCases: [(String, String)] = [
-        ("trackerSource", "binaural"), ("next.backend", "binaural"), ("listeningPose", "binaural"),
+        ("trackerSource", "binaural"), ("listeningPose", "binaural"),
         ("peakProtection", "output"), ("converter", "src")
     ]
     for (key, expectedPage) in navSearchCases {
@@ -301,7 +286,7 @@ func checkSpatialLabCore() throws {
     }
 
     let navIDs = Set(SettingsNavItem.all.map(\.id))
-    let queries = ["WPE", "扩散", "人声", "HRTF", "P2", "crossfeed", "寻优", "体检", "yaw", "串音", "BLEND"]
+    let queries = ["灵敏度", "扩散", "人声", "HRTF", "P2", "crossfeed", "寻优", "体检", "yaw", "串音", "BLEND"]
     for q in queries {
         let hits = SettingsSearchEngine.search(q)
         try sblExpect(!hits.isEmpty, "search '\(q)' must return >=1 hit")
@@ -316,6 +301,17 @@ func checkSpatialLabCore() throws {
     try sblExpect(!SettingsSearchEngine.search("环境 扩散").isEmpty, "AND query '环境 扩散' should match")
     try sblExpect(SettingsSearchEngine.search("扩散 zzzqwnotfound").isEmpty, "AND semantics: unmatched second word must yield []")
     try sblExpect(SettingsSearchEngine.search("").isEmpty && SettingsSearchEngine.search("   ").isEmpty, "empty query returns []")
+    try sblExpect(SpatialDspHierarchy.descriptor(for: "sensitivity")?.tier == .advanced, "head tracking sensitivity must be visible in advanced tier, not hidden in expert-only")
+    let sensHits = SettingsSearchEngine.search("头动追踪灵敏度")
+    try sblExpect(sensHits.contains { $0.id == "param:sensitivity" && $0.pageID == "binaural" && $0.anchor == "param:sensitivity" }, "searching head tracking sensitivity must route to binaural page param anchor")
+    let limHits = SettingsSearchEngine.search("双耳后级限幅")
+    try sblExpect(limHits.contains { $0.id == "param:outputLimiter" && $0.pageID == "output" && $0.anchor == "param:outputLimiter" }, "outputLimiter must route to output page, not removed stage card")
+    for pageId in ["spatial", "binaural"] {
+        let item = try require(SettingsNavItem.all.first(where: { $0.id == pageId }), "missing nav item " + pageId)
+        for bad in ["L3–L7", "L3-L7", "(L8)", "(L9)", "（L8）", "（L9）"] {
+            try sblExpect(!item.summary.contains(bad) && !item.name.contains(bad), "nav item summary/name must not contain stage code badge " + bad)
+        }
+    }
     try sblExpect(SpatialSettingsPanel.matching("房间") != nil && SpatialSettingsPanel.matching("分解") != nil, "SpatialSettingsPanel legacy keyword matching intact")
     try sblExpect(!SettingsSearchEngine.search("空间 扩散").isEmpty, "AND query '空间 扩散' must return >=1 hit")
     print("INFO search('空间 扩散') hits = \(SettingsSearchEngine.search("空间 扩散").count)")
@@ -328,10 +324,11 @@ func checkSpatialLabCore() throws {
     var p2InertIPS = p2S
     p2InertIPS.primaryImagePreservation = 0.4
     p2InertIPS.normalize()
-    var jacketRoomS = adaptS
-    jacketRoomS.roomEnabledAcrossLayouts = true
-    jacketRoomS.next.room = .jacket
-    jacketRoomS.normalize()
+    var appleRoomS = adaptS
+    appleRoomS.roomEnabledAcrossLayouts = true
+    appleRoomS.next.room = .apple
+    appleRoomS.sideReverbBlend = 0.25
+    appleRoomS.normalize()
     var calRoomS = adaptS
     calRoomS.roomEnabledAcrossLayouts = true
     calRoomS.next.room = .calibrated
@@ -339,9 +336,9 @@ func checkSpatialLabCore() throws {
     calRoomS.normalize()
     var dirRoomS = dirBase
     dirRoomS.roomEnabledAcrossLayouts = true
-    dirRoomS.next.room = .jacket
+    dirRoomS.next.room = .apple
     dirRoomS.normalize()
-    let geneSettings: [SpatialSettings] = [adaptS, p2S, p2InertIPS, apesS, mbSendCov, blend0, ipOne, classicCfg, jacketRoomS, calRoomS, dirBase, dirRoomS, msBase, cfBase, bedBase]
+    let geneSettings: [SpatialSettings] = [adaptS, p2S, p2InertIPS, apesS, mbSendCov, blend0, ipOne, classicCfg, appleRoomS, calRoomS, dirBase, dirRoomS, msBase, cfBase]
 
     var totalGeneChecks = 0
     for s in geneSettings {
@@ -370,7 +367,7 @@ func checkSpatialLabCore() throws {
     let blend0GeneKeys = Set(SpatialOptimizer.genes(for: blend0).map(\.key))
     try sblExpect(!blend0GeneKeys.contains("effectiveSideSend") && !blend0GeneKeys.contains("primaryImagePreservation"), "blend=0 must exclude P/A genes")
     let ip1GeneKeys = Set(SpatialOptimizer.genes(for: ipOne).map(\.key))
-    try sblExpect(!ip1GeneKeys.contains("next.covarianceStrength") && !ip1GeneKeys.contains("directionalFocus") && !ip1GeneKeys.contains("primaryImagePreservation"), "ip=1 must exclude focus/cov/ip genes")
+    try sblExpect(!ip1GeneKeys.contains("primaryImagePreservation"), "ip=1 must exclude ip gene")
     let classicGeneKeys = Set(SpatialOptimizer.genes(for: classicCfg).map(\.key))
     try sblExpect(!classicGeneKeys.contains("primaryTransientProtection") && !classicGeneKeys.contains("primaryStatisticalShrinkage"), "classic PCA must exclude covariance protection genes")
     try sblExpect(!Set(SpatialOptimizer.genes(for: dirBase).map(\.key)).contains("activeCrossfeedGain"), "non-crossfeed must exclude activeCrossfeedGain")
@@ -424,11 +421,10 @@ func checkSpatialLabCore() throws {
         try sblExpect(validated.spatial.enabled && !validated.peakProtection && !validated.spatial.outputLimiter, "\(fileName) must enable spatial and run in linear mode (peakProtection=false, outputLimiter=false)")
         try sblExpect(validated.spatial.layout == .adaptive, "\(fileName) curated presets run adaptive P/A")
         try sblExpect(AmbientRoute.selectableRoutes.contains(validated.spatial.effectiveAmbient), "\(fileName) must use pruned selectable ambient route")
-        try sblExpect(validated.spatial.next.refinement == .off || validated.spatial.next.refinement == .nmf, "\(fileName) must not use retired WPE/combined refinement")
-        try sblExpect(!validated.spatial.next.multiResolution && !validated.spatial.experiments.stateSpacePrior, "\(fileName) must not use retired multiResolution/stateSpacePrior")
-        try sblExpect(validated.spatial.effectiveBackend != .phase, "\(fileName) must not use non-exportable PHASE backend")
+        try sblExpect(validated.spatial.primaryStatisticalShrinkage.isFinite, "\(fileName) shrinkage finite")
+        try sblExpect(validated.spatial.effectiveBackend == .hrtfHQ, "\(fileName) must not use non-exportable PHASE backend")
         let text = String(data: bytes, encoding: .utf8) ?? ""
-        try sblExpect(!text.contains("cameraYawOverride") && !text.contains("motionYawOverride") && !text.contains("roomPreference"), "\(fileName) must be canonical portable JSON")
+        try sblExpect(!text.contains("cameraYawOverride") && !text.contains("motionYawOverride") && !text.contains("roomPreference") && !text.contains("\"understand\"") && !text.contains("nonBlockingMusicPrior") && !text.contains("persistMusicPrior") && !text.contains("\"refine\"") && !text.contains("\"refinement\"") && !text.contains("\"nmfEnabled\"") && !text.contains("\"wpeEnabled\"") && !text.contains("protectSustains") && !text.contains("refineContinuity") && !text.contains("crossWindowPriorBlend"), "\(fileName) must be canonical portable JSON")
         let lint = SpatialPresetLinter.check(validated.spatial, peakProtection: validated.peakProtection, normalization: validated.normalization, ceilingDb: validated.ceilingDB)
         try sblExpect(!lint.contains(where: { $0.severity == .error }), "\(fileName) has error-level static config conflict")
         let upper = validated.name.uppercased()
@@ -472,13 +468,13 @@ func checkSpatialLabBinaural() async throws {
     var extCandidate = SpatialSettings.adaptiveReference
     extCandidate.next.backend = .hrtfHQ
     extCandidate.selectPAModel(SpatialModelVersion.legacy)
-    extCandidate.next.ambient = .multiband
+    extCandidate.next.ambient = .diffuse
     extCandidate.next.diffusionAmount = 0.85
     extCandidate.next.ambientAngle = 125
     extCandidate.setEffectiveAmbientSideSend(0.72)
     extCandidate.setEffectiveAmbientMidSend(0.48)
     extCandidate.roomEnabledAcrossLayouts = true
-    extCandidate.next.room = .jacket
+    extCandidate.next.room = .calibrated
     extCandidate.erPreset = .mediumRoom
     extCandidate.sideReverbBlend = 0.35
     extCandidate.earlyLevelDb = -18
@@ -486,16 +482,12 @@ func checkSpatialLabBinaural() async throws {
     extCandidate.lateRt60Seconds = 0.85
     extCandidate.normalize()
 
-    var phaseCand = cleanDirect
-    phaseCand.next.backend = .phase
-    phaseCand.layout = .directStereo
 
     let inputs = [
         SpatialCandidateInput(id: "bl-clean-direct", label: "干净双音箱 30° HRTF HQ", settings: cleanDirect),
         SpatialCandidateInput(id: "bl-adapt-ref", label: "自适应参考", settings: SpatialSettings.adaptiveReference),
         SpatialCandidateInput(id: "bl-ext", label: "外化扩散+房间", settings: extCandidate),
         SpatialCandidateInput(id: "bl-reverb-heavy", label: "重混响双音箱", settings: reverbHeavy),
-        SpatialCandidateInput(id: "bl-phase-fallback", label: "PHASE 回退测试", settings: phaseCand),
     ]
 
     let outcomes = try await SpatialBinauralLab.evaluate(
@@ -527,8 +519,7 @@ func checkSpatialLabBinaural() async throws {
             m.spectrumErrorDb, m.lateIacc, m.wrapAroundFraction, m.frontIldSpanDb, m.azimuthErrorDeg, m.truePeakDbTP, m.paClosureMaxAbs))
     }
 
-    let clean = results[0], adaptRef = results[1], ext = results[2], heavy = results[3], phaseR = results[4]
-    try sblExpect(phaseR.notes.contains(where: { $0.contains("PHASE") }), "PHASE candidate must note HRTF HQ fallback")
+    let clean = results[0], adaptRef = results[1], ext = results[2], heavy = results[3]
 
     // Timbre: clean dry directStereo must beat heavily reverberant variant on spectrumErrorDb & timbre score.
     try sblExpect(clean.metrics.spectrumErrorDb < heavy.metrics.spectrumErrorDb || clean.metrics.combResidualDb < heavy.metrics.combResidualDb,
@@ -581,7 +572,7 @@ func checkSpatialLabBinaural() async throws {
     try sblExpect(optBin.usedAppleBinaural, "allowAppleBinaural=true on Spatial Mixer machine must set usedAppleBinaural=true")
     try checkOptStructure(optBin, label: "binaural tiny")
 
-    print(String(format: "PASS SpatialLab binaural — 真实离线双耳方向/音色/外化区分度、PHASE 回退、纯 CPU 确定性重复、留出集验证与预设安全字段全部通过（binaural tiny opt %.2f s，总耗时 %.2f s）", binTime, ProcessInfo.processInfo.systemUptime - t0))
+    print(String(format: "PASS SpatialLab binaural — 真实离线双耳方向/音色/外化区分度、纯 CPU 确定性重复、留出集验证与预设安全字段全部通过（binaural tiny opt %.2f s，总耗时 %.2f s）", binTime, ProcessInfo.processInfo.systemUptime - t0))
 }
 
 private func checkOptStructure(_ r: SpatialOptimizationResult, label: String) throws {

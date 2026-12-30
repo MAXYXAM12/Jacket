@@ -556,3 +556,154 @@ BIN="$(swift build -c release --show-bin-path)"
   - 以上所有空间、分离、保真指标都是本机曲库在 **Apple Spatial Mixer HRTF HQ** 下的**数字域代理指标**，没有替代你的耳机、耳罩密封与个人 HRTF 做真人盲听。外部化“探出头外”的主观感受个体差异很大，强烈建议装好后用同一首歌在首页点「宽场外部化」「保真还原」「沉浸包围」一键 A/B。
   - 4 个新预设假定 Jacket 后级 Core Audio 有足够数字衰减；如果换到别的设备链路上输出峰值贴 0 dBFS 出现听感破音，到「输出与电平」手动开启「整曲峰值余量」或把系统/后级数字音量调低几 dB 即可。
   - 偏好离散侧后点位感（`.points`）的用户不会被预设限制：「空间调校」常规环境形态下拉里保留了「侧后独立点声源」，它的后送机制是真实有效的，只是本次“宽 IACC + 低梳状”自动选型规则下不如四声道环绕床综合。
+
+---
+
+# 0.18.1 (93) 深度精简、菜单式重做、评估驱动淘汰与相干中置重做（kimi 分支本地验证版）
+
+> 版本：`0.18.1 (93)` · 分支：`kimi` · 发布方式：**本地构建 DMG 供直接测试，推送 `kimi` 分支；不 push `main`，不创建 GitHub Release**。按用户明确要求，本轮精简**不再考虑与旧版本的配置兼容性**（已删字段在 JSON 中直接忽略，已删枚举字符串通过 `try?` 安全回退到新默认值）。
+
+## 1. 用户本轮反馈问题的直接回应
+
+1. **“不要出现 L3–L7 字样” / 彻底去 L 编号**
+   - 「空间调校」「双耳与头动」UI 中所有 `L0–L10` 编号徽章、跳转胶囊、`L3–L7` 字样全部删除；`SoundHomeView` 首页链路图点击行去掉编号列；设置侧栏摘要、搜索面包屑、卡片标题统一用中文功能名。
+   - 内部 `SpatialDspStageID` 仍保留 11 个 case 供 `inspect` 诊断报告、探针与静态检查建模使用，但不再以编号形式呈现给用户。
+2. **“空间调教那一页改为和截图里那种菜单式”**
+   - 截图 2 的「探针与评测」顶部横向 `.pickerStyle(.segmented)` 菜单栏（同样式、同 padding：`horizontal 20 / top 12 / bottom 10` + `Divider()`）已原样搬到两个 Studio 页面：
+     - 「空间调校」（`spatialMain`）：**分解与保护**、**环境发送**、**前方布局**、**房间声学** 四个菜单，一次只显示当前功能面板，不再是一长串折叠卡。
+     - 「双耳与头动」（`binauralHead`）：**双耳渲染**、**头动追踪** 两个菜单。
+   - 菜单下工具行保留「启用空间音频」开关 + 实时信号链文字 + 右侧「简洁 / 进阶 / 专家」分段切换。菜单选择持久化在 `@AppStorage("jacket.spatial.studioMenu")` / `jacket.binaural.studioMenu`；跨页搜索/锚点跳转 `applyAnchor` 会自动切到目标菜单、层级并滚动高亮。
+   - 「分解与保护」进阶/专家卡的分解模块顶部保留完整 5 内核选择（协方差 v1 / Wiener P2 / 方向先验 APES / 稳健 Wiener / 经典 PCA）与「未生效」原因标注；原 L0 移除后失联的渐进起播、起播策略摘要、主声/环境独听收进「分解与保护」面板的「起播策略与分解独听」卡。
+3. **“头动追踪的灵敏度设置为什么没有了？”**
+   - 原因：灵敏度 `sensitivity` 原先被放在进阶层参数项里，且当姿态来源是 Apple「系统托管头追」（`trackerSource == .system`）时，`inspect` 会把它标为「不生效」（Apple 原生管线自管平滑、限位与预测，不读 Jacket 的偏航增益），简洁层完全没有它。
+   - 修复：在「双耳与头动 → 头动追踪」**简洁卡直接展示**姿态来源下拉（`trackerSource`）与「头动追踪灵敏度（偏航增益）」滑块（0.2–3.0×，1.0× 原样跟随、>1 放大偏航、<1 缩小偏航），并在滑块下方常驻写明生效条件（摄像头 / 耳机传感器来源的自动追踪开启且非手动偏航时生效，系统托管由 Apple 原生处理）。目录项 `sensitivity` 标题统一为「头动追踪灵敏度」，`tier = .advanced`。
+4. **窗口无法放大缩小 / 主界面流畅度**
+   - 保留前一轮的 `SettingsWindowResizeEnforcer` 自由缩放修复与 `SpatialStudioView` 的 `.equatable()` / LazyVStack 轻量 body 防风暴机制。
+   - 本轮在独立 Bundle ID 的 `/tmp` 测试副本上实跑 `JACKET_SETTINGS_RESIZE_SELFTEST`：`pass = true`、`windowResizableStyleMask = true`、放大到 1360×900 与缩小到 940×620 实测 contentSize 精确命中、`minSize = 880×540`、`maxSize` 无上限；模拟 25 Hz 播放/电平通知风暴（1.6 秒）期间 `SpatialStudioView.body` 执行次数为 **0 次**。
+5. **升频滤波与输出电平管理独立成页**
+   - 升频与滤波（`src`）、输出与电平（`output`）继续作为独立侧栏页。后级限幅实体开关 `outputLimiter` 放进「输出与电平」`levelsCard`（锚点 `param:outputLimiter`），搜索「双耳后级限幅」直达该页该锚点，不再跳已删的空间输出卡片。
+
+## 2. “作用不大、应当删掉的”精简总账（不问旧兼容，连死代码一起删）
+
+### 2.1 拆解模型、精修与假滑块
+- **Music Understanding（乐器理解/引导）整条链删除**：`MusicGuidance.swift`、`MusicPriorPersistence.swift`、`Sources/JacketAnalyzer/Analysis.swift`（0 字节空壳亦已 `rm` 清理）、`AppleWorker.guidance` 等全删；`otool -L` 验证 `Jacket` 与 `JacketAnalyzer` **均不链接 `MusicUnderstanding.framework`**。曲库/流媒体登录用的 MusicKit 与参数寻优预测 `SpatialParameterPredictor` 保留（与乐器理解无关）。纯 DSP 残差路由在 `Sources/JacketCore/ResidualRouting.swift`。
+- **NMF / WPE 残差精修与 E3 跨窗连续性全删**：`Refine.cpp`、`Refine.inc`、`JacketResearch` 的 `jacketRefine*` 与 `jacketAllocateCenter` 导出、`RefinementMode`、`refine`/`refinement`/`nmfEnabled`/`wpeEnabled`/`protectSustains`、`refineContinuity`/`crossWindowPriorBlend` 全删；旧精修实验预设 `Jacket-F-Focus.json`、`Experiments/013a`/`013b`/`013d` 预设目录（剩 22 个实验 JSON，`--combination-gate` 断言改为 `>= 20`）、`Tests/RefinementLab` 以及失效的 `--diffusion`/`--refinement`/`--separation`/`--apple-music-analysis` 门禁与 `publish.yml` 对应套件参数同步删除（`Presets.zip` 也只打包 4 个内置精选预设 + `预设说明.md`，不再混入 M/N/015 实验 JSON）。
+- **E7 / E4 / 多分辨率 / 分频扩散删除**：`stateSpacePrior` 与 `SpatialStateSpaceModel.swift`、E4 `posteriorWiener` 与 `PosteriorPrimaryAmbientProcessor.swift`（共享的 `localMixture` 内化到 `PriorGuidedAPESProcessor`）、`multiResolution`/`MultiResolutionAnalysis`、`AdaptiveDiffusion.swift` 与 `.multiband` 路由全删。`SpatialModelVersion` 只剩 `legacy`（v1）、`paramWiener`（P2）、`priorAPES`（APES）三个，`known == selectable`。
+- **四个不生效或低灵敏假滑块固定内部常量**：`stabilizeCenter`（固定 `true`）、起音保护（固定 `0.65`）、低频保护（固定 `0.6`）、方向聚焦的用户存储字段与目录键全删（`SpatialPrepConfig` 给分解器传固定常量），不再让用户以为能大幅调保真。
+- **保留真正有效参数并突出**：`primaryStatisticalShrinkage` 改名「统计置信收缩」放到进阶层；环境发送以有效 `effectiveMidSend` / `effectiveSideSend` 为主（底层 blend 字段保留在专家存储键中以免无谓改动 160 处引用，UI 简洁/进阶层只给有效发送）。
+- **保留 `cameraYawOverride` / `motionYawOverride`（`yawOverride`）**：读代码核实它们并非调试死开关，而是活着的**本机偏航方向校准**（校准 UI 与 `HeadYawCalibration` 实际读取，用于统一摄像头/传感器正负方向约定），因此保留字段、校准入口与编解码。
+
+### 2.2 房间附加开关与死参数级联删除
+- 删除 4 个附加开关：`jointRoomBudget`（早晚联动预算，`wetTrimDB` 删除）、`lateSendBudgetEnabled`（中低频晚混响避让，`LateSendBudget.swift` 与 portable 测试删除）、`extraReflections`（二阶反射）、`staggeredReflections`（微时差错位）。分频镜像固定 6 条一阶镜像路径、左右严格对称。
+- **保留并推荐 `next.fdnEnabled`（八向 FDN 晚混响）**，目录层级从专家提升为**进阶**。
+- 连 `earlyDelayMs`（首组反射延迟）与房间 `transientProtection`（湿声瞬态抑制）也一并删除：它们只被已淘汰的 Jacket 内嵌房间读取。`earlyLevelDb` 保留（分频镜像 `DirectionalRoom.earlySend` 真实读取它，Apple 下界面直接隐藏该滑块）。
+- 级联清理：`SpatialRoomProcessor` 的 `FrontRoom`、`State.process` 湿声混合与静态 `process` 入口删除；`State` 简化为纯晚场延迟网络（`lateSample`），`LateField` 继续驱动分频镜像独立晚场；`StreamingSpatialProcessor`、`WindowedPreparation`、`LiveInputDSP` 中对应的 Jacket 前级房间路径全部移除。`LiveInputDiagnostics` 改为验证分频镜像晚场与 FDN 在跨包边界的状态连续性（`--live-input` PASS）。
+
+### 2.3 参数目录与代码一致性
+- `SpatialDspHierarchy.parameterCatalog` 最终 **80 键（80 unique）**，与 `SpatialSettingsView.parameterControl` **80 个 case（80 unique）严格 1:1**（Python 静态断言双向差集为空）；`inspect` 所有 `inactiveReasons` 字面键、`desc("...")` 查找键均在目录内（`--spatial-lab-core` 亦逐项断言）。
+- `next.backend` 从目录移除（只剩 HRTF HQ 一个后端），双耳简洁卡改为静态信息行「HRTF HQ · Apple 高保真双耳」；进阶层不再显示假后端切换器。
+
+## 3. 房间 4 引擎真实性能评估与淘汰（淘汰 2，保留 2）
+
+### 3.1 评估方法与边界（如实交代）
+- 对 4 个房间引擎在 `B1`（自适应参考外化底座）与 `B2`（扩散底座）上做单因子/组合渲染评估：留出候选因当时机器 load average 60–110 争用收敛为 8 个（2 个干房 + 6 个房间组，覆盖全部 4 引擎），每候选跑满 **64 个随机场景纯净配对**（仅同基线内逐场景配对，95% bootstrap CI）；整曲 **7 首跨曲风留出 × 3 窗 = 21 对**；另做 Apple 工厂混响 **12 场景单旋钮消融**。
+- 局限：`现场/Live` 曲风层 dev 仅 2 首、hold 0 首，不能对该层下强结论；所有指标为数字域代理（IACC、耳谱误差、梳状残余、Side/Mid、CPU 时间），不等同真人盲听。
+
+### 3.2 关键配对数字（同基线纯净配对）
+
+| 房间引擎 | 宽度（ΔIACC，负为更去相关） | 耳谱 / 梳状代价 | 速度 / 旋钮有效性 | 结论 |
+| --- | --- | --- | --- | --- |
+| **Jacket 内嵌 ER+LR** | B1 hold ΔIACC **−0.0029**（宽度只有 Apple 的约 1/9） | 与干净分频镜像早反射重叠 | RT60 / delay / damping 单因子对 IACC 影响全在 ±0.0017 内且 95% CI 跨 0（旋钮摆设）；唯一优点是烘入预处理便宜 | **淘汰** |
+| **镜像反射 + Apple Reverb (`rays`)** | 比纯 Apple 持续略窄：`rays − apple` IACC hold **+0.0034 [+0.0011, +0.0058]**、整曲 **+0.0042 [+0.0022, +0.0061]** | 与纯 Apple 耳谱染色几乎相同（B1 整曲 Δ耳谱 +0.1626 vs +0.1620 dB）；仅整曲梳状略低一点（−0.0065 dB） | 渲染 CPU 比纯 Apple 贵约 **50%**（0.31 vs 0.19–0.21 s/窗） | **淘汰** |
+| **Apple Reverb**（保留，默认引擎） | B1 dev **−0.0295**、hold **−0.0263**、整曲 **−0.0388**；B2 hold −0.0128（在 B2 扩散底座上减半） | 代价是整曲耳谱染色（B1 整曲 **+0.162 dB**）与少量梳状上升（hold Δ梳状 +0.0175，CI 显著） | 准备开销几乎不增，图渲染 CPU 在有效房间里最低 | **保留** |
+| **分频镜像 + Jacket 晚混响 · 八向 FDN 子档**（保留并重点推荐） | B2 hold ΔIACC **−0.0156 [−0.0191, −0.0122]**（优于 Apple 在 B2 的 −0.0128）；跨曲风 ΔIACC 方向最一致 | B2 hold Δ耳谱 **−0.0308 [−0.0447, −0.0169]**（更透明）、Δ梳状 **+0.0025 [−0.0141, +0.0191]**（CI 跨 0）。头对头 `calFDN − apple`：整曲 ΔIACC −0.0045（更宽）、整曲 Δ耳谱 −0.0270（更好）、hold Δ梳状 −0.0147（更轻） | 准备 CPU 最高：整曲每首准备多约 1.87 s（5.08 vs 3.21 s） | **保留，`fdnEnabled` 进阶可见重点推荐** |
+| 分频镜像 · 无 FDN 子档 | 宽度只有 ΔIACC −0.004~−0.005 | 轻微润色级别 | CPU 比原 Jacket 房间贵约 4 倍 | 保留引擎内非默认子档，不作主推 |
+
+- **Apple Reverb 旋钮消融（12 场景配对）**：纯 Apple 下改 `lateRt60Seconds`、`earlyLevelDb`、`earlyDelayMs`、`lateDampingHz` 对 ΔIACC/耳谱/梳状/IR DRR **精确为 0.00000（95% CI [0,0]）**；真正强效的旋钮是 `sideReverbBlend`（0.25→0.45 → ΔIACC **−0.0220 [−0.0279, −0.0161]**）与 `next.lateEnabled` 开关（关掉后去相关消失，Δ +0.0236）；`erPreset`（映射工厂预设）与 `lateLevelDb`（`reverb.level`）虽被源码读取但单因子影响弱（ΔIACC +0.0013 / +0.0009）。
+- **UI 落地**：`RoomEngine` 只剩 `apple`（`"Apple Reverb"`，默认）与 `calibrated`（`"分频镜像 + Jacket 晚混响"`）两个 case；M/S 布局下选分频镜像会安全回退 `.apple`（存储偏好保留并提示）。Apple 引擎下 UI **直接隐藏** RT60、阻尼、早反射电平、八向 FDN 四个不读参数，只留 6 个真正生效控件（房间开关、引擎、工厂预设、发送量、Apple 混响电平、Apple 混响开关）加一段说明。Apple 房间不再伪造早反射 tap 图或显示“无法生成衰减曲线”，而是如实说明工厂 IR 由系统预设决定。
+- **内置预设房间策略**：EXT-1 / EXT-2 开启轻 Apple 房间（`Apple Reverb` / `smallRoom` / `sideReverbBlend = 0.12` / `lateLevelDb = -24 dB` / `lateEnabled = true`）——此前在 72 首留出 × 64 场景（种子 650101）实测梳状增量 95% CI 跨 0 且 IACC 显著更低；描述中彻底删除“RT60 0.8 s”。FID-1 / FID-2 保持干房（`erEnabled = false`、`adaptiveRoom = false`）。分频 FDN 房间留给用户在「房间声学」进阶/专家中一键选择（追求更宽且更透明的晚场、不介意多约 1.9 s 准备时间时）。
+
+## 4. 声场布局对比评估与取舍
+
+保留 **4 个布局**：`adaptive`（自适应空间增强 P/A）、`directStereo`（虚拟双音箱）、`msThree`（M/S 三路）、`crossfeed`（独立 Crossfeed），`selectableModes` 同四项（`--spatial-dsp` 断言 `count == 4` 且 `== allCases.count`）。
+
+- **M/S 三路（保留，明确标为“强宽度”选项）**：dev `sg=1, az=30` ΔIACC vs P/A A **−0.1543 [−0.1754, −0.1332]**，hold −0.1517 / vs FID −0.1938；7/7 曲风 95% CI 全 < 0；整曲 IACC 0.556（虚拟双音箱 direct30 为 0.8065）。代价：更宽主要靠侧向能量增强——Side/Mid +4.0~+7.2 dB、耳谱 +0.46/+0.96 dB、梳状 +0.11~0.15 dB、单声道折叠损失 −1.28/−2.90 dB、响度低 1~2.7 dB。`detail` 文案已写明代价。
+- **独立 Crossfeed（保留为串音柔化选项，非外化替代）**：`outputDomain = speakerFeed`（电信号域不经 HRTF），CPU 约 0.008 s/场景 vs P/A 0.65 s（约 80 倍快）；−12 dB 档 hold 同域相对原始立体声 ΔIACC +0.0589（左右相关性向中间靠拢、柔化硬偏声像）；与 P/A 定位正交、纯线性低算力。文案注明 −12 dB 左右较自然、强串音（−3 dB）梳状上升约 0.95 且中心补偿使响度低约 1.36–2.18 dB。
+- **立体声环境床独立布局 `ambienceBed`（删除）**：干房 yaw=0 时与 `direct30` 双音箱直通逐场景差 **0.00000**（含音乐双耳 SI-SDR 差也为 0）；相对 P/A 环境路由更窄（hold ΔIACC +0.0514 [0.0437, 0.0591]）。唯一理论卖点是转头时世界坐标固定，没有 P/A 替代不了的实测优势。
+  - **实现注意（内部测量通道与布局解耦）**：离线参考核 `bedFromL/bedFromR`、参考耳谱与校准去相关行原本借用 `.ambienceBed` 布局名走 `bedPlayer` 的 `AVAudio3DSourceMode.ambienceBed`（Apple 立体声环境床 HRTF 源模式）。本轮把用户布局枚举与这个测量通道彻底分开：`SpatialRenderer.connect(..., stereoBed: Bool = false)` 提供显式测量连接，`SpatialCalibration.render(..., stereoBed: Bool = false)` 与 `SpatialBinauralLab.renderGraph(..., stereoBed: true)` 传入，保留全部参考测量语义。同时修好了 `SpatialCalibration.render` 在 `.quad` 路由未给 `routed` 时误把 2ch 缓冲喂给 4ch `bedPlayer` 的崩溃（改为构造真实 4ch quad `routed` 缓冲，并在 `SpatialRenderer.schedule` 加通道数一致性保护，杜绝 NSException）。
+- **五方向前方（已删）**：`FrontPanner.swift` 删除；`SpatialCalibration.three3` 映射到 LCR 3 总线；`SpatialRenderer` 无五总线；`SpatialProbeView` 永远为 nil 的五方向对比卡已删。
+
+## 5. PHASE 渲染后端彻底删除（证据链）
+
+按用户规则“相比 HRTF HQ 没有好处就删掉”，实测确认无收益且代价/缺陷多：
+
+1. **离线评测里的 PHASE 分数全是假分数**：公开 SDK 无离线 PCM 拉取接口；Jacket 的 `SpatialBinauralLab`、`SpatialCorpusBenchmark`、`SpatialFullTrackAudit` 都把 PHASE 强制改回 `.hrtfHQ` 渲染。实测同设置仅切 `next.backend` 为 `"PHASE"` 或 `"HRTF HQ"` 跑 `corpus-bench`，IACC / 耳谱 / 梳状 / SI-SDR / 真峰值 **max abs diff 全为 0.0**，且 JSON 没有回退 `notes` 说明。
+2. **实时路径硬限制**：锁系统默认输出设备与采样率（本机当前默认输出是内置扬声器，评测全程未外放、未切默认设备、未触碰用户音频会话），独立时钟靠 `systemUptime` 估算进度；强制 v1 分解与 `.points` 环境，禁用独立中置/流式起播/WAV 导出/自定义 HRIR/标定/后级限幅/实时输入。
+3. **房间实现缺陷**：`PhaseTransport.swift` 中 `sendLevel = sideReverbBlend * pow(10, levelDb/20)` 双重衰减（EXT 参数下早场约 −38.4 dB、晚场约 −42.4 dB，`sideReverbBlend = 0` 时为 0），只给前两路加 ER/LR flag，`apply` 不同步房间参数。
+4. **删除范围**：`SpatialBackend.phase`、`PhaseTransport.swift`、`PhaseTransport` 引用、`usesPhase`/`canUsePhase`、`phaseSourceTranslation`、Analyzer 中 `import PHASE` 的管线探测块、`phase-overrides` linter、所有 `usePhaseOutput`/`usesSystemPhaseOutput` 播放分支与用户可见 PHASE 提示全部移除；`SpatialBackend` 只剩 `.hrtfHQ`。`otool -L` 确认二进制不再链接 PHASE 框架。
+
+## 6. 纯 DSP 相干中置 LCR：重做过程、曲库实测与诚实定位
+
+### 6.1 重做过程（含踩坑如实记录）
+- 第一轮接手时以为 C++ `jacketAllocateCenter` 是中置分配器，后来读代码与实测发现它只是 NMF candidate 路由器的空壳包装；同时流式路径 `Window.center` 在 overlap 混合中读写累加导致崩溃与重复叠加。按用户“用纯 DSP 相干中置重做 LCR”的要求，彻底改为 Swift 实现：
+  - `ResidualRouting.swift` 新增 `CenterState`（跨 span 连续的 40 ms 主声能量 `em` 与侧向/环境能量 `es` 包络）与 `ResidualRouting.allocate`：`coh = em/(em+es)`、`d = m * amount * coh²`，写 `center = d`、`l' = l - d`、`r' = r - d`，严格满足 `l' + center = l` 折叠闭合（浮点误差 < 2e-6）。
+  - 接入 `SpatialPreprocessor`（含非流式与分块 `commit` 以及 tail flush）与 `WindowedPreparation`（流式）；流式 overlap 的中置总线由 `allocate` 直接覆写而非累加，删掉 `Window.center` 重叠读写。
+  - 生效条件 `usesIndependentCenter`：`enabled && layout == .adaptive && adaptiveAmbientBlend > 0 && primaryAmbientAlgorithm == .covarianceModel && next.independentCenter && next.centerAllocation > 0`（稳健 Wiener / 经典 PCA / 非自适应布局下明确标未生效原因）。
+  - `--lcr`（`CenterChecks`）验证：双总线 vs 三总线 `L'+C == L` 与 `R'+C == R` 折叠闭合（< 2e-6）、纯反相侧声道几乎不进中置（< 1e-3）、环境床总线不受中置分配影响、fallback 门控、流式中置前缀不可变与收尾帧数精确。
+
+### 6.2 曲库评测方法（新种子、留出冻结、strict 生效验证）
+- 脚本与隔离工作目录在 `/tmp/lcr-eval/`（独立 APFS clone 缓存，不污染仓库与旧缓存）；解析真实解码键 `next.lcrEnabled` / `next.lcrAmount`（Swift 属性名是 `independentCenter`/`centerAllocation`，直接写属性名 JSON 会被静默忽略——子代理通过读 `CodingKeys` 抓到并避免了假评测）。
+- 底座：`FID-2` 的协方差 v1（`spatial-stack-v1`）+ `.diffuse` 四向扩散底座，`adaptiveAmbientBlend = 1.0`，HRTF HQ，房间/峰值保护/限幅/头追全关。3 个发送底座：`def`（Mid 0.12 / Side 0.30）、`low`（0.20 / 0.45）、`high`（0.40 / 0.95）× 4 档（pair / 0.35 / 0.50 / 0.75）= **12 个候选**。
+- 四阶段全部一次通过（退出码 0/0/0/0）：
+  - strict smoke（8 首 dev 池 × 16 场景，种子 880000）：LCR 全部 `lcr=true`，与 pair 逐场景差 16/16 非零；
+  - dev（108 首 dev 池，48 场景，种子 880001）；
+  - **hold（72 首留出池，64 场景，种子 880101，用 dev 冻结参数 `frozen.json`，绝不按 hold 调参）**：跨底座 n=192 配对/档，`safetyPassed` 全部 1.000；
+  - fulltrack（6 首跨曲风 holdout 整曲，每首 3 个 24 s 窗，n=18/底座，跨底座 n=54 配对，保护/限幅关）。
+
+### 6.3 关键结果（LCR − 同底座 pair）
+
+留出场景集（hold，跨底座 n=192）：
+
+| 档位 | ΔIACC [95% CI] | Δ耳谱误差 dB | Δ梳状 dB | ΔSide/Mid dB | Δ侧声 SNR dB | Δ双耳 SI-SDR dB | Δ中置 SNR dB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.35 | −0.0334 [−0.0361, −0.0309] | −0.0975 | −0.0762 | +0.84 | −0.31 [−0.39, −0.22] | −0.33 [−0.47, −0.19] | −0.17 [−0.44, +0.11]（跨 0） |
+| 0.50 | −0.0491 [−0.0529, −0.0454] | −0.1241 | −0.0897 | +1.22 | −0.50 [−0.61, −0.38] | −0.53 [−0.74, −0.33] | −0.21 [−0.61, +0.20]（跨 0） |
+| 0.75 | −0.0781 [−0.0838, −0.0726] | −0.1386 | −0.0809 | +1.89 | −0.88 [−1.03, −0.73] | −0.97 [−1.28, −0.69] | −0.48 [−1.01, +0.08]（跨 0） |
+
+- 一致性：hold **7/7 个曲风层** ΔIACC 组均全部为负（带具体曲风标签的 20/20 场景跨底座均值全为负；63/64 场景跨底座均值 < 0，192 对中 189 对为负，仅 3 对正向样本出现在 `多声源混合` 组）。
+
+真实歌曲整曲复核（fulltrack，跨底座 n=54 配对均值）：
+
+| 档位 | ΔIACC | Δ耳谱误差 dB | Δ梳状 dB | ΔSide/Mid dB | Δpumping dB | 平均真峰值（仅记录） |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.35 | −0.0435 | **+0.264** | **+0.258** | +1.14 | −0.46 | 约 +2.7 dBTP（pair 约 +3.8） |
+| 0.50 | −0.0667 | **+0.436** | **+0.382** | +1.67 | −0.68 | 约 +2.3 dBTP |
+| 0.75 | −0.1124 | **+0.774** | **+0.583** | +2.62 | −1.09 | 约 +1.7 dBTP |
+
+- **关键反差（回应“指标差但听着好，还是本身致命”的判断框架）**：合成随机声源场景里 LCR 的耳谱/梳状有 −0.08~−0.12 dB 表观改善，但**真实歌曲整曲上这些改善消失且反转为染色变差（耳谱 +0.26~+0.77 dB、梳状 +0.26~+0.58 dB）**。与此同时它的 IACC 去相关是真实且跨曲风稳定的。所以它**不是致命坏掉的空壳**（确实做出正前方中置并降低 IACC），但也**绝不是保真增强**——它是拿原曲中侧平衡与整曲频谱匹配去换“正前中置更集中 + 更宽”的成像取舍。
+
+### 6.4 产品落点（按实测拍板）
+- 保留在**进阶 / 专家**「前方布局」页，**开关默认关闭**（`lcrEnabled = false`，4 个内置预设均保持 pair）。文案明确写“空间成像取舍而非保真增强”，不宣传“消除抽吸”或“零染色”。
+- 手动开启时的初始 `centerAllocation` 从 0.5 改为 **0.35**（`AppleSpatialOptions` getter、`chooseFront(.center)` 零值恢复与 UI 恢复动作三处一致）：0.35 拿到 0.75 档约 **43%** 的 IACC 降幅，却只占约 **35%** 的 SI-SDR 与侧声 SNR 损失、**44%** 的 Side/Mid 偏移和 **34%** 的整曲耳谱误差增幅。0.50 可作为居中折中手动上调，不建议默认 0.75。
+
+## 7. 评估机制本身的纠错与加固（本轮顺带发现的坑）
+
+1. **离线评测假分数**：PHASE 离线分数曾与 HRTF HQ 完全相同却无回退标注——已把 PHASE 删除；现所有离线评测固定 HRTF HQ（Apple Auto 已证实与 HRTF HQ 逐样本相同并早已合并）。
+2. **LCR JSON 键静默不生效**：直接往 JSON 写 Swift 计算属性名 `independentCenter` 会被 Codable 忽略退回 false；评测脚本与报告统一用真实存储键 `lcrEnabled` / `lcrAmount` 并以 `CAND_CFG` 日志 + 非零配对差双重验证生效，禁止“配置写了就算测过”。
+3. **`SpatialPrepConfig.modelVersion` 漏赋值自引入 bug**：本轮重写 `init(settings:)` 时一度漏写 `modelVersion`，导致离线 `config.modelVersion` 恒为 `legacy`——被 `--combination-gate` 的 APES 生效断言当场抓住，已修复为 `model = model ? settings.effectiveModelVersion : legacy` 并重跑全部门禁通过。
+4. **旧预设引用已删路由字符串**：`M0.json` 的 `"分频扩散"`（`.multiband`）解码安全回退为 `.quad`（符合新无兼容策略），相应快捷控制测试改为显式构造 `.diffuse` + `parametricScene` 全活跃测试台，不再依赖已删枚举。
+5. **门控定位原则**：真峰值按用户要求**不作安全门**（用户在 Jacket 之后 Core Audio 有充足数字衰减），只记录展示；反相单声道折叠、非有限采样、配置冲突错误、旋钮假生效（活跃基因却有 `inactiveReason`）继续作为硬门禁。
+
+## 8. 验证与门禁记录
+
+- **全目标 Release 编译**：`JacketCore`、`Jacket`、`JacketAnalyzer`、`JacketChecks` 全量 `swift build -c release` 通过（`BUILD_EXIT=0`）。
+- **离线套件**：
+  - `Scripts/package.sh` 的 **24 个打包门禁套件**（`--dsp-only`、`--apple-src`、`--release-101`、`--library-clock`、`--lrcself`、`--webdsp`、`--live-input`、`--yaw-calibration`、`--spatial-14`、`--spatial-dsp`、`--pa-ablation`、`--sample-rate-matrix`、`--integration-15`、`--spatial-wav-export`、`--pipeline-trace`、`--review-153`、`--review-154`、`--combination-gate`、`--spatial-basis`、`--nextgen-models`、`--pa-metric-selftest`、`--spatial-lab-core`、`--spatial-lab-binaural`、`--spatial-corpus-core`）与 `package.sh` 自带检查（链接 SDK 主版本一致、不链接 `MusicUnderstanding.framework`、canonical 4 预设往返）——`package.sh --dmg` 内部 24 项全部通过（两次完整打包均 `PACKAGE_EXIT=0`），独立单跑 24+5 共 29 项亦全部通过。
+  - 5 个 CI 套件 `--render-14 --directional-room --lcr --adaptive-dsp --stream-tests`（`publish.yml` 已同步删除 `--diffusion`/`--refinement`/`--separation` 与 `Jacket-F-Focus.json` 参数）。
+  - `bash Scripts/check-portable-development.sh`（已移除 `LateSendBudget` 项，其余 12+ 项 portable swiftc 自检全部通过，`PORTABLE_EXIT=0`）。
+- **UI 离屏快照与缩放自检**（均在 `/tmp` 独立 Bundle ID 的 `.app` 副本上运行，绝未污染用户 `app.jacket.audio` 偏好，未触碰用户正在运行的 Jacket）：
+  - 检查空间调校 4 个菜单（简洁/进阶/专家）、双耳渲染简洁卡、头动追踪简洁卡（灵敏度滑块直接可见）、LCR 专家卡、Apple 房间进阶页（过滤后仅剩 6 个真实生效控件）：顶部菜单与「探针与评测」同款 segmented 样式，无 L 编号徽章，无 PHASE / 五方向 / NMF / 精修入口，房间引擎仅 2 项（注：离屏窗口非 key window，开关滑块显示为 AppKit 非激活灰色，选中状态以信号链文字/数值/「生效中」徽章核对无误）。
+  - `JACKET_SETTINGS_RESIZE_SELFTEST`：`pass: true`，可自由缩放 1360×900 / 940×620，`minSize` 880×540，`maxSize` 无上限，播放风暴期 `SpatialStudioView.body` 重跑 0 次。
+- **DMG 与交付物**：
+  - DMG 文件：`Jacket-0.18.1.dmg`（内附 `Jacket.app`、`精选预设/` 4 个 JSON 与 `预设说明.md`）；SHA256 与打包脚本门禁结论在最终交付消息与外层工作报告中给出（SHA256：`5c32b72fa4f2829a88f909b70da3526d5580a34acf5cef52af7c647bb4067968`）。
+  - `Jacket-0.18.1-Presets.zip`：只含 canonical 化后的 4 个内置预设与 `README.md`（内容与 `预设说明.md` 相同；用 ASCII 文件名避免 Info-ZIP 不写 UTF-8 标志导致跨平台文件名乱码）（不再混入旧 M/N/015 实验预设或已删参数）。

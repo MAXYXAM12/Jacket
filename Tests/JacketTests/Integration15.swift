@@ -3,9 +3,8 @@ import AVFoundation
 import JacketCore
 
 func checkIntegration15() throws {
-    let legacy = Data(#"{"hfSoftenEnabled":false,"hfSoftenDb":-5}"#.utf8)
-    let migrated = try JSONDecoder().decode(SpatialSettings.self,from:legacy)
-    try expect(migrated.sideHighGainDb == 0,"disabled HF shelf legacy migration")
+    let explicitHF = try JSONDecoder().decode(SpatialSettings.self, from: Data(#"{"sideHighGainDb":-3}"#.utf8))
+    try expect(explicitHF.sideHighGainDb == -3, "explicit side high gain decode")
     func preset(_ name: String) throws -> SpatialSettings {
         let folder = name.hasPrefix("M") ? "014" : name.hasPrefix("N") ? "015b" : "015"
         let url = URL(fileURLWithPath:"Experiments/\(folder)/Presets/\(name).json")
@@ -42,13 +41,12 @@ func checkIntegration15() throws {
     for name in (0...7).map({ "M\($0)" }) + ["N6","N7"] + (1...6).map({"J15-\($0)"}) {
         let s = try preset(name)
         let c = SpatialPrepConfig(settings:s)
-        try expect(!(c.covarianceStrength > 0 && c.directionalSendCovariance > 0),"single covariance stage")
         if name == "J15-4" {
-            try expect(c.confidenceProtection && c.directionalSendCovariance > 0 && c.lateSendBudgetEnabled,"experiment switches")
+            try expect(c.confidenceProtection, "J15-4 surviving switches active")
             let report = try SpatialAudit.run(s)
             let names = report.planes.map(\.plane)
-            try expect(names.contains(where: { $0.hasPrefix("primaryAfterEM") }) &&
-                       names.contains(where: { $0.hasPrefix("primaryAfterWPE") }),"independent snapshots")
+            try expect(names.contains(where: { $0.hasPrefix("paPrimaryAfterSplit") }) &&
+                       names.contains(where: { $0.hasPrefix("paAmbientAfterSplit") }),"independent snapshots")
             try expect(report.foldError < 1e-6 && report.residualRetention.allSatisfy { ($0 ?? -1) >= 0 && ($0 ?? 2) <= 1 },"fold and confidence bounds")
             _ = try JSONEncoder().encode(report)
             print("PASS diagnostic planes",names,"fold",report.foldError,"band retention",report.residualRetention)

@@ -55,10 +55,6 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
         }
         p.spatial.normalize()
         p.spatial.canonicalizePortablePreferences()
-        // Decode has already migrated legacy HF shaping to Side gain. Make
-        // obsolete values canonical in portable presets, so exported JSON
-        // can omit them without changing the decoded settings on re-import.
-        p.spatial.next.mastering = nil
         p.filter.normalize()
         return p
     }

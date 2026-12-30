@@ -3,7 +3,14 @@ import JacketCore
 
 func checkSpatialQuickControls() throws {
     let file = URL(fileURLWithPath: "Experiments/014/Presets/M0.json")
-    let original = try ListeningPreset.imported(Data(contentsOf: file), existing: []).spatial
+    var original = try ListeningPreset.imported(Data(contentsOf: file), existing: []).spatial
+    original.selectPAModel(SpatialModelVersion.legacy)
+    original.next.ambient = .diffuse
+    original.experiments.parametricScene = true
+    original.next.room = .calibrated
+    original.roomEnabledAcrossLayouts = true
+    original.sideReverbBlend = 0.4
+    original.next.lateEnabled = true
     let config = SpatialPrepConfig(settings: original)
     try expect(SpatialQuickControl.allCases.allSatisfy { $0.isActive(in: original, effective: config) },
                "M0 shortcut mapping must be fully active")
@@ -21,7 +28,7 @@ func checkSpatialQuickControls() throws {
     }
     // Restoring a default diffusion amount must restore its absent encoded form.
     var implicitDefault = SpatialSettings.adaptiveReference
-    implicitDefault.next.ambient = .multiband
+    implicitDefault.next.ambient = .diffuse
     var edited = implicitDefault
     SpatialQuickControl.diffusion.set(0.22, in: &edited)
     SpatialQuickControl.diffusion.restore(from: implicitDefault, in: &edited)
@@ -37,21 +44,14 @@ func checkSpatialQuickControls() throws {
                "disabled spatial mode surfaced controls")
     var s = SpatialSettings.adaptiveReference
     s.sideAzimuthDeg = 40
-    s.next.refinement = .wpe
     s.next.centerAllocation = 0
     s.chooseFront(.center)
-    try expect(s.frontLayout == .center && s.next.refinement == .combined &&
-               s.frontAzimuths == [-40,40,0], "center needs NMF and preserves WPE")
-    s.chooseFront(.five)
-    try expect(s.frontAzimuths == [-40,40,0,-20,20] && !s.next.independentCenter, "exclusive front layout")
-    s.next.backend = .phase
-    try expect(s.frontLayout == .pair, "PHASE front fallback")
-    s.next.backend = .hrtfHQ
-    s.next.ambient = .multiband
-    s.next.diffusionAmount = 0
-    try expect(s.frontLayout == .five && s.ambientAzimuths.count == 2, "rear pair")
-    s.next.diffusionAmount = 0.5
-    try expect(s.ambientAzimuths.count == 4, "multiband diffusion")
+    try expect(s.frontLayout == .center && abs(s.next.centerAllocation - 0.35) < 1e-12 &&
+               s.frontAzimuths == [-40,40,0], "center recovers 0.35 allocation")
+    s.chooseFront(.pair)
+    try expect(s.frontAzimuths == [-40,40] && !s.next.independentCenter, "pair front layout")
+    s.next.ambient = .diffuse
+    try expect(s.frontLayout == .pair && s.ambientAzimuths.count == 4, "diffuse four-point ambient")
     s.adaptiveAmbientBlend = 0
     try expect(s.frontLayout == .pair && s.ambientAzimuths.isEmpty, "bypass analysis")
 
@@ -72,14 +72,21 @@ func checkSpatialQuickControls() throws {
     var ms = original
     ms.layout = .msThree
     ms.erEnabled = true
-    ms.next.room = .jacket
+    ms.next.room = .apple
     ms.sideReverbBlend = 0
     ms.centerReverbBlend = 0.2
+    ms.next.lateEnabled = true
     let midOnly = SpatialPrepConfig(settings: ms)
-    try expect(ms.hasRoomSend && [SpatialQuickControl.reflections, .late].allSatisfy {
-        $0.isActive(in: ms, effective: midOnly)
-    }, "Mid-only wet signal must expose both Jacket room shortcuts")
-    ms.next.room = .apple
+    try expect(ms.hasRoomSend && !SpatialQuickControl.reflections.isActive(in: ms, effective: midOnly) &&
+               SpatialQuickControl.late.isActive(in: ms, effective: midOnly),
+               "Apple room exposes late level but not separate early gain")
+    var calS = SpatialSettings.modeDefaults(.adaptive)
+    calS.enabled = true; calS.layout = .adaptive; calS.next.room = .calibrated
+    calS.roomEnabledAcrossLayouts = true; calS.sideReverbBlend = 0.3; calS.next.lateEnabled = true
+    let calCfg = SpatialPrepConfig(settings: calS)
+    try expect(SpatialQuickControl.reflections.isActive(in: calS, effective: calCfg) &&
+               SpatialQuickControl.late.isActive(in: calS, effective: calCfg),
+               "calibrated room exposes early and late controls")
     let apple = SpatialPrepConfig(settings: ms)
     try expect(!SpatialQuickControl.reflections.isActive(in: ms, effective: apple) &&
                SpatialQuickControl.late.isActive(in: ms, effective: apple), "Apple exposes late but not separate early gain")
@@ -94,15 +101,14 @@ func checkSpatialQuickControls() throws {
     ms.normalize()
     try expect(SpatialPrepConfig(settings: ms).hfSoftenFcHz == 3000, "undoing the mid edit must restore the original high cutoff")
 
-    ms.next.backend = .phase
     ms.next.room = .calibrated
     ms.normalize()
     try expect(ms.effectiveBackend == .hrtfHQ && ms.effectiveRoomEngine == .apple,
-               "unsupported layout must use safe defaults")
+               "unsupported layout must use Apple room fallback")
     ms.layout = .directStereo
     ms.normalize()
-    try expect(ms.usesPhase && ms.next.room == .calibrated, "a layout round trip must not erase preferences")
-    ms.next.backend = .hrtfHQ
+    try expect(ms.effectiveRoomEngine == .calibrated && ms.next.room == .calibrated,
+               "a layout round trip must not erase calibrated room preferences")
     ms.next.lateEnabled = true
     try expect(!ms.hasRoomSend && ms.hasArtificialRoomWetSignal, "separate tail is not silenced by the early send")
     ms.erEnabled = false
@@ -117,14 +123,10 @@ func checkSpatialQuickControls() throws {
     var separate = SpatialSettings()
     separate.layout = .crossfeed
     separate.activeCrossfeedGain = -21
-    separate.selectLayout(.speakerNatural)
-    try expect(separate.activeCrossfeedGain == -12, "standalone edits must not change legacy natural mode")
-    separate.activeCrossfeedGain = -8
-    separate.selectLayout(.crossfeed)
-    try expect(separate.activeCrossfeedGain == -21, "legacy edits must not change standalone mode")
+    separate.activeCrossfeedGain = -18
+    try expect(abs(separate.activeCrossfeedGain - -18) < 1e-9, "crossfeed direct write")
     // Names and activation conditions match the advanced panels and DSP.
-    try expect(SpatialQuickControl.primary.title == "声像保真" &&
-               SpatialQuickControl.transient.title == "主声瞬态保留",
-               "shortcut titles must not diverge from advanced parameter names")
+    try expect(SpatialQuickControl.primary.title == "声像保真" && SpatialQuickControl.allCases.count == 5,
+               "shortcut titles and remaining set")
     print("PASS  spatial shortcut activation, bounded mapping, scoped undo and effective settings")
 }

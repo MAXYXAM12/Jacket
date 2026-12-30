@@ -219,7 +219,8 @@ public enum SpatialBinauralLab {
         headroomGain: Float,
         yawDeg: Double,
         nonfinite: inout Int,
-        isCancelled: () -> Bool = { false }
+        isCancelled: () -> Bool = { false },
+        stereoBed: Bool = false
     ) async throws -> (left: [Double], right: [Double]) {
         guard AppleCapabilities.spatialMixer else { throw LabError.unavailable("当前系统未提供 Spatial Mixer") }
         let rate = stereo.format.sampleRate
@@ -228,7 +229,6 @@ public enum SpatialBinauralLab {
         }
         var s = settingsIn
         s.trackingEnabled = false
-        if s.usesPhase { s.next.backend = .hrtfHQ }
         s.normalize()
 
         var engine: AVAudioEngine? = AVAudioEngine()
@@ -245,7 +245,7 @@ public enum SpatialBinauralLab {
         do {
             try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 2048)
             renderer.apply(s)
-            try renderer.connect(layout: layout, outputFormat: format)
+            try renderer.connect(layout: layout, outputFormat: format, stereoBed: stereoBed)
             renderer.setHeadroomGain(max(0, min(1, headroomGain)))
             renderer.setAdaptiveAudition(.combined)
             engine.prepare()
@@ -256,7 +256,7 @@ public enum SpatialBinauralLab {
         } catch {
             throw LabError.render("图调度失败：\(error.localizedDescription)")
         }
-        guard renderer.isConnected, !renderer.phaseActive else {
+        guard renderer.isConnected else {
             throw LabError.render("空间图未处于离线双耳状态：\(renderer.graphEvidence)")
         }
         guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048) else { throw LabError.render("输出缓冲分配失败") }
@@ -335,7 +335,7 @@ public enum SpatialBinauralLab {
         }
 
         let cfg = SpatialPrepConfig(settings: s)
-        guard let ch = SpatialPreprocessor.process(stereo: inBuf, config: cfg, music: MusicGuidance(), tailFrames: tail, isCancelled: isCancelled) else {
+        guard let ch = SpatialPreprocessor.process(stereo: inBuf, config: cfg, tailFrames: tail, isCancelled: isCancelled) else {
             throw LabError.render("SpatialPreprocessor 返回空（可能被取消或缓冲异常）")
         }
         let headroomGain: Float = (peakProtection && !linearIR) ? SpatialHeadroom.gain(channels: ch, original: inBuf, ceilingDb: ceilingDb, programFrames: bodyFrames) : 1.0
@@ -519,7 +519,7 @@ public enum SpatialBinauralLab {
     }
 
     private static func referenceBinaural(rate: Double, backend: SpatialBackend, fixture: LabMusicFixture) async throws -> (left: [Double], right: [Double]) {
-        let be: SpatialBackend = backend == .automatic ? .automatic : .hrtfHQ
+        let be: SpatialBackend = .hrtfHQ
         let key = "\(Int(rate.rounded()))|\(be.rawValue)"
         if let hit = referenceCache[key] { return hit }
         let tailFrames = Int(1.2 * rate)
@@ -541,10 +541,10 @@ public enum SpatialBinauralLab {
         }
 
         do {
-            let s = cleanReferenceSettings(layout: .ambienceBed, backend: be)
+            let s = cleanReferenceSettings(layout: .directStereo, backend: be)
             let ambBed = makeStereoBuffer(fixture.ambientL, fixture.ambientR, rate: rate, frames: total)!
-            let ch = SpatialChannels(layout: .ambienceBed, buffers: [], monoFormat: nil, stereoBuffer: ambBed)
-            let out = try await renderGraph(channels: ch, stereo: ambBed, layout: .ambienceBed, settings: s, frames: total, headroomGain: 1, yawDeg: 0, nonfinite: &nonfinite)
+            let ch = SpatialChannels(layout: .directStereo, buffers: [], monoFormat: nil, stereoBuffer: ambBed)
+            let out = try await renderGraph(channels: ch, stereo: ambBed, layout: .directStereo, settings: s, frames: total, headroomGain: 1, yawDeg: 0, nonfinite: &nonfinite, stereoBed: true)
             for i in 0..<total { refL[i] += out.left[i]; refR[i] += out.right[i] }
         }
 
@@ -556,7 +556,7 @@ public enum SpatialBinauralLab {
     // MARK: - Basis Gram cache for NNLS direction estimation
 
     private static func basisSet(rate: Double, backend: SpatialBackend, start: Int, winCount: Int) async throws -> LabBasisSet {
-        let be: SpatialBackend = backend == .automatic ? .automatic : .hrtfHQ
+        let be: SpatialBackend = .hrtfHQ
         let winStart = max(0, start - 128)
         let key = "\(Int(rate.rounded()))|\(be.rawValue)|\(winStart)|\(winCount)"
         if let hit = basisCache[key] { return hit }
@@ -703,8 +703,7 @@ public enum SpatialBinauralLab {
         var s = input.settings
         s.normalize()
         let storedBackend = s.next.backend
-        let renderBackend: SpatialBackend = backend == .phase ? .hrtfHQ : backend
-        let phaseFallback = storedBackend == .phase || backend == .phase
+        let renderBackend: SpatialBackend = backend
         s.next.backend = renderBackend
         s.normalize()
 
@@ -720,10 +719,7 @@ public enum SpatialBinauralLab {
         )
 
         var notes: [String] = []
-        if phaseFallback {
-            notes.append("PHASE 不支持离线双耳基准渲染，评测使用 HRTF HQ 后端（副本回退，不修改原设置）。")
-        }
-        if storedBackend != renderBackend && storedBackend != .phase {
+        if storedBackend != renderBackend {
             notes.append("离线评测统一渲染后端：\(renderBackend.rawValue)（预设存储后端 \(storedBackend.rawValue)）。")
         }
 

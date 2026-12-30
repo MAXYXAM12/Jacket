@@ -123,6 +123,7 @@ struct BasicSettingsView: View {
         case "param:ceilingDb": target = "param:ceilingDb"
         case "param:normalization", "param:normalizationEnabled", "param:normalizationTargetLufs": target = "param:normalization"
         case "param:spatialHeadroom": target = "param:spatialHeadroom"
+        case "param:outputLimiter": target = "param:outputLimiter"
         case "param:upsampling": target = "param:upsampling"
         case "param:converter": target = "param:converter"
         case "param:factor": target = "param:factor"
@@ -797,7 +798,7 @@ struct BasicSettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("三级增益保护，各司其职")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("① 前级静态峰值保护（电平页，整体衰减不动态压缩） → ② 空间静态余量（L10，多总线求和预留余量） → ③ 双耳后级限幅（空间调校 L10，Apple Peak Limiter）。")
+                    Text("① 前级静态峰值保护（上方峰值余量，整体衰减不动态压缩） → ② 空间静态余量（随峰值余量按多总线求和预留） → ③ 双耳后级限幅（下方开关，Apple Peak Limiter）。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -849,12 +850,6 @@ struct BasicSettingsView: View {
                     }
 
                     LabeledSwitchRow(title: "独占输出（Hog Mode）", isOn: $player.hogModeEnabled)
-                        .disabled(player.usesSystemPhaseOutput)
-                    if player.usesSystemPhaseOutput {
-                        Text("PHASE 实际使用系统默认输出，设备选择仅保存为 Apple HRTF 路径偏好；Jacket 音量为软件衰减。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
 
                     LabeledContent("设备最高支持采样率", value: player.deviceMaximumRateSummary)
                     HStack {
@@ -1036,20 +1031,24 @@ struct BasicSettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                anchorBox("param:outputLimiter") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        LabeledSwitchRow(title: "双耳后级限幅（Peak Limiter）", isOn: $player.spatialSettings.outputLimiter)
+                        Text("在双耳渲染之后限制峰值：普通渲染挂载系统 Apple Peak Limiter（阈值由系统组件自身决定），自定义 HRIR 路径用上方「峰值目标」做联动限幅。Crossfeed 不挂载；纯线性外化/保真预设默认关闭。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
                 anchorBox("param:spatialHeadroom") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("双耳后级限幅与空间静态余量")
-                                .font(.system(size: 12, weight: .medium))
-                            Text("后级限幅开关位于空间调校 L10 层级；空间静态余量随上方「整曲峰值余量」自动计算。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("去空间调校 L10") {
-                            navigator.open("spatial", anchor: "param:outputLimiter", tier: .advanced)
-                        }
-                        .controlSize(.small)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("空间静态余量（随整曲峰值余量联动）")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("空间静态余量无需手动开关：开启上方「整曲峰值余量」后自动按各空间总线峰值求和计算保守衰减；关闭整曲峰值余量时按纯线性路径输出，数字峰值余量由 Core Audio 后级衰减承担。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -1163,7 +1162,7 @@ struct BasicSettingsView: View {
         if player.peakProtection && player.canUsePeakHeadroom { parts.append("输出余量") }
         parts.append("Float32")
         if player.spatialSettings.enabled { parts.append(player.spatialSettings.signalPath) }
-        parts.append(player.spatialSettings.enabled && player.spatialSettings.usesPhase ? "系统默认输出" : "Core Audio")
+        parts.append("Core Audio")
         return parts.joined(separator: " → ")
     }
 

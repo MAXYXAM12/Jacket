@@ -133,7 +133,7 @@ func checkParametricWienerP2Integration() throws {
     for i in 0..<n { serialDiff = max(serialDiff, abs(Double(oSer.pl[i] - oProd.pl[i])), abs(Double(oSer.pr[i] - oProd.pr[i]))) }
     try expect(serialDiff < 1e-5, "serial vs parallel P2 mismatch: \(serialDiff)")
 
-    let smoothed = try require(ParametricWienerPAModel(sampleRate: fs, stateSpacePrior: true), "P2 E7 init")
+    let smoothed = try require(ParametricWienerPAModel(sampleRate: fs, statisticalShrinkage: 0.95), "P2 high-shrink init")
     func runSmooth(_ left: [Float], _ right: [Float], parallel: Bool) throws -> ([Float], [Float]) {
         let o = try runP2Model({ x, y, a, b, c, d, count in
             smoothed.process(left: x, right: y, primaryLeft: a, primaryRight: b,
@@ -147,8 +147,8 @@ func checkParametricWienerP2Integration() throws {
     for i in 0..<n {
         mirror = max(mirror, abs(Double(normal.0[i] - flipped.1[i])), abs(Double(normal.1[i] - flipped.0[i])))
     }
-    try expect(mirror < 1e-5 && normal.0 != oProd.pl, "E7 serial L/R mirror or activation failed: \(mirror)")
-    print(String(format: "PASS P2 E7 mirror across parallel and serial paths %.2e", mirror))
+    try expect(mirror < 1e-5 && normal.0 != oProd.pl, "high-shrink mirror or parameter activation failed: \(mirror)")
+    print(String(format: "PASS P2 shrinkage change and mirror across paths %.2e", mirror))
     print(String(format: "PASS P2 integration: production==benchmark frozen P2 (max diff %.2e), closure %.2e, external prior blend active (%.4f), serial diff %.2e",
                  maxProtoDiff, maxComp, extEffect, serialDiff))
 }

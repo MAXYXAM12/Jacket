@@ -43,7 +43,7 @@ func profileCache(seconds: Int) throws {
         fflush(stdout)
     }
     let gate = StreamingDecodeGate(leadSeconds:12)
-    let work = PreparationWork(expectsMusic:false,prefix:{ audio,n in
+    let work = PreparationWork(prefix:{ audio,n in
         gate.orient(to:Double(n)/96000)
         if count == 0, let ptr = audio.spatial?.buffers.first?.floatChannelData?[0] {
             reference = Array(UnsafeBufferPointer(start:ptr,count:min(65536,n)))

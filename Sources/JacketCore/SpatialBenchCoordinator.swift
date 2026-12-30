@@ -470,7 +470,7 @@ public enum SpatialLabCoordinator {
     }
 
     public static func runInProcess(job: SpatialLabJob, progress: @escaping @Sendable (SpatialLabProgress) -> Void = { _ in }) async throws -> SpatialLabReport {
-        let backend: SpatialBackend = job.backend == .phase ? .hrtfHQ : job.backend
+        let backend: SpatialBackend = job.backend
         if job.mode == .scoreOnly {
             let w = SpatialScoreWeights.preset(for: job.goal)
             let batch: SpatialBatchEvaluator = { candidates, weights, goal, rate, be, useBinaural, offset, cb in
@@ -501,7 +501,7 @@ public enum SpatialLabCoordinator {
         return SpatialLabReport(
             mode: .optimize, goal: req.goal, osBuild: SpatialBasisProbe.currentOSBuild,
             spatialMixerAvailable: AppleCapabilities.spatialMixer, sampleRate: req.sampleRate,
-            backendRaw: (req.backend == .phase ? SpatialBackend.hrtfHQ : req.backend).rawValue,
+            backendRaw: req.backend.rawValue,
             scoredCandidates: [], optimization: result,
             notes: ["optimize 总分显示口径：scores.weightedScore(weights: report.optimization.weights)。finalists 与 baseline 均为留出集同口径结果。"]
         )
@@ -537,7 +537,7 @@ public enum SpatialLabCoordinator {
         if !useWorkers {
             report = try await runInProcess(job: job, progress: progressProxy)
         } else if job.mode == .scoreOnly {
-            let be = job.backend == .phase ? .hrtfHQ : job.backend
+            let be = job.backend
             let w = SpatialScoreWeights.preset(for: job.goal)
             progressProxy(SpatialLabProgress(stage: "scoreOnly", stageTitle: "预设体检评分", completed: 0, total: max(1, job.candidates.count), message: "并行 worker 离线双耳评测启动"))
             let evaluator = makeWorkerBatchEvaluator(workDir: workDir, executableURL: exeURL!, workerCount: workerCount, progressURL: progressURL, progressState: state, registry: sharedRegistry, isCancelled: { Task.isCancelled })
@@ -561,11 +561,11 @@ public enum SpatialLabCoordinator {
                 goal: job.goal, sampleRate: job.sampleRate, backend: job.backend,
                 allowAppleBinaural: job.allowAppleBinaural
             )
-            let be: SpatialBackend = req.backend == .phase ? .hrtfHQ : req.backend
+            let be: SpatialBackend = req.backend
             let evaluator = makeWorkerBatchEvaluator(workDir: workDir, executableURL: exeURL!, workerCount: workerCount, progressURL: progressURL, progressState: state, registry: sharedRegistry, isCancelled: { Task.isCancelled })
             let wrappedEvaluator: SpatialBatchEvaluator = { candidates, weights, goal, rate, b, useBinaural, offset, cb in
                 state.updateStage(state.snapshot().0, state.snapshot().1, best: nil)
-                return try await evaluator(candidates, weights, goal, rate, b == .phase ? be : b, useBinaural, offset, cb)
+                return try await evaluator(candidates, weights, goal, rate, b, useBinaural, offset, cb)
             }
             let result = try await SpatialOptimizer.run(req, batchEvaluator: wrappedEvaluator, progress: progressProxy, isCancelled: { Task.isCancelled })
             report = SpatialLabReport(

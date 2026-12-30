@@ -41,12 +41,11 @@ func checkSpatialBasisProbe() async throws {
     draft.selectLayout(.adaptive)
     draft.adaptiveAmbientBlend = 0
     try expect(Page.visible(in:draft).contains(.ambient) && !draft.hasPA, "bypass hides the re-enable control")
-    try expect(Page.matching("wpe") == .analysis && Page.matching("空间 扩散") == .ambient &&
+    try expect(Page.matching("置信保护") == .analysis && Page.matching("空间 扩散") == .ambient &&
                Page.matching("头动") == .pose && Page.matching("HRIR") == .renderer &&
                Page.matching("M/S") == .bands && Page.matching("") == nil,"search routes")
     print("PASS Settings: 5 layout routes, bypass recovery and keyword navigation")
     // 1. Pure parameter and backend boundaries.
-    try expectBasisRejected(SpatialBasisRequest(backend: .phase, azimuthDeg: 30), label: "PHASE backend")
     try expectBasisRejected(SpatialBasisRequest(backend: .hrtfHQ, sampleRate: .nan, azimuthDeg: 30), label: "NaN rate")
     try expectBasisRejected(SpatialBasisRequest(backend: .hrtfHQ, sampleRate: 500, azimuthDeg: 30), label: "too low rate")
     try expectBasisRejected(SpatialBasisRequest(backend: .hrtfHQ, sampleRate: 1e6, azimuthDeg: 30), label: "too high rate")
@@ -62,17 +61,14 @@ func checkSpatialBasisProbe() async throws {
     var dirty = SpatialSettings.adaptiveReference
     dirty.enabled = true
     dirty.layout = .adaptive
-    dirty.next.backend = .phase
     dirty.roomEnabledAcrossLayouts = true
     dirty.trackingEnabled = true
     dirty.manualYawEnabled = false
     dirty.outputLimiter = true
-    dirty.primaryBassProtection = 0.91
-    dirty.next.covarianceStrength = 0.87
     let dirtySnapshot = dirty
     let cleanProbeSettings = try SpatialBasisProbe.makeSettings(
         for: SpatialBasisRequest(backend: .hrtfHQ, azimuthDeg: -30), base: dirty)
-    try expect(cleanProbeSettings.next.backend == .hrtfHQ && !cleanProbeSettings.usesPhase &&
+    try expect(cleanProbeSettings.next.backend == .hrtfHQ &&
                !cleanProbeSettings.effectiveRoomEnabled && !cleanProbeSettings.trackingEnabled &&
                cleanProbeSettings.manualYawEnabled && !cleanProbeSettings.outputLimiter &&
                cleanProbeSettings.sideAzimuthDeg == 30, "probe did not isolate renderer from dirty settings")
@@ -82,14 +78,10 @@ func checkSpatialBasisProbe() async throws {
     let baseReq = SpatialBasisRequest(backend: .hrtfHQ, sampleRate: 48_000, azimuthDeg: 30)
     let keyBase = basisContextFingerprint(for: baseReq, base: dirty, placedAzimuth: 30, osBuild: "B1")
     var unrelated = dirty
-    unrelated.next.covarianceStrength = 0.12
-    unrelated.primaryBassProtection = 0.05
     unrelated.primaryImagePreservation = 0.93
-    unrelated.directionalFocus = 0.77
     let keyUnrelated = basisContextFingerprint(for: baseReq, base: unrelated, placedAzimuth: 30, osBuild: "B1")
     try expect(keyBase == keyUnrelated, "unrelated P/A field caused probe cache miss")
 
-    var rBackend = baseReq; rBackend.backend = .automatic
     var rRate = baseReq; rRate.sampleRate = 44_100
     var rAz = baseReq; rAz.azimuthDeg = 31
     var rYaw = baseReq; rYaw.yawDeg = 10
@@ -97,7 +89,6 @@ func checkSpatialBasisProbe() async throws {
     var baseDist = dirty; baseDist.distanceReferenceMeters = dirty.distanceReferenceMeters + 0.5
     var baseRoll = dirty; baseRoll.distanceRolloffFactor = dirty.distanceRolloffFactor + 0.25
     let variantKeys = [
-        basisContextFingerprint(for: rBackend, base: dirty, placedAzimuth: 30, osBuild: "B1"),
         basisContextFingerprint(for: rRate, base: dirty, placedAzimuth: 30, osBuild: "B1"),
         basisContextFingerprint(for: rAz, base: dirty, placedAzimuth: 31, osBuild: "B1"),
         basisContextFingerprint(for: rYaw, base: dirty, placedAzimuth: 30, osBuild: "B1"),
@@ -128,7 +119,6 @@ func checkSpatialBasisProbe() async throws {
     var requests: [SpatialBasisRequest] = []
     let azimuths: [Double] = [-120, -110, -65, -45, -30, -15, 0, 15, 30, 45, 65, 110, 120]
     for az in azimuths { requests.append(SpatialBasisRequest(backend: .hrtfHQ, azimuthDeg: az, impulseAmplitude: amp)) }
-    for az in [-30.0, 0, 30] { requests.append(SpatialBasisRequest(backend: .automatic, azimuthDeg: az, impulseAmplitude: amp)) }
     // Yaw equivariance pairs: (az=30, yaw=30) == (az=0, yaw=0); (az=30, yaw=60) == (az=-30, yaw=0).
     requests.append(SpatialBasisRequest(azimuthDeg: 30, yawDeg: 30, impulseAmplitude: amp))
     requests.append(SpatialBasisRequest(azimuthDeg: 30, yawDeg: 60, impulseAmplitude: amp))
@@ -204,30 +194,24 @@ func checkSpatialBasisProbe() async throws {
                abs((repeatA.itdMicroseconds ?? 0) - (repeatB.itdMicroseconds ?? 0)) < 1e-6 &&
                abs(repeatA.iacc - repeatB.iacc) < 1e-9, "repeated offline HRTF measurement not repeatable")
 
-    // Apple Auto keeps context honest and produces lateralized output.
-    let autoLeft = try find { $0.request.backend == .automatic && $0.context.placedAzimuthDeg == -30 }
-    try expect(autoLeft.context.rendererLabel == "Apple Auto" && autoLeft.graphEvidence.contains("Apple Auto") &&
-               autoLeft.ildDb > 5 && autoLeft.context.fingerprint() != m30.context.fingerprint(),
-               "Apple Auto context or rendering algorithm mislabeled")
-
     // Print concise measured reference rows for auditability.
-    for row in [center, m15, m30, m45, autoLeft] {
+    for row in [center, m15, m30, m45] {
         print(String(format: "  measured %@ az=%+.0f yaw=%+.0f ILD=%+.3f dB ITD=%@ IACC=%.4f",
                      row.context.rendererLabel, row.context.placedAzimuthDeg, row.context.yawDeg,
                      row.ildDb, row.itdMicroseconds.map { String(format: "%+.1f µs", $0) } ?? "nil", row.iacc))
     }
 
     // 5. Isolated JacketAnalyzer subprocess via AppleWorker (async) + dirty base preset round trip.
-    // Includes one PHASE request to prove mixed batches reject it into `errors` only.
+    // Includes one invalid azimuth request to prove mixed batches isolate errors.
     let subRequests = [
         SpatialBasisRequest(backend: .hrtfHQ, sampleRate: 48_000, azimuthDeg: -30, impulseAmplitude: amp),
         SpatialBasisRequest(backend: .hrtfHQ, sampleRate: 48_000, azimuthDeg: 110, impulseAmplitude: amp),
-        SpatialBasisRequest(backend: .phase, sampleRate: 48_000, azimuthDeg: 30, impulseAmplitude: amp)
+        SpatialBasisRequest(backend: .hrtfHQ, sampleRate: 48_000, azimuthDeg: 170, impulseAmplitude: amp)
     ]
     let remote = try await AppleWorker.spatialBasis(SpatialBasisScanJob(requests: subRequests, baseSettings: dirty))
     try expect(remote.spatialMixerAvailable && remote.samples.count == 2 && remote.errors.count == 1 &&
-               remote.errors[0].request.backend == .phase && remote.errors[0].message.contains("PHASE"),
-               "isolated worker did not isolate PHASE request into errors")
+               remote.errors[0].request.azimuthDeg == 170,
+               "isolated worker did not isolate invalid request into errors")
     let inProcess = SpatialBasisProbe.scan(Array(subRequests.prefix(2)), baseSettings: dirty)
     try expect(inProcess.samples.count == 2, "in-process comparison scan failed")
     for (a, b) in zip(remote.samples, inProcess.samples) {
@@ -286,7 +270,7 @@ private func checkProbeAnalysis() throws {
             let decoded = try? SpatialBasisScanReport.readSweep(invalid)
             try expect(decoded == nil,"invalid scan accepted")
         }
-        for backend in [SpatialBackend.hrtfHQ, .automatic] {
+        for backend in [SpatialBackend.hrtfHQ] {
             for quick in [true,false] {
                 keys.insert(SpatialCalibrationReport.contextKey(backend:backend,sampleRate:rate,osBuild:build,quick:quick))
                 var settings = SpatialSettings.adaptiveReference
@@ -308,7 +292,7 @@ private func checkProbeAnalysis() throws {
             }
         }
     }
-    try expect(keys.count == 16 && SpatialCalibrationReport.linkedSDK > 0, "calibration key collision or SDK missing")
+    try expect(keys.count == SpatialProbePlan.rates.count * 2 && SpatialCalibrationReport.linkedSDK > 0, "calibration key collision or SDK missing")
     try expect(ProbeSpectrum.measure([Double](repeating:0,count:100),[Double](repeating:0,count:100),rate:48000,impulse:0.25) == nil, "silent input")
     try expect(SpatialProbePlan.three(target:0,alpha:45) == [0,0,1] &&
                SpatialProbePlan.three(target:-45,alpha:45) == [1,0,0] &&

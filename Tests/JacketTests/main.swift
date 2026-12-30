@@ -1123,9 +1123,6 @@ if CommandLine.arguments.contains("--spatial-14") {
 if CommandLine.arguments.contains("--yaw-calibration") {
     do { try checkHeadYawCalibration(); exit(0) } catch { print("FAIL",error); exit(1) }
 }
-if CommandLine.arguments.contains("--diffusion") {
-    do { try checkDiffusion(); exit(0) } catch { print("FAIL",error); exit(1) }
-}
 if CommandLine.arguments.contains("--directional-room") {
     do { try checkDirectionalRoom(); exit(0) } catch { print("FAIL",error); exit(1) }
 }
@@ -1192,52 +1189,6 @@ if CommandLine.arguments.contains("--compare-src") {
 }
 if CommandLine.arguments.contains("--apple-src") {
     do { try checkMastering(); exit(0) } catch { print("FAIL", error); exit(1) }
-}
-if let index = CommandLine.arguments.firstIndex(of: "--check-instrument-routing") {
-    guard index + 1 < CommandLine.arguments.count else { exit(64) }
-    Task {
-        do {
-            try await checkInstrumentRouting(url: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
-            exit(0)
-        } catch { print(error); exit(1) }
-    }
-    dispatchMain()
-}
-if CommandLine.arguments.contains("--apple-music-analysis") {
-    Task {
-        do {
-            let url = try makeTestFile(rate:44100, seconds:16)
-            defer { try? FileManager.default.removeItem(at:url) }
-            let result = await AppleWorker.guidance(url)
-            print(result.status, "activity", result.vocal.count, result.drum.count, result.bass.count)
-            if AppleCapabilities.music {
-                try expect(!result.vocal.isEmpty || !result.drum.isEmpty || !result.bass.isEmpty,
-                           "AppleCapabilities.music 为真但返回空活动曲线（\(result.status)）")
-            }
-            var settings = SpatialSettings.adaptiveReference
-            settings.next.understand = true
-            let prepared = try AudioPipeline.prepare(url:url, targetSampleRate:44100,peakProtection:false,
-                ceilingDb:-1,spatial:SpatialPrepConfig(settings:settings),music:result)
-            try expect(prepared.spatial?.routed.count == 2 && prepared.buffer.frameLength == 705600, "音乐分析后准备失败")
-            print("PASS  Analysis isolation and subsequent DSP preparation")
-            exit(0)
-        } catch { print(error); exit(1) }
-    }
-    dispatchMain()
-}
-if let idx = CommandLine.arguments.firstIndex(of:"--refinement") {
-    do {
-        try expect(idx+1 < CommandLine.arguments.count, "supply F preset path")
-        try checkRefinement(CommandLine.arguments[idx+1])
-        exit(0)
-    } catch { print("FAIL",error); exit(1) }
-}
-if let idx = CommandLine.arguments.firstIndex(of:"--separation") {
-    do {
-        try expect(idx+1 < CommandLine.arguments.count, "supply F preset path")
-        try checkSeparation(CommandLine.arguments[idx+1])
-        exit(0)
-    } catch { print("FAIL",error); exit(1) }
 }
 if CommandLine.arguments.contains("--spatial-dsp") {
     do {

@@ -36,14 +36,10 @@ public enum SpatialStageCatalog {
         s.sideReverbBlend = 0
         s.centerReverbBlend = 0
         s.bassMonoEnabled = false
-        s.directionalFocus = 0
         s.primaryImagePreservation = 0.35
-        s.primaryTransientProtection = 0.65
-        s.primaryBassProtection = 0.6
         s.primaryImbalanceConstraint = 0.85
         s.primaryAmbientLearning = 0.9
         s.primaryStatisticalShrinkage = 0.65
-        s.stabilizeCenter = true
         s.speakerRadiusMeters = 1.5
         s.sideDistanceFactor = 1
         s.centerDistanceFactor = 1
@@ -54,8 +50,6 @@ public enum SpatialStageCatalog {
         s.roomEnabledAcrossLayouts = false
         s.erEnabled = false
         s.next.adaptiveRoom = false
-        s.next.refinement = .off
-        s.next.understand = false
         s.next.backend = .hrtfHQ
         s.outputLimiter = false
         s.trackingEnabled = false
@@ -73,12 +67,6 @@ public enum SpatialStageCatalog {
         out.normalize()
         return SpatialStageCandidate(id: id, label: label, stage: stage, settings: out,
                                      peakProtection: peakProtection, ceilingDb: -1.0, outputLimiter: limiter)
-    }
-
-    private static func setRefine(_ s: inout SpatialSettings, _ mode: RefinementMode, sustain: Bool = false, continuity: Bool = false) {
-        s.next.refinement = mode
-        s.next.sustainProtectionEnabled = sustain
-        s.experiments.refineContinuity = continuity
     }
 
     private static func applyRoomEngine(_ s: inout SpatialSettings, _ engine: RoomEngine, scale: SpatialReverbPreset = .mediumRoom,
@@ -100,9 +88,8 @@ public enum SpatialStageCatalog {
     public static func stageKeys() -> [String] {
         var keys = [
             "paModel", "paFlagsV1",
-            "refine:v1", "refine:p2", "refine:apes",
             "layout", "ambientRoute:v1", "ambientRoute:p2", "ambientRoute:apes", "frontStructure:v1", "frontStructure:p2", "frontStructure:apes",
-            "roomEngine", "roomEngineDS", "roomScales", "roomCalibratedFeatures", "roomJacketFeatures",
+            "roomEngine", "roomEngineDS", "roomScales", "roomCalibratedFeatures",
             "outputProtection", "backend", "streaming", "presets", "presetsLinear"
         ]
         keys.sort()
@@ -125,9 +112,6 @@ public enum SpatialStageCatalog {
             ] {
                 out.append(cand(id, title, stage, baselineSettings(modelKey: mk)))
             }
-            var pv2 = baselineSettings(modelKey: "v1")
-            pv2.modelVersion = SpatialModelVersion.posteriorWiener
-            out.append(cand("posteriorWiener", "统一后验 Wiener v2（隐藏）", stage, pv2))
 
             var enh = baselineSettings(modelKey: "v1")
             enh.primaryAmbientAlgorithm = .enhanced
@@ -146,49 +130,14 @@ public enum SpatialStageCatalog {
             var out: [SpatialStageCandidate] = []
             let b = baselineSettings(modelKey: "v1")
             out.append(cand("v1.base", "v1 基线", stage, b))
-            var s1 = b; s1.next.multiResolution = true
-            out.append(cand("v1.multiRes", "v1 + 多分辨率", stage, s1))
             var s2 = b; s2.next.confidenceProtectionEnabled = true
             out.append(cand("v1.confProtect", "v1 + 主声置信保护", stage, s2))
-            var s3 = b; s3.stabilizeCenter = false
-            out.append(cand("v1.noStabilize", "v1 关闭稳定中央声像", stage, s3))
-            var s4 = b; s4.experiments.stateSpacePrior = true
-            out.append(cand("v1.stateSpace", "v1 + E7 状态空间先验", stage, s4))
-            var s5 = b; s5.directionalFocus = 0.4; s5.primaryImagePreservation = 0.4
-            out.append(cand("v1.focus0.4", "v1 + 方向聚焦 0.4（ip0.4）", stage, s5))
-            var s6 = b; s6.primaryTransientProtection = 0.95
-            out.append(cand("v1.trans0.95", "v1 起音保护 0.95", stage, s6))
-            var s7 = b; s7.primaryTransientProtection = 0.3
-            out.append(cand("v1.trans0.3", "v1 起音保护 0.3", stage, s7))
-            var s8 = b; s8.primaryBassProtection = 0.92
-            out.append(cand("v1.bass0.92", "v1 低频保护 0.92", stage, s8))
-            var s9 = b; s9.primaryBassProtection = 0.25
-            out.append(cand("v1.bass0.25", "v1 低频保护 0.25", stage, s9))
             var s10 = b; s10.primaryStatisticalShrinkage = 0.9
             out.append(cand("v1.shrink0.9", "v1 统计收缩 0.9", stage, s10))
             var s11 = b; s11.primaryStatisticalShrinkage = 0.2
             out.append(cand("v1.shrink0.2", "v1 统计收缩 0.2", stage, s11))
-            return out
-
-        case "refine":
-            var out: [SpatialStageCandidate] = []
-            let b = baselineSettings(modelKey: modelKey)
-            let mTag = modelKey.uppercased()
-            out.append(cand("\(modelKey).off", "\(mTag) 无精修", stage, b))
-            var s1 = b; setRefine(&s1, .nmf)
-            out.append(cand("\(modelKey).nmf", "\(mTag) NMF", stage, s1))
-            var s2 = b; setRefine(&s2, .wpe, sustain: false)
-            out.append(cand("\(modelKey).wpe", "\(mTag) WPE", stage, s2))
-            var s3 = b; setRefine(&s3, .wpe, sustain: true)
-            out.append(cand("\(modelKey).wpeSus", "\(mTag) WPE+持续音保护", stage, s3))
-            var s4 = b; setRefine(&s4, .combined, sustain: false)
-            out.append(cand("\(modelKey).combined", "\(mTag) NMF+WPE", stage, s4))
-            var s5 = b; setRefine(&s5, .combined, sustain: true)
-            out.append(cand("\(modelKey).combinedSus", "\(mTag) NMF+WPE+持续音保护", stage, s5))
-            var s6 = b; setRefine(&s6, .nmf, sustain: false, continuity: true)
-            out.append(cand("\(modelKey).nmfCont", "\(mTag) NMF+跨窗连续", stage, s6))
-            var s7 = b; setRefine(&s7, .wpe, sustain: true, continuity: true)
-            out.append(cand("\(modelKey).wpeSusCont", "\(mTag) WPE+持续保护+跨窗连续", stage, s7))
+            var s12 = b; s12.primaryAmbientLearning = 0.5
+            out.append(cand("v1.learning0.5", "v1 环境学习 0.5", stage, s12))
             return out
 
         case "layout":
@@ -214,14 +163,6 @@ public enum SpatialStageCatalog {
             ms.normalize()
             out.append(cand("layout.msThree", "M/S 三路（±40°）", stage, ms))
 
-            var bed = SpatialSettings()
-            bed.enabled = true; bed.layout = .ambienceBed; bed.sideGain = 1; bed.centerGain = 1
-            bed.next.backend = .hrtfHQ; bed.roomEnabledAcrossLayouts = false; bed.erEnabled = false
-            bed.trackingEnabled = false; bed.manualYawEnabled = false; bed.outputLimiter = false
-            bed.speakerRadiusMeters = 1.5; bed.distanceReferenceMeters = 1.5; bed.distanceRolloffFactor = 0
-            bed.normalize()
-            out.append(cand("layout.ambienceBed", "立体声环境床（无分解）", stage, bed))
-
             var cf = SpatialSettings()
             cf.enabled = true; cf.layout = .crossfeed
             cf.naturalCrossfeedDb = -12; cf.naturalDelayMs = 0.28; cf.naturalCutoffHz = 1800
@@ -229,31 +170,16 @@ public enum SpatialStageCatalog {
             cf.normalize()
             out.append(cand("layout.crossfeed", "独立 Crossfeed（扬声器串音）", stage, cf))
 
-            var nat = ds
-            nat.layout = .speakerNatural
-            nat.naturalCrossfeedDb = -12; nat.naturalDelayMs = 0.28; nat.naturalCutoffHz = 1800
-            nat.normalize()
-            out.append(cand("layout.speakerNatural", "自然音箱（旧版隐藏）", stage, nat))
             return out
 
         case "ambientRoute":
             var out: [SpatialStageCandidate] = []
-            for r in [AmbientRoute.points, AmbientRoute.bed, AmbientRoute.quad, AmbientRoute.diffuse, AmbientRoute.multiband] {
+            for r in AmbientRoute.selectableRoutes {
                 var s = baselineSettings(modelKey: modelKey)
                 s.next.ambient = r
                 s.next.diffusionAmount = 0.8
                 out.append(cand("route.\(r.rawValue)", "环境路由 \(r.rawValue)", stage, s))
             }
-            var sCov = baselineSettings(modelKey: modelKey)
-            sCov.next.ambient = .multiband; sCov.next.diffusionAmount = 0.8
-            sCov.next.directionalSendCovarianceEnabled = true; sCov.next.covarianceStrength = 0.4
-            out.append(cand("route.multiband.sendCov", "分频扩散 + 发送协方差 0.4", stage, sCov))
-
-            var sResCov = baselineSettings(modelKey: modelKey)
-            sResCov.next.ambient = .multiband; sResCov.next.diffusionAmount = 0.8
-            sResCov.next.directionalSendCovarianceEnabled = false; sResCov.next.covarianceStrength = 0.4
-            out.append(cand("route.multiband.resCov", "分频扩散 + 残余协方差 0.4", stage, sResCov))
-
             var sPar = baselineSettings(modelKey: modelKey)
             sPar.next.ambient = .diffuse; sPar.experiments.parametricScene = true; sPar.next.diffusionAmount = 0.7
             out.append(cand("route.diffuse.parametric", "四向扩散 + E6 参数声源映射", stage, sPar))
@@ -261,22 +187,12 @@ public enum SpatialStageCatalog {
 
         case "frontStructure":
             var out: [SpatialStageCandidate] = []
-            out.append(cand("front.pair", "双音箱（无精修）", stage, baselineSettings(modelKey: modelKey)))
-            var pNmf = baselineSettings(modelKey: modelKey); pNmf.next.refinement = .nmf
-            out.append(cand("front.pairNmf", "双音箱 + NMF（LCR 等成本对照）", stage, pNmf))
-
-            var five = baselineSettings(modelKey: modelKey); five.next.fiveDirections = true
-            five.next.diffusionAmount = 0.5
-            out.append(cand("front.five", "五方向（无 NMF）", stage, five))
-            var fiveN = five; fiveN.next.refinement = .nmf
-            out.append(cand("front.fiveNmf", "五方向 + NMF", stage, fiveN))
-
-            for amt in [0.25, 0.35, 0.50, 0.75, 1.0] {
+            out.append(cand("front.pair", "双音箱（基础 P/A）", stage, baselineSettings(modelKey: modelKey)))
+            for amt in [0.35, 0.50, 0.75] {
                 var s = baselineSettings(modelKey: modelKey)
-                s.next.refinement = .nmf
                 s.next.independentCenter = true
                 s.next.centerAllocation = amt
-                out.append(cand("front.lcr\(Int(amt * 100))", String(format: "独立中置 LCR %.0f%%（+NMF）", amt * 100), stage, s))
+                out.append(cand("front.lcr\(Int(amt * 100))", String(format: "独立中置 LCR %.0f%%（纯 DSP 相干中置）", amt * 100), stage, s))
             }
             return out
 
@@ -297,32 +213,20 @@ public enum SpatialStageCatalog {
             var out: [SpatialStageCandidate] = []
             out.append(cand("room.off", "房间关闭（干房）", stage, makeBase()))
 
-            var sJk = makeBase(); applyRoomEngine(&sJk, .jacket)
-            out.append(cand("room.jacket", "Jacket 内嵌 ER+LR", stage, sJk))
-            var sJkEr = makeBase(); applyRoomEngine(&sJkEr, .jacket, lateEnabled: false)
-            out.append(cand("room.jacketEROnly", "Jacket 仅早反射（晚混响关）", stage, sJkEr))
-
             var sAp = makeBase(); applyRoomEngine(&sAp, .apple)
-            out.append(cand("room.apple", "Apple Reverb", stage, sAp))
-
-            var sRays = makeBase(); applyRoomEngine(&sRays, .rays)
-            out.append(cand("room.rays", "镜像反射 + Apple Reverb", stage, sRays))
+            out.append(cand("room.apple", "Apple Reverb（中房尺度）", stage, sAp))
+            var sApLight = makeBase(); applyRoomEngine(&sApLight, .apple, scale: .smallRoom, sideBlend: 0.12, lateLevelDb: -24)
+            out.append(cand("room.apple.light", "Apple Reverb（轻小房间）", stage, sApLight))
 
             var sCal = makeBase(); applyRoomEngine(&sCal, .calibrated)
-            out.append(cand("room.calibrated", "分频镜像 + Jacket 晚混响（基础）", stage, sCal))
-            var sCalB = sCal; sCalB.next.jointRoomBudget = true
-            out.append(cand("room.calibrated.budget", "分频镜像 + 联动预算", stage, sCalB))
-
-            var sFull = makeBase(); applyRoomEngine(&sFull, .calibrated)
-            sFull.next.jointRoomBudget = true; sFull.next.fdnEnabled = true
-            sFull.next.extraReflections = true; sFull.next.staggeredReflections = true
-            sFull.next.lateSendBudgetEnabled = true
-            out.append(cand("room.calibrated.full", "分频镜像全特性（预算+FDN+二阶+微时差+发送预算）", stage, sFull))
+            out.append(cand("room.calibrated", "分频镜像 + 独立晚混响（基础）", stage, sCal))
+            var sCalFdn = makeBase(); applyRoomEngine(&sCalFdn, .calibrated); sCalFdn.next.fdnEnabled = true
+            out.append(cand("room.calibrated.fdn", "分频镜像 + 八向 FDN 晚混响", stage, sCalFdn))
             return out
 
         case "roomScales":
             var out: [SpatialStageCandidate] = []
-            for eng in [RoomEngine.jacket, RoomEngine.apple] {
+            for eng in [RoomEngine.apple] {
                 for sc in SpatialReverbPreset.selectableScales {
                     var s = baselineSettings(modelKey: modelKey)
                     applyRoomEngine(&s, eng, scale: sc)
@@ -339,62 +243,11 @@ public enum SpatialStageCatalog {
                 return s
             }
             var out: [SpatialStageCandidate] = []
-            out.append(cand("cal.base", "分频镜像基础（无附加开关）", stage, calBase()))
-
-            var a1 = calBase(); a1.next.jointRoomBudget = true
-            out.append(cand("cal.add.budget", "+ 联动预算", stage, a1))
-            var a2 = calBase(); a2.next.fdnEnabled = true
-            out.append(cand("cal.add.fdn", "+ 八向 FDN", stage, a2))
-            var a3 = calBase(); a3.next.lateSendBudgetEnabled = true
-            out.append(cand("cal.add.lateSendBudget", "+ 晚场发送预算", stage, a3))
-            var a4 = calBase(); a4.next.extraReflections = true
-            out.append(cand("cal.add.extraRefl", "+ 二阶反射", stage, a4))
-            var a5 = calBase(); a5.next.staggeredReflections = true
-            out.append(cand("cal.add.staggered", "+ 微时差", stage, a5))
-
-            func fullCal() -> SpatialSettings {
-                var s = calBase()
-                s.next.jointRoomBudget = true; s.next.fdnEnabled = true
-                s.next.lateSendBudgetEnabled = true; s.next.extraReflections = true; s.next.staggeredReflections = true
-                return s
-            }
-            out.append(cand("cal.full", "全特性开启", stage, fullCal()))
-            var r1 = fullCal(); r1.next.jointRoomBudget = false
-            out.append(cand("cal.full.noBudget", "全特性 − 联动预算", stage, r1))
-            var r2 = fullCal(); r2.next.fdnEnabled = false
-            out.append(cand("cal.full.noFDN", "全特性 − 八向 FDN", stage, r2))
-            var r3 = fullCal(); r3.next.lateSendBudgetEnabled = false
-            out.append(cand("cal.full.noLateSendBudget", "全特性 − 晚场发送预算", stage, r3))
-            var r4 = fullCal(); r4.next.extraReflections = false
-            out.append(cand("cal.full.noExtraRefl", "全特性 − 二阶反射", stage, r4))
-            var r5 = fullCal(); r5.next.staggeredReflections = false
-            out.append(cand("cal.full.noStaggered", "全特性 − 微时差", stage, r5))
-            var r6 = calBase(); r6.next.lateEnabled = false
-            out.append(cand("cal.noLate", "关闭晚混响（仅分频镜像早反射）", stage, r6))
-            return out
-
-        case "roomJacketFeatures":
-            var out: [SpatialStageCandidate] = []
-            func jkBase() -> SpatialSettings {
-                var s = baselineSettings(modelKey: modelKey)
-                applyRoomEngine(&s, .jacket)
-                return s
-            }
-            out.append(cand("jk.base", "Jacket 标准房间", stage, jkBase()))
-            var b1 = jkBase(); b1.next.lateEnabled = false
-            out.append(cand("jk.noLate", "Jacket 关晚混响", stage, b1))
-            for tp in [0.2, 0.5, 0.85] {
-                var s = jkBase(); s.transientProtection = tp
-                out.append(cand(String(format: "jk.transient%.2f", tp), String(format: "Jacket 房间瞬态保护 %.2f", tp), stage, s))
-            }
-            for lv in [-30.0, -22.0, -14.0] {
-                var s = jkBase(); s.lateLevelDb = lv
-                out.append(cand(String(format: "jk.lateLevel%d", Int(lv)), "Jacket 晚场电平 \(Int(lv)) dB", stage, s))
-            }
-            for damp in [3000.0, 6000.0, 10000.0] {
-                var s = jkBase(); s.lateDampingHz = damp
-                out.append(cand(String(format: "jk.damp%d", Int(damp)), "Jacket 阻尼 \(Int(damp)) Hz", stage, s))
-            }
+            out.append(cand("cal.base", "分频镜像 + Schroeder 独立晚场", stage, calBase()))
+            var fdn = calBase(); fdn.next.fdnEnabled = true
+            out.append(cand("cal.fdn", "分频镜像 + 八向 FDN 晚混响", stage, fdn))
+            var earlyOnly = calBase(); earlyOnly.next.lateEnabled = false
+            out.append(cand("cal.earlyOnly", "分频镜像仅早反射（独立晚场关）", stage, earlyOnly))
             return out
 
         case "outputProtection":
@@ -414,7 +267,7 @@ public enum SpatialStageCatalog {
 
         case "backend":
             var out: [SpatialStageCandidate] = []
-            for bk in [SpatialBackend.hrtfHQ, SpatialBackend.automatic] {
+            for bk in [SpatialBackend.hrtfHQ] {
                 var s = baselineSettings(modelKey: modelKey)
                 s.next.backend = bk
                 out.append(cand("backend.\(bk.rawValue)", "渲染后端 \(bk.rawValue)", stage, s))

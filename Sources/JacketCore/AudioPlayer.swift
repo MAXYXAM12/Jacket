@@ -161,7 +161,7 @@ public final class AudioPlayer: ObservableObject {
     @Published public var hogModeEnabled: Bool {
         didSet {
             UserDefaults.standard.set(hogModeEnabled, forKey: "output.hogMode")
-            if !usesSystemPhaseOutput { configureOutputDevice(requestedSampleRate: playbackSampleRate) }
+            configureOutputDevice(requestedSampleRate: playbackSampleRate)
         }
     }
 
@@ -227,7 +227,6 @@ public final class AudioPlayer: ObservableObject {
 
     /// True when the short Float32-only path can be used: built-in endpoint,
     /// no FIR, no analysis-dependent gain stage.
-    public var usesSystemPhaseOutput: Bool { currentTrack != nil && !previewingExport && spatialSettings.enabled && spatialSettings.usesPhase }
 
     public var usesDirectFloatPath: Bool {
         usesNativeFloatOutput && !upsamplingEnabled && !normalizationEnabled && !peakProtection && !spatialSettings.enabled
@@ -397,7 +396,6 @@ public final class AudioPlayer: ObservableObject {
     private var connectedFormat: AVAudioFormat?
     private var streamingGate: StreamingDecodeGate?
     private var activePrepare: PrepareCancellation?
-    private var analysisTask: Task<Void, Never>?
     @Published public private(set) var guidanceStatus = ""
     @Published public private(set) var rendererNote = ""
     private var timer: DispatchSourceTimer?
@@ -408,7 +406,7 @@ public final class AudioPlayer: ObservableObject {
         let saved = UserDefaults.standard.data(forKey: "spatial.settings.v1")
             .flatMap { try? JSONDecoder().decode(SpatialSettings.self, from: $0) }
         let mode = SRCMode.restored(UserDefaults.standard.string(forKey: "dsp.srcMode"),
-                                    legacyMastering: saved?.next.mastering ?? false)
+                                    legacyMastering: false)
         srcMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: "dsp.srcMode")
         let storedVolume = UserDefaults.standard.object(forKey: "player.volume") as? Float
@@ -574,8 +572,7 @@ public final class AudioPlayer: ObservableObject {
             pauseTransport()
             isPlaying = false
         } else {
-            guard prepareOutputForPlayback(requestedSampleRate: playbackSampleRate,
-                                           usePhaseOutput: !previewingExport && spatialSettings.enabled && spatialSettings.usesPhase) else { return }
+            guard prepareOutputForPlayback(requestedSampleRate: playbackSampleRate) else { return }
             do {
                 if let audio = prepared, !engine.isRunning || currentTime >= duration - 0.05 {
                     let offset = currentTime >= duration - 0.05 ? 0 : currentTime
@@ -685,11 +682,9 @@ public final class AudioPlayer: ObservableObject {
 
     public func stop() {
         if liveInput.busy { liveInput.stop() }
-        analysisTask?.cancel()
         activePrepare?.cancel()
         activePrepare = nil
         streamingGate = nil
-        analysisTask = nil
         if prefixEnd != nil { prepared = nil }
         prefixEnd = nil
         waitFrame = nil
@@ -971,18 +966,13 @@ public final class AudioPlayer: ObservableObject {
         if let uid = selectedOutputUID,
            let current = availableOutputDevices.first(where: { $0.uid == uid }) {
             selectedOutputDevice = current
-            outputDevice = usesSystemPhaseOutput ? OutputDeviceManager.current() : selectedDeviceInfo()
+            outputDevice = selectedDeviceInfo()
         }
     }
 
     public func selectOutputDevice(uid: String) {
         guard let device = availableOutputDevices.first(where: { $0.uid == uid }) else { return }
         guard selectedOutputUID != uid || selectedOutputDevice?.id != device.id else { return }
-        if usesSystemPhaseOutput {
-            selectedOutputDevice = device; selectedOutputUID = device.uid
-            UserDefaults.standard.set(device.uid, forKey: "output.deviceUID")
-            return // keep the preference for the AVAudioEngine path
-        }
         if liveInput.busy { liveInput.stop() }
         if isPlaying { updateTime() }
         let wasLoading = isLoading
@@ -998,10 +988,8 @@ public final class AudioPlayer: ObservableObject {
         loadToken += 1
         scheduleToken += 1
         activePrepare?.cancel()
-        analysisTask?.cancel()
         activePrepare = nil
         streamingGate = nil
-        analysisTask = nil
         stopTransport()
         isPlaying = false
         if engine.isRunning { engine.stop() }
@@ -1066,9 +1054,8 @@ public final class AudioPlayer: ObservableObject {
     }
 
     @discardableResult
-    private func lockEngineToSelectedDevice(reportError: Bool, usePhaseOutput: Bool = false) -> Bool {
-        let phaseOutput = usePhaseOutput ? OutputDeviceManager.current() : nil
-        guard let deviceID = phaseOutput?.deviceID ?? selectedOutputDevice?.id, deviceID != 0 else {
+    private func lockEngineToSelectedDevice(reportError: Bool) -> Bool {
+        guard let deviceID = selectedOutputDevice?.id, deviceID != 0 else {
             if reportError {
                 errorMessage = "没有可用的输出设备，请连接耳机后重试。"
             }
@@ -1080,7 +1067,7 @@ public final class AudioPlayer: ObservableObject {
             }
             return false
         }
-        if !usePhaseOutput { OutputDeviceManager.setDefaultOutputDeviceIfNeeded(deviceID) }
+        OutputDeviceManager.setDefaultOutputDeviceIfNeeded(deviceID)
         var mutableDeviceID = deviceID
         let status = AudioUnitSetProperty(
             audioUnit,
@@ -1101,23 +1088,7 @@ public final class AudioPlayer: ObservableObject {
 
     /// Keep explicit device and exclusive-mode choices across seek, resume,
     /// and reload. Do not reset volume or mute state when adopting an endpoint.
-    private func prepareOutputForPlayback(requestedSampleRate: Double, usePhaseOutput: Bool = false) -> Bool {
-        if usePhaseOutput {
-            let systemOutput = OutputDeviceManager.current()
-            guard systemOutput.deviceID != 0, systemOutput.sampleRate > 0 else {
-                errorMessage = "PHASE 需要可用的系统默认输出。"
-                return false
-            }
-            if let error = OutputDeviceManager.releaseIfOwned(deviceID: selectedOutputDevice?.id) {
-                errorMessage = error
-                return false
-            }
-            if !engine.isRunning && !lockEngineToSelectedDevice(reportError: true, usePhaseOutput: true) { return false }
-            outputDevice = OutputDeviceManager.current()
-            volumeState = HardwareVolumeState()
-            setNodeGain(volume)
-            return true
-        }
+    private func prepareOutputForPlayback(requestedSampleRate: Double) -> Bool {
         refreshAvailableOutputDevices()
         if selectedOutputUID == nil { configureInitialOutputSelection() }
         guard let uid = selectedOutputUID,
@@ -1144,7 +1115,6 @@ public final class AudioPlayer: ObservableObject {
             track.duration,
             track.sampleRate
         ))
-        analysisTask?.cancel()
         activePrepare?.cancel()
         streamingGate = nil
         // A new track may use a different endpoint clock; force one graph
@@ -1183,10 +1153,7 @@ public final class AudioPlayer: ObservableObject {
         errorMessage = nil
 
         let preview = previewID == track.id
-        let usePhaseOutput = !preview && spatialSettings.enabled && spatialSettings.usesPhase
-        let deviceRate = usePhaseOutput ? OutputDeviceManager.current().sampleRate : 0
-        let targetRate = preview ? track.sampleRate :
-            (usePhaseOutput ? (deviceRate > 0 ? deviceRate : track.sampleRate) : targetOutputSampleRate(for:track))
+        let targetRate = preview ? track.sampleRate : targetOutputSampleRate(for:track)
         playbackSampleRate = targetRate
         // Changing the device's nominal rate (e.g. 96k → 88.2k for a 44.1k
         // source) while AUHAL is rendering can leave a silent graph. Stop the
@@ -1194,7 +1161,7 @@ public final class AudioPlayer: ObservableObject {
         if engine.isRunning {
             engine.stop()
         }
-        guard prepareOutputForPlayback(requestedSampleRate: targetRate, usePhaseOutput: usePhaseOutput) else {
+        guard prepareOutputForPlayback(requestedSampleRate: targetRate) else {
             isLoading = false
             preparationStage = ""
             stopTrackers()
@@ -1206,7 +1173,7 @@ public final class AudioPlayer: ObservableObject {
         let ceiling = ceilingDb
         let normalization = normalizationEnabled
         let loudnessTarget = normalizationTargetLufs
-        let mode: SRCMode = (upsamplingEnabled || usePhaseOutput) ? srcMode : .jacket
+        let mode: SRCMode = upsamplingEnabled ? srcMode : .jacket
         let useApple = mode != .jacket && abs(targetRate - track.sampleRate) > 0.5
         // A failed Apple conversion must not activate a hidden comparison
         // interpolator or a two-phase preference when the device is at 4×.
@@ -1230,15 +1197,14 @@ public final class AudioPlayer: ObservableObject {
         let direct = preview || (usesDirectFloatPath && spatialConfig == nil && abs(targetRate - track.sampleRate) < 1)
         configureTrackers(force:true)
         rendererNote = ""
-        guidanceStatus = spatialConfig?.understand == true ? "正在分析乐器活动与响度…" : ""
-        let wantsMusic = spatialConfig?.understand == true
+        guidanceStatus = ""
         preparationStage = upsamplingEnabled ? "解码与采样率转换" : "解码与波形分析"
         let publish: ((PreparedAudio,Int) -> Void)? = plan.canAppend ? { [weak self] audio, end in
             DispatchQueue.main.async { [weak self] in
                 self?.accept(audio,through:end,token:token)
             }
         } : nil
-        let work = PreparationWork(expectsMusic:wantsMusic,stage:{ [weak self] name in
+        let work = PreparationWork(stage:{ [weak self] name in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.loadToken == token, !cancellation.isCancelled else { return }
                 self.preparationStage = name
@@ -1246,10 +1212,6 @@ public final class AudioPlayer: ObservableObject {
             }
         },prefix:publish,streamingGate:gate)
         work.offlineWindows = plan.streaming
-        analysisTask = wantsMusic ? Task.detached(priority:.userInitiated) {
-            let music = await AppleWorker.guidance(track.url, persistToDisk: referenceSettings.experiments.persistMusicPrior)
-            work.supply(music)
-        } : nil
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             guard !cancellation.isCancelled else { return }
             do {
@@ -1312,7 +1274,7 @@ public final class AudioPlayer: ObservableObject {
                 let finished = result, completedNote = note
                 DispatchQueue.main.async {
                     guard let self, self.loadToken == token else { return }
-                    self.guidanceStatus = [work.status,completedNote].filter { !$0.isEmpty }.joined(separator:" · ")
+                    self.guidanceStatus = completedNote
                     self.accept(finished,through:nil,token:token)
                 }
             } catch AudioPipelineError.cancelled {
@@ -1373,7 +1335,6 @@ public final class AudioPlayer: ObservableObject {
     private func failLoading(_ error: Error, token: Int) {
         guard token == loadToken else { return }
         streamingGate = nil
-        analysisTask?.cancel()
         activePrepare?.cancel()
         scheduleToken += 1
         stopTransport()
@@ -1481,8 +1442,7 @@ public final class AudioPlayer: ObservableObject {
             && connectedFormat?.isEqual(to: format) == true
             && connectedSpatial == useSpatial
             && (!useSpatial || (spatialRenderer.connectedLayout_ == spatialSettings.layout
-                && spatialRenderer.hasIndependentCenter == (spatialSettings.usesIndependentCenter || spatialSettings.usesFiveDirections)
-                && spatialRenderer.hasFiveDirections == spatialSettings.usesFiveDirections))
+                && spatialRenderer.hasIndependentCenter == spatialSettings.usesIndependentCenter))
         if !reusableGraph {
             // Rebuilding the node connection while the engine is running
             // leaves the render graph in a broken, silent state. Stop first.
@@ -1490,8 +1450,7 @@ public final class AudioPlayer: ObservableObject {
             // AUHAL can read back the shared hardware's main (speaker) ID on
             // startup. Point the system default at the chosen endpoint and
             // re-bind while the engine is stopped, immediately before start.
-            let phaseOutput = useSpatial && spatialSettings.usesPhase
-            guard lockEngineToSelectedDevice(reportError: true, usePhaseOutput: phaseOutput) else {
+            guard lockEngineToSelectedDevice(reportError: true) else {
                 throw AudioPipelineError.conversionFailed("输出设备绑定失败，已停止播放。")
             }
             playerNode.stop()
@@ -1516,7 +1475,7 @@ public final class AudioPlayer: ObservableObject {
             spatialRenderer.apply(spatialSettings)
             spatialRenderer.setHeadroomGain(audio.spatialHeadroomGain)
             spatialRenderer.setVolume(currentNodeGain)
-            if rollingTransport && spatialSettings.layout == .adaptive && !spatialSettings.usesPhase {
+            if rollingTransport && spatialSettings.layout == .adaptive {
                 pendingPCM = BoundedPrefetchQueue(blockCapacity:4,frameLimitPerBlock:Int(format.sampleRate * 2))
                 pendingPCM?.reset(at:target)
                 try queueAvailable(audio,token:token,first:true)
@@ -1565,9 +1524,6 @@ public final class AudioPlayer: ObservableObject {
         let spatial = spatialSettings
         guard spatial.enabled else {
             throw AudioPipelineError.conversionFailed("请先启用空间音频并应用设置。")
-        }
-        guard !spatial.usesPhase else {
-            throw AudioPipelineError.conversionFailed("PHASE 是实时渲染后端。请将后端切换为 Apple HRTF HQ 或 Auto 后导出。")
         }
         let loaded = track?.id == currentTrack?.id ? prepared : nil
         let rate = loaded?.buffer.format.sampleRate ?? track.map { targetOutputSampleRate(for:$0) }
@@ -1684,7 +1640,7 @@ public final class AudioPlayer: ObservableObject {
         let preparedState = finished ? "已准备" : audio != nil ? "部分准备" : isLoading ? "等待 / 处理中" : "未准备"
         let connected = graph ? (connectedSpatial ? spatialRenderer.graphEvidence : (audio?.usesPreparedBinauralBuffer == true ? "预渲染双耳 PCM" : "立体声节点")) : "输出图未连接"
         let processing = t?.precision ?? "待实际解码"
-        let device = graph && connectedSpatial && spatialSettings.usesPhase ? OutputDeviceManager.current() : outputDevice
+        let device = outputDevice
         var rows = [
             PipelineRow("输入与解码",preparedState,audio.map { String(format:"%.4g kHz · %d 输入声道 → 2ch Float32 · %d 帧", $0.sourceSampleRate/1000,t?.sourceChannels ?? 0,$0.buffer.frameLength) } ?? (isLoading ? preparationStage : "未载入 PCM")),
             PipelineRow("采样率转换",t?.src == "同率旁路" ? "旁路" : preparedState,t.map { $0.src + " · " + processing } ?? "待确认实际转换器"),
@@ -1708,7 +1664,7 @@ public final class AudioPlayer: ObservableObject {
         }
         if let audio, audio.truncatedFrames > 0 { rows.append(.init("解码完整性","警告","容器少解码 \(audio.truncatedFrames) 帧，末尾已淡出")) }
         if !rendererNote.isEmpty { rows.append(.init("渲染器通知","通知",rendererNote)) }
-        if !guidanceStatus.isEmpty { rows.append(.init("分析与回退","通知",guidanceStatus)) }
+        if !guidanceStatus.isEmpty { rows.append(.init("准备与回退","通知",guidanceStatus)) }
         if let errorMessage { rows.append(.init("错误","失败",errorMessage)) }
         return .init(rows:rows,events:pipelineEvents,observations:t?.observations ?? [],spatialParameters:t?.spatialParameters ?? [])
     }
@@ -1721,7 +1677,7 @@ public final class AudioPlayer: ObservableObject {
         let mirror = connectedSpatial ? spatialRenderer.mirrorAttenuationDb : 0
         let node = Double(currentNodeGain)
         let backend = connectedSpatial || audio.usesPreparedBinauralBuffer
-            ? audio.effectivePath(settings:spatialSettings,converter:srcMode,phaseActive:spatialRenderer.phaseActive)
+            ? audio.effectivePath(settings:spatialSettings,converter:srcMode)
             : (queuedDirect == nil ? "双声道" : "双声道 · 下一首已连续排程")
         let levels = String(format:"前级 %.2f · 空间余量 %.2f · 镜像 %.2f · 播放 %.2f dB",
             audio.analysis.gainAppliedDb,20 * log10(max(1e-12,Double(audio.spatialHeadroomGain))),
@@ -1831,7 +1787,7 @@ public final class AudioPlayer: ObservableObject {
     /// keys, a MIDI controller, another player) so the slider never disagrees
     /// with the system.
     private func receiveVolumeState(_ state: HardwareVolumeState) {
-        guard !usesSystemPhaseOutput, state.deviceID == (selectedOutputDevice?.id ?? 0) else { return }
+        guard state.deviceID == (selectedOutputDevice?.id ?? 0) else { return }
         if volumeState != state { volumeState = state }
         // Keep exactly one gain stage: the device when it exposes a volume
         // control, otherwise the player node. Without this, an endpoint that
@@ -1870,7 +1826,6 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func applyVolumeToDevice() {
-        if usesSystemPhaseOutput { volumeState = HardwareVolumeState(); setNodeGain(volume); return }
         guard let deviceID = selectedOutputDevice?.id else {
             setNodeGain(volume)
             return
@@ -1931,7 +1886,6 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func refreshVolumeState() {
-        if usesSystemPhaseOutput { return }
         guard let deviceID = selectedOutputDevice?.id else { return }
         let state = HardwareVolume.state(deviceID: deviceID)
         // CoreAudio hands out a fresh device ID when an endpoint is
@@ -2066,7 +2020,7 @@ public final class AudioPlayer: ObservableObject {
             updateSpatialStatusText()
         }
         if tickCount % 50 == 0 {
-            outputDevice = usesSystemPhaseOutput ? OutputDeviceManager.current() : selectedDeviceInfo()
+            outputDevice = selectedDeviceInfo()
             // Property listeners cover the normal case; this slow re-read is
             // the safety net for endpoints that refuse listener registration.
             refreshVolumeState()
@@ -2075,7 +2029,7 @@ public final class AudioPlayer: ObservableObject {
 
     // MARK: - 头追空间音频（集成）
 
-    private var currentNodeGain: Float { !usesSystemPhaseOutput && volumeState.hasVolumeControl ? 1 : volume }
+    private var currentNodeGain: Float { volumeState.hasVolumeControl ? 1 : volume }
 
     private func setNodeGain(_ value: Float) {
         playerNode.volume = value
@@ -2497,17 +2451,17 @@ public final class AudioPlayer: ObservableObject {
         let s = spatialSettings
         guard s.enabled else { return "空间音频关闭 · 立体声输出" }
         if let prepared, !isLoading {
-            return prepared.effectivePath(settings:s,converter:srcMode,phaseActive:connectedSpatial ? spatialRenderer.phaseActive : nil)
+            return prepared.effectivePath(settings:s,converter:srcMode)
         }
         let state = isLoading ? "正在准备" : (connectedSpatial ? "空间图已连接" : "待播放")
         var parts = [s.layout.title, state, String(format: "%.1f kHz", playbackSampleRate / 1000)]
         if s.layout == .crossfeed {
             parts.append("无 HRTF")
         } else {
-            if s.layout.hasPointSources { parts.append(String(format: "±%.0f°", s.layout == .speakerNatural ? 32 : s.sideAzimuthDeg)) }
+            if s.layout.hasPointSources { parts.append(String(format: "±%.0f°", s.sideAzimuthDeg)) }
             parts.append(s.effectiveBackend.rawValue)
             if s.layout == .adaptive { parts.append(s.effectiveAmbient.rawValue) }
-            if s.effectiveRoomEnabled { parts.append(s.usesPhase ? "PHASE 房间" : s.effectiveRoomEngine.rawValue) }
+            if s.effectiveRoomEnabled { parts.append(s.effectiveRoomEngine.rawValue) }
             if s.layout == .msThree { parts.append(String(format: "S ×%.2f", s.sideGain)) }
         }
         return parts.joined(separator: " · ")

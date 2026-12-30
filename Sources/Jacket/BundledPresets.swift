@@ -112,19 +112,19 @@ enum BundledPresets {
 
         if prefixMatches("EXT-1") {
             return (category == "精选" ? "外部化" : category, "稳健环绕外部化",
-                    "稳健 Wiener 高保真分解配合四声道环绕环境床与前角 ±32° 外扩，有效发送 Mid 0.40 / Side 1.00，无房间与精修染色；实测双耳去相关更宽、梳状低，Jacket 2× Halfband 升频。")
+                    "稳健 Wiener 高保真分解配合四声道环绕环境床与前角 ±32° 外扩，有效发送 Mid 0.40 / Side 1.00，叠加轻量 Apple Reverb 房间（Apple Reverb smallRoom 工厂预设，房间发送 0.12、混响电平 −24 dB）与纯分解直通；留出实测 IACC 去相关更宽、梳状与干房统计持平，Jacket 2× Halfband 升频。")
         }
         if prefixMatches("EXT-2") {
             return (category == "精选" ? "外部化" : category, "P2 清透宽场",
-                    "Wiener P2 强分离内核（环境漏入主声更少）配合四声道环绕环境床，有效发送 Mid 0.35 / Side 0.95、无人工房间；环绕感足同时梳状纹波低，Jacket 2× Halfband 升频。")
+                    "Wiener P2 强分离内核（环境漏入主声更少）配合四声道环绕环境床，有效发送 Mid 0.35 / Side 0.95，叠加轻量 Apple Reverb 房间（Apple Reverb smallRoom 工厂预设，房间发送 0.12、混响电平 −24 dB）与纯分解直通；去相关更宽同时梳状低，Jacket 2× Halfband 升频。")
         }
         if prefixMatches("FID-1") {
             return (category == "精选" ? "保真" : category, "经典 PCA 保真",
-                    "经典 PCA 分解配合四向扩散参数声源映射（E6）与极低有效发送（Mid 0.12 / Side 0.30），关房间与精修、原生采样率不升频；极低染色、梳状显著低于旧预设。")
+                    "经典 PCA 分解配合四向扩散参数声源映射（E6）与极低有效发送（Mid 0.12 / Side 0.30），基础分解直通、关房间、原生采样率不升频；极低染色、梳状显著低于旧预设。")
         }
         if prefixMatches("FID-2") {
             return (category == "精选" ? "保真" : category, "v1 置信保真",
-                    "协方差 v1 开启主声置信保护，配合四向参数扩散与极低有效发送（Mid 0.12 / Side 0.30），关房间、原生采样率直通；在 P/A 真实工作下保持高耳谱与低梳状保真。")
+                    "协方差 v1 开启主声置信保护，配合四向参数扩散与极低有效发送（Mid 0.12 / Side 0.30），基础分解直通、关房间、原生采样率直通；在 P/A 真实工作下保持高耳谱与低梳状保真。")
         }
         if key.hasPrefix("FID") || category == "保真" {
             return ("保真", "保真精选",

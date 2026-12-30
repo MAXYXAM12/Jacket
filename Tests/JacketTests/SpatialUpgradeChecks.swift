@@ -7,20 +7,9 @@ func checkSpatialUpgrade() throws {
     try checkPrimaryAmbientLab()
     try checkPrimaryAmbientModel()
     // One topology for Monitor/Room, old serialized presets still decode.
-    try expect(SpatialLayout.selectableModes.count == 5
-        && Set(SpatialLayout.selectableModes).count == 5
-        && SpatialLayout.selectableModes.allSatisfy { !$0.isLegacy }, "渲染模式清单重复")
-    var monitorMigration = try JSONDecoder().decode(SpatialSettings.self,
-        from: Data(#"{"enabled":true,"layout":"stereoMonitor","erEnabled":true,"sideAzimuthDeg":32,"trackingEnabled":true}"#.utf8))
-    monitorMigration.normalize()
-    try expect(monitorMigration.layout == .directStereo && !monitorMigration.erEnabled
-        && monitorMigration.enabled && monitorMigration.trackingEnabled
-        && monitorMigration.sideAzimuthDeg == 32, "Monitor 迁移须保留干声、几何与追踪")
-    var legacy = try JSONDecoder().decode(SpatialSettings.self,
-        from: Data(#"{"layout":"speakerNatural","erPreset":"plate","erEnabled":true}"#.utf8))
-    legacy.normalize()
-    try expect(legacy.layout == .speakerNatural && legacy.erPreset == .mediumRoom
-        && legacy.effectiveRoomEnabled, "旧自然音箱/房间别名兼容失败")
+    try expect(SpatialLayout.selectableModes.count == 4 && Set(SpatialLayout.selectableModes).count == 4 && SpatialLayout.selectableModes.count == SpatialLayout.allCases.count, "可选渲染模式唯一")
+    let decodedRoom = try JSONDecoder().decode(SpatialSettings.self, from: Data(#"{"enabled":true,"layout":"directStereo","erEnabled":false,"sideAzimuthDeg":32}"#.utf8))
+    try expect(decodedRoom.layout == .directStereo && decodedRoom.sideAzimuthDeg == 32, "directStereo decode")
     try expect(SpatialReverbPreset.selectableScales.count == 6
         && Set(SpatialReverbPreset.selectableScales.map { $0.roomScale }).count == 6
         && SpatialReverbPreset.allCases.allSatisfy { $0.canonical.roomScale == $0.roomScale },
@@ -141,16 +130,11 @@ func checkSpatialUpgrade() throws {
     }
     try expect(full == reconstructed, "流式房间处理中断点不一致")
 
-    settings.layout = .stereoMonitor
-    let monitor = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "Monitor 失败")
-    try expect(monitor.buffers[0].floatChannelData![0][1000] == l[1000], "Monitor 不应加入房间")
-    settings.layout = .directStereo; settings.erEnabled = false
-    let unified = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "虚拟双音箱干声失败")
-    for channel in 0..<2 {
-        let a = monitor.buffers[channel].floatChannelData![0]
-        let b = unified.buffers[channel].floatChannelData![0]
-        try expect((0..<n).allSatisfy { a[$0] == b[$0] }, "Monitor 与统一模式关闭房间应完全相等")
-    }
+    settings.layout = .directStereo
+    settings.erEnabled = false
+    settings.roomEnabledAcrossLayouts = false
+    let dryMonitor = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "干声双音箱")
+    try expect(dryMonitor.buffers[0].floatChannelData![0][1000] == l[1000], "干声不应加房间")
     settings.layout = .crossfeed
     let cross = try require(SpatialPreprocessor.process(stereo: input, config: .init(settings: settings)), "Crossfeed 失败")
     try expect(cross.stereoBuffer != nil && cross.buffers.isEmpty, "独立 Crossfeed 不应创建 HRTF 点源")

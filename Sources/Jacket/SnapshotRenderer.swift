@@ -398,8 +398,8 @@ extension SnapshotRenderer {
     @MainActor static func renderStages(to path:String) -> Bool {
         var s = SpatialSettings.adaptiveReference
         s.next.room = .calibrated; s.next.adaptiveRoom = true; s.next.lateEnabled = true
-        s.next.fdnEnabled = true; s.next.ambient = .multiband
-        s.sideAzimuthDeg = 45; s.chooseFront(.five)
+        s.next.fdnEnabled = true; s.next.ambient = .diffuse
+        s.sideAzimuthDeg = 45; s.chooseFront(.center)
         let content = VStack(alignment:.leading,spacing:12) {
             Label("声源俯视图",systemImage:"scope").font(.headline)
             SpatialStage(settings:s)
@@ -416,10 +416,10 @@ extension SnapshotRenderer {
     @MainActor static func renderRoomCharts(to path: String) -> Bool {
         var s = SpatialSettings()
         s.enabled = true; s.layout = .directStereo; s.erEnabled = true
-        s.next.room = .jacket; s.lateRt60Seconds = 1.2; s.lateDampingHz = 4000
+        s.next.room = .calibrated; s.lateRt60Seconds = 1.2; s.lateDampingHz = 4000; s.sideReverbBlend = 0.3
         guard let measurement = SpatialRoomProcessor.measureLateDecay(settings: s) else { return false }
         let content = VStack(alignment: .leading, spacing: 14) {
-            Text("房间声学 · Jacket").font(.headline)
+            Text("房间声学 · 分频镜像晚混响").font(.headline)
             EarlyReflectionPreview(settings: s)
             RoomDecayCharts(measurement: measurement)
         }.padding(20).frame(width: 560).background(Color(nsColor: .windowBackgroundColor)).preferredColorScheme(.dark)

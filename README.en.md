@@ -22,45 +22,51 @@ Jacket requires an Apple Silicon Mac running macOS 14.2 or later. The app is ad-
 
 1. [Download the DMG](https://github.com/MAXYXAM12/Jacket/releases/latest), open it and drag **Jacket.app** into Applications.
 2. Press **⌘O** or drag files and folders from Finder. Manage library locations under Folders → Manage Sources.
-3. Check the device and volume under Settings → Output Device. Selecting a device or starting playback may change the system default output.
+3. Check the device and volume under Settings → Output & Levels (输出与电平). Selecting a device or starting playback may change the system default output.
 
 ## Spatial audio
 
-Start with spatial audio off and play a familiar vocal passage. Under Settings → Spatial Audio, choose Virtual Speakers, leave room effects and head tracking off, and apply the changes. Listen for where the voice sits, then try one effect at a time.
+Start from Settings → Sound Home (声音主页): play "Original Stereo" to check the untouched signal, then audition the one-click targets (Wide Externalization, Fidelity, Immersive). Each target applies a bundled preset in full, including its SRC and linear level settings, while keeping your local head-yaw calibration. Presets leave whole-track peak headroom off and assume ample digital attenuation in Core Audio downstream of Jacket. To tweak manually, open Settings → Spatial Tuning (空间调校), which defaults to the Simple tier, pick Virtual Speakers, leave room effects off, adjust speaker angle and click Apply Changes. Switch to Advanced or Expert for more controls.
+
+There are **4 spatial layouts**:
 
 | Mode | What to listen for |
 | --- | --- |
-| Crossfeed | Soften hard panning by mixing a little delayed, low-pass filtered sound from each channel into the opposite ear. |
-| Virtual Speakers | Adjust the angle, distance and height of two front speakers to simulate a desktop setup. |
-| M/S Three Sources | Place shared content in the center and send the difference signal to the sides. Adjust width by frequency band. |
-| Stereo Bed | Render the whole stereo mix as a sound field and hear how its orientation changes as you turn your head. |
-| Adaptive Enhancement | Estimate foreground and ambience, then control how much ambience reaches the sides and rear. |
+| Crossfeed | Mixes a little low-passed, delayed opposite-channel signal in the electrical signal domain (no HRTF) with center compensation. Softens hard panning rather than externalizing; around −12 dB is a natural starting point. |
+| Virtual Speakers | Two front HRTF point sources with adjustable angle, distance and height for a desktop-speaker feel. Room off = Monitor, room on = Room. |
+| M/S Three Sources | Places the shared Mid in the center and sends frequency-split Side bands outward. A dedicated **strong-width** option: width comes from added lateral energy, at the cost of ear-spectrum coloration, comb filtering and mono-folddown loss (stated in the UI). |
+| Adaptive Enhancement (P/A) | Estimates foreground primary and ambience, controlling how much ambience reaches the sides/rear. Primary can go to front stereo speakers or a pure-DSP coherent center. |
 
-**Primary–Ambient decomposition** (P/A) estimates front sources and ambience from stereo. Audition each path separately. Directional focus adjusts the split. For local playback, NMF / EM refinement and WPE are independent. With the covariance model, NMF / EM and Apple Auto or HRTF HQ, an optional center speaker carries stable centered content. It can include instruments as well as vocals.
+**Primary–Ambient decomposition (P/A)** separates foreground and ambience from stereo and can solo either path. As of 0.18.1, NMF/WPE residual refinement, Music Understanding instrument guidance, the old E4/E7 models, multi-resolution analysis and adaptive diffusion are **completely removed**: they either added multi-fold preparation cost without consistent benefit, or degraded both fidelity and externalization in listening-library tests. Deleted keys in legacy JSON are ignored or fall back to new defaults on decode, and deleted enum strings decode safely to new defaults; compatibility with older-version configurations is no longer guaranteed. Pure-DSP residual routing remains in `ResidualRouting.swift`. Apple Music library sign-in and streaming use MusicKit only and are unrelated to instrument analysis. The offline `SpatialParameterPredictor` (parameter search prediction) is retained; `JacketAnalyzer` no longer links `MusicUnderstanding.framework`.
 
-**Balanced v1 controls** offer long windows for low-frequency direction estimates and short windows for high-frequency transients. Target covariance adjusts residual stereo correlation. Live input keeps a causal single window.
+**Pure-DSP coherent center (L/C/R)** is available under Adaptive with the covariance model (P/A active and ambient blend > 0). Switch between independent center and a front pair with `chooseFront(.center)` / `chooseFront(.pair)` under the Front Layout menu; The LCR switch itself is off by default (front pair preserves the original M/S balance); when manually enabled, `next.centerAllocation` starts at 0.35 (lowest-cost point in our measurements). It is a spatial-imaging tradeoff (tighter center image and lower IACC), not a fidelity upgrade: full-track spectrum/comb deviation increases with ratio and higher ratios cost side fidelity. `ResidualRouting.allocate` tracks continuous 40 ms primary/side energy envelopes across spans, computes coherence and subtracts `d = m × centerAllocation × coh²` from left/right while writing the center bus. It satisfies exact fold closure (`l' + center = l`) and uses pure Swift rather than NMF or C++.
 
-**Ambient diffusion** offers the original four-direction route as well as adaptive multiband diffusion with bass and onset protection. [Comparison guide (Chinese)](Docs/AdaptiveDiffusion.md)
+**Decomposition models**: all three tiers (Simple / Advanced / Expert) offer five kernels — **Covariance v1**, **Wiener P2**, **APES**, **Robust Wiener (`enhanced`)** and **Classic PCA (`classic`)**. For the covariance family, `SpatialModelVersion` now has exactly three cases — `legacy` (v1, `spatial-stack-v1`), `paramWiener` (P2, `pa-param-wiener-v1`) and `priorAPES` (APES) — identical in `selectable` and `known`. P2 strongly suppresses ambience-to-primary leakage, Robust Wiener balances decorrelation and ear-spectrum fidelity, Classic PCA is ultra-transparent and cheap on CPU, and v1 with confidence protection is balanced. Transient/bass protection gains are fixed internal defaults rather than user sliders; **statistical confidence shrinkage** (`primaryStatisticalShrinkage`) sits in the Advanced tier.
 
-**Room acoustics** adds reflections to the front sources while keeping extracted ambience separate. With virtual speakers or P/A, choose Apple Auto or HRTF HQ to use frequency-dependent image sources and a separate Jacket late tail. Choose a stereo tail or an eight-direction FDN and preview decay by frequency. Inspect timing and band levels per source, or measure the binaural response offline when the system mixer is available. PHASE uses its own room. [Listening presets](Experiments/013c/Presets) · [Comparison guide in Chinese](Docs/DirectionalRoom.md)
+**Ambient routes** (**3 total**): **four-channel surround bed** (`.quad`, true 4-channel surround format and the default), **side/rear discrete point sources** (`.points`, also the P/A adaptive reference choice) and **four-way diffusion** (`.diffuse`, with optional parameter-mapped scene `parametricScene`). The old stereo bed (`.bed`) and multiband diffusion (`.multiband`) routes have been removed entirely.
 
-**Binaural rendering** turns virtual sources into left and right ear signals. Choose Apple Auto or HRTF HQ. Virtual Speakers and Adaptive Enhancement also support PHASE, which uses the system default output and forces two point sources for extracted ambience.
+**Room acoustics** has **2 engines**, with **Apple Reverb** as the new default:
 
-**Head tracking** uses a camera or motion sensors in compatible headphones. For camera tracking, face the screen and calibrate. Turn your head slowly and check whether the front speakers seem to stay in place. Calibrate yaw direction per tracking source and optionally enable short-term yaw prediction.
+- **Apple Reverb**: shared `AVAudioEnvironmentNode` factory reverb. Light, low-overhead width. Its toggle is labeled "Enable Apple Reverb" and gates the entire Apple wet signal. The strong controls are `sideReverbBlend` and that toggle. Factory presets do not read `lateRt60Seconds`, `earlyLevelDb` or `lateDampingHz`, and the UI states this in inactive reasons rather than showing fake knob effects.
+- **Frequency-dependent image + Jacket late tail** (`calibrated`): early reflections are fixed at 6 strictly symmetric first-order image paths (per-path EQ and point sources), and the independent late field can be stereo or an **eight-channel FDN** (`next.fdnEnabled`, promoted to Advanced and the recommended late-field option — head-to-head it beats plain Apple on ear-spectrum transparency and comb while widening slightly, at higher preparation cost). Its toggle "Late reverb switch" turns off only the independent tail and keeps early reflections; `earlyLevelDb` feeds `DirectionalRoom.earlySend`. Per-source delays and band levels can be inspected, and decay curves are measured on this independent late network.
+
+On layouts such as M/S Three where the calibrated room path is not used, `effectiveRoomEngine` falls back to `.apple` when `next.room == .calibrated` while keeping the stored preference. Binaural impulse responses can be measured offline when supported by the system mixer. [Room guide (Chinese)](Docs/DirectionalRoom.md)
+
+**Binaural rendering** has a single backend: **HRTF HQ** (Apple high-quality binaural). `next.backend` remains in the struct with `.hrtfHQ` as its only value; the parameter-catalog backend picker is gone and the Binaural Rendering simple card shows static HRTF HQ info. The old PHASE backend is **completely removed**: public APIs offer no offline PCM pull interface (so offline benchmarks that "selected PHASE" were actually forced back to HRTF HQ, with 0.0 difference across IACC, ear spectrum, comb, SI-SDR and true peak), realtime operation locked system output/clock and disabled many features, and its room send applied double attenuation.
+
+**Head tracking** works with a camera, motion sensors in compatible headphones, or Apple system-managed head tracking. For camera tracking, face the screen and calibrate, then turn slowly and check whether front sources stay put. Yaw direction sign is calibrated per source (local yaw calibration buttons and JSON fields are retained), with optional short-term yaw prediction. The **Head Tracking simple card** directly exposes **Tracker Source** and **Head Tracking Sensitivity (yaw gain, 0.2×–3.0×)**: 1.0× is unity following, above 1 amplifies yaw and below 1 attenuates it. It takes effect for manual sources (camera / headphone-sensor Jacket pipelines); under Apple system-managed tracking, smoothing, limiting and prediction are handled natively by the system.
 
 ### Settings and measurements
 
-Search settings by keyword. In Adaptive mode, **P/A** estimates foreground and ambience, **Soundstage** places the front sources, and **Ambience** controls the master send, Mid/Side sends and diffusion. A zero master send bypasses P/A. Setting both Mid and Side sends to zero keeps decomposition active.
+Settings search matches both plain Chinese names and English terms, then switches to the owning page, menu tab and lowest tier that renders the control before scrolling and highlighting it. Settings are grouped into Listening, Spatial & Measurement, Devices & Signal, and System, and the settings window freely resizes and adapts its layout.
 
-Open **Settings → Spatial Probe** to measure the digital binaural output offline. Save a reference, change yaw, distance or backend, then compare ear delays, level differences, correlation and frequency response. Direction scans can be exported and reopened as JSON. Room candidates require explicit review and application. Measurements exclude headphone response and perceived location. [Probe guide in Chinese](Docs/Spatial-Probe.md)
+- **Sound Home**: 4 one-click listening targets, 5 macro controls, live signal-chain overview (no internal stage-number column) and static parameter health checks.
+- **Spatial Tuning** (`spatialMain`): a segmented menu at the top (same `.pickerStyle(.segmented)` style and padding as Spatial Probe & Lab) switches between **Decomposition & Protection / Ambient Send / Front Layout / Room Acoustics**. Only the active menu panel is shown, with no long stack of collapsible cards and no internal L-number badges or jump capsules. The toolbar keeps the master spatial toggle, signal-chain summary and Simple / Advanced / Expert switch, and the shared draft bar stays at the bottom (Apply Changes / Undo, live vs graph reconnect vs re-prepare status). The parameter catalog has **80 keys**, each backed 1:1 by a control branch.
+- **Binaural & Head Tracking** (separate sidebar page, scope `binauralHead`): top menu switches **Binaural Rendering / Head Tracking**. The simple Head Tracking card exposes tracker source and yaw sensitivity directly; Advanced adds max yaw limit, short-term prediction and direction calibration. Binaural Rendering shows static HRTF HQ info and custom HRIR/BRIR controls. Both pages share the same spatial draft and bottom Apply bar. Note: ambient send moves estimated ambience to the surround buses rather than making it louder (unsent ambience stays in front), and a master blend of 0 bypasses local P/A decomposition.
+- **Output & Levels**: combines output device, volume, whole-track peak headroom / loudness normalization and the post-binaural limiter. The `outputLimiter` switch lives directly inside the Digital Level & Loudness card (`param:outputLimiter` anchor).
+- **Spatial Probe & Lab**: synthetic probe health checks, joint preset/parameter optimization, direction and calibration scans, chain checks and a real-library random-sampling benchmark with strictly disjoint dev/holdout tracks. All scoring renders binaurally offline through HRTF HQ; metrics are digital-domain proxies, not headphone frequency response or subjective listening. [DSP hierarchy & settings architecture (Chinese)](Docs/DSP-Hierarchy-and-Studio.md) · [Probe & evaluation methods (Chinese)](Docs/Spatial-Lab-Evaluation.md)
 
-[Listening guide and measurements (Chinese)](Docs/Spatial14.md) · [M0–M7 presets](Experiments/014/Presets)
-
-### Comparing spatial models
-
-Under Adaptive → P/A, choose **Balanced v1** for everyday listening, **Wiener P2** for stronger ambience extraction, or **APES** for direction and phase cues. P2 and APES are experimental. Older presets retain PCA, robust Wiener and the five-class posterior model. External inputs keep a separate causal path.
-
-Refinement and instrument guidance are independent of model selection. On macOS 27 with a compatible build, Music Understanding adjusts ambience sends from vocal, drum and bass activity curves. Playback falls back to DSP if analysis fails. Compare the same passage at matched loudness. [Model comparison and reproduction](Docs/PA-Comparison.md) · [Spatial experiments](Docs/Spatial-016.md)
+[Spatial probe guide (Chinese)](Docs/Spatial-Probe.md) · [Spatial settings and measurements (Chinese)](Docs/Spatial14.md) · [M0–M7 presets](Experiments/014/Presets)
 
 ### Signal path
 
@@ -68,28 +74,23 @@ Refinement and instrument guidance are independent of model selection. On macOS 
 flowchart TD
     A["Decode and optional SRC"] --> B{"Mode"}
     B -->|Off| C["Stereo"]
-    B -->|Crossfeed| D["Crossfeed"]
+    B -->|Crossfeed| D["Electrical-domain crossfeed"]
     B -->|Speakers or M/S| E["Front sources"]
-    B -->|Bed| H["Binaural renderer"]
-    B -->|Adaptive| F["P/A and optional refinement"]
-    F -->|Primary| E
-    F -->|Recorded ambience| G["Ambience sends"]
-    E --> H
-    E --> I["Optional reflections and late field"]
+    B -->|Adaptive| F["P/A decomposition and protection"]
+    F -->|Primary: pair or coherent center| E
+    F -->|Recorded ambience| G["Ambient route (quad / points / diffuse)"]
+    E --> H["HRTF HQ binaural renderer"]
+    E --> I["Optional Apple Reverb or calibrated image room + independent tail"]
     I --> H
     G --> H
-    H --> J["Headphones or DAC"]
+    H --> J["Optional post limiter → Headphones or DAC"]
     C --> J
     D --> J
 ```
 
-**Five front sources** use a continuous pan estimate to share foreground sound across the centre, half angles and outer pair. This option replaces L/C/R in the adaptive covariance model for local playback and export. It does not recover discrete multichannel stems. Live input and PHASE keep their existing layouts.
+The progressive-start switch, start-policy summary and primary/ambience solo selectors live in the Spatial Tuning → Decomposition & Protection tab; streaming window analysis (`streamingAnalysis`) is also shown there according to its tier. Conditions that are not met disable the toggle while preserving its preference.
 
-**Calibrated rooms** can link early and late sends. The binaural impulse probe displays an energy-time curve, interaural correlation by band and relative direct, early and late energies.
-
-Compare confidence protection, send-domain covariance and late-field masking independently. Diagnostics use synthetic signals and can export a JSON report. [Listening matrix](Experiments/015/README.md) · [Measurement scope](Docs/Validation.md)
-
-Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates, with tracking and artificial room disabled, on local tracks up to ten minutes. Optional linked PCM limiting uses the configured peak target. Whole-track peak protection and downward loudness adjustment enforce the peak ceiling only on rendered PCM, avoiding redundant dry peak cuts. A measured BRIR supplies its own room.
+Dry, fixed-pose stereo speakers can use [custom HRIR, BRIR and headphone compensation](Docs/SOFA-HRIR-Reference.md) at matching sample rates, with tracking and artificial room disabled, on local tracks up to ten minutes. Optional linked PCM limiting uses the configured peak target. Whole-track peak protection and downward loudness adjustment enforce the peak ceiling only on rendered PCM, avoiding redundant dry peak cuts. A measured BRIR supplies its own room. [Measurement scope](Docs/Validation.md)
 
 ### Signal-path inspection
 
@@ -99,25 +100,34 @@ Playback Diagnostics shows the prepared and connected stages, including decode f
 
 ## Export and audition
 
-Export a local track as stereo Float32 WAV. The full mix is the default. When soloing, you can explicitly choose that stem. Export follows the effective windowed or whole-track playback plan and uses a fixed orientation, including manual yaw. Dynamic tracking and listening volume are excluded. PHASE is playback only.
+Export a local track as stereo Float32 WAV. The full mix is the default. When soloing, you can explicitly choose that stem. Export follows the effective windowed or whole-track playback plan and uses a fixed orientation, including manual yaw. Dynamic tracking and listening volume are excluded. All exports use the local offline rendering pipeline (HRTF HQ).
 
 Direct audition replaces the current queue and bypasses spatial processing for the exported file. Disable extra spatial processing in other players too. Jacket reads back and verifies the rendered PCM before saving. This check ends before the system volume and physical output.
 
 ## External input
 
-Under Settings → External Input, select an active audio process such as IINA and a physical output. The native process tap silences the selected process’s direct output during capture. Alternatively, route the player to BlackHole 2ch and select it as input. Both paths support live P/A with buffering latency. [Setup and limitations (Chinese)](Docs/ExternalInput.md)
+Under Settings → External Input, select an active audio process such as IINA and a physical output. The native process tap silences the selected process’s direct output during capture. Alternatively, route the player to BlackHole 2ch and select it as input. Both paths support live P/A (causal single-window v1 online model with ±3000 ppm ASRC) with buffering latency. [Setup and limitations (Chinese)](Docs/ExternalInput.md)
 
 ## Listening presets
 
-Apply pending spatial edits, then name and save your settings under Settings → Listening Presets. Presets cover spatial audio, room, tracking, resampling, filtering and level policies. Export individual presets as JSON. Imports require confirmation before use. Device selection, hardware volume, exclusive access and capture sources stay local.
+Four bundled presets ship in `Resources/Presets/` (also copied into the DMG), split into **Externalization** (`EXT`: out-of-head width, separation and transparent imaging) and **Fidelity** (`FID`: minimal timbral and filtering change). All four use the `adaptive` layout, HRTF HQ and linear output (`peakProtection = false`, `normalization = false`, `outputLimiter = false`):
+
+| Preset | Decomposition model | Ambient route & sends | Front | Room | SRC |
+| --- | --- | --- | --- | --- | --- |
+| `EXT-1` | Robust Wiener (`enhanced`) | Quad surround bed (`.quad`), Mid 0.40 / Side 1.00 | ±32° | Light Apple Reverb (`smallRoom`, `sideReverbBlend` 0.12, `lateLevelDb` −24 dB, Apple Reverb enabled) | Jacket 2× Halfband FIR |
+| `EXT-2` | Wiener P2 (`pa-param-wiener-v1`) | Quad surround bed (`.quad`), Mid 0.35 / Side 0.95 | ±30° | Same light Apple Reverb as EXT-1 | Jacket 2× Halfband FIR |
+| `FID-1` | Classic PCA (`classic`) | Four-way diffuse (`.diffuse`) + parametric mapping, Mid 0.12 / Side 0.30 | ±30° | Dry (`erEnabled = false`, `adaptiveRoom = false`) | Native sample rate |
+| `FID-2` | Covariance v1 (`spatial-stack-v1`) + primary confidence protection | Four-way diffuse (`.diffuse`) + parametric mapping, Mid 0.12 / Side 0.30 | ±30° | Dry (`erEnabled = false`, `adaptiveRoom = false`) | Native sample rate |
+
+On 72 held-out tracks × 64 scenes, the light Apple room added no statistically significant comb growth (95% CI crosses zero) while significantly lowering IACC. Apple factory reverb ignores RT60 controls, so no RT60 is specified. FID presets stay dry to preserve original coherence. These presets assume ample digital attenuation in Core Audio downstream of Jacket: true-peak readouts are informational only, not a safety gate. If playing through a chain without downstream attenuation, enable whole-track peak headroom or the post-binaural limiter manually on Output & Levels.
+
+Presets can be applied directly (with a diff and safety confirmation), loaded into the spatial draft for editing, exported as JSON, or copied to your preset library. Devices, hardware volume, exclusive access and capture sources stay local, and local head-yaw calibration is preserved. Legacy JSON containing deleted fields or deleted enum strings will have those keys ignored or safely fall back to new defaults. [Detailed preset notes (Chinese)](Resources/Presets/README.md)
 
 ## Upsampling and output
 
 Under Settings → Upsampling & Filters, choose Jacket FIR or a system sample rate converter. At 2×, 44.1 kHz sources play at 88.2 kHz and 48 kHz sources at 96 kHz. Available ratios depend on the filter and output device.
 
-With Jacket FIR, adjust the passband, stopband attenuation and phase, then inspect the impulse response and ringing. The lower-left corner of the sidebar shows the source format and device sample rate separately.
-
-[Filter measurements](Docs/SRC.md) · [Performance and validation](Docs/Validation.md) · [P/A model](Docs/PrimaryAmbientModel.md)
+With Jacket FIR, adjust the passband, stopband attenuation and phase, then inspect the impulse response and ringing. The lower-left corner of the sidebar shows the source format and device sample rate separately. [Filter measurements](Docs/SRC.md) · [Performance and validation](Docs/Validation.md) · [P/A model](Docs/PrimaryAmbientModel.md) · [Preset notes (Chinese)](Resources/Presets/README.md)
 
 ## Permissions and privacy
 

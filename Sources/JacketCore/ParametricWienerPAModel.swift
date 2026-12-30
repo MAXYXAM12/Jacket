@@ -29,13 +29,11 @@ public final class ParametricWienerPAModel {
     private let stabilizeCenter: Bool
     private let externalAmbientPrior: [StereoCovariance]?
     private let priorBlend: Double
-    private let stateSpacePrior: Bool
 
     public init?(sampleRate: Double, transientProtection: Double = 0.65,
                  bassProtection: Double = 0.6, ambientLearning: Double = 0.9,
                  statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = true,
-                 externalAmbientPrior: [StereoCovariance]? = nil, priorBlend: Double = 0,
-                 stateSpacePrior: Bool = false) {
+                 externalAmbientPrior: [StereoCovariance]? = nil, priorBlend: Double = 0) {
         guard sampleRate.isFinite, sampleRate > 0 else { return nil }
         self.rate = sampleRate
         self.transientProtection = transientProtection.isFinite ? min(1, max(0, transientProtection)) : 0
@@ -45,7 +43,6 @@ public final class ParametricWienerPAModel {
         self.stabilizeCenter = stabilizeCenter
         self.externalAmbientPrior = externalAmbientPrior
         self.priorBlend = priorBlend.isFinite ? min(1, max(0, priorBlend)) : 0
-        self.stateSpacePrior = stateSpacePrior
     }
 
     private func learnedShapes(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
@@ -70,13 +67,6 @@ public final class ParametricWienerPAModel {
                         frameCount: Int, parallel: Bool = true, isCancelled: () -> Bool = { false }) -> Bool {
         guard frameCount > 0 else { return true }
         guard let shapes = learnedShapes(left: left, right: right, frameCount: frameCount, isCancelled: isCancelled) else { return false }
-        let bands: [[Double]]?
-        if stateSpacePrior {
-            guard let model = ModelPrimaryAmbientProcessor(sampleRate: rate),
-                  let prior = model.computeStateSpaceCoherence(left: left, right: right,
-                      frameCount: frameCount, cancelled: isCancelled), !isCancelled() else { return false }
-            bands = prior
-        } else { bands = nil }
         guard let ref = SpatialSTFTCore(sampleRate: rate) else { return false }
         let n = ref.fftSize, h = ref.hopSize, bins = n/2 + 1
         let radius = ref.covarianceRadius, shortR = min(radius, 3)
@@ -118,12 +108,9 @@ public final class ParametricWienerPAModel {
                             let directionalRise = max(0, sn.contrast - ln.contrast)
                             let stability = StereoCovariance.smoothstep((sn.contrast - 0.72)/0.25)
                             let locality = 0.65*stability*StereoCovariance.smoothstep((directionalRise - 0.10)/0.35)
-                            var mix = ln.mixed(with: sn, amount: locality)
+                            let mix = ln.mixed(with: sn, amount: locality)
 
                             let freq = Double(k)*rate/Double(n)
-                            if let bands {
-                                mix = ModelPrimaryAmbientProcessor.applyingStatePrior(mix, bands: bands, hz: freq, frame: m)
-                            }
                             let bass = bassP*(1 - StereoCovariance.smoothstep((freq - 80)/140))
                             let curAmp = sqrt(max(0, w.currentA[k] + w.currentB[k]))
                             let pastAmp = pastWeight > 0 ? sqrt(max(0, w.pastP[k]/pastWeight)) : 0

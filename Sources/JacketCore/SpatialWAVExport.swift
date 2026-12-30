@@ -175,8 +175,8 @@ public enum SpatialWAVExport {
         let response = dir.appendingPathComponent("result")
         do {
             let settings = try JSONDecoder().decode(SpatialExportSettings.self,from:Data(contentsOf:dir.appendingPathComponent("settings")))
-            guard !settings.spatial.usesPhase, AppleCapabilities.spatialMixer else {
-                throw failure("PHASE 或当前系统组件不支持离线双耳渲染。")
+            guard AppleCapabilities.spatialMixer else {
+                throw failure("当前系统组件不支持离线双耳渲染。")
             }
             let audio = try await prepare(source,settings:settings)
             var last = -1.0
@@ -193,7 +193,7 @@ public enum SpatialWAVExport {
     }
 
     @_spi(Validation) public static func prepare(_ source:URL, settings s:SpatialExportSettings) async throws -> PreparedAudio {
-        guard s.spatial.enabled, !s.spatial.usesPhase else { throw failure("请启用兼容的空间渲染后端。") }
+        guard s.spatial.enabled else { throw failure("请先启用空间音频。") }
         let file = try AVAudioFile(forReading:source)
         let sourceRate = file.processingFormat.sampleRate
         guard sourceRate.isFinite, sourceRate > 0, file.length > 0 else { throw AudioPipelineError.invalidSource }
@@ -211,20 +211,18 @@ public enum SpatialWAVExport {
         }
 
         guard let spatial = s.plan.spatial else { throw AudioPipelineError.invalidSource }
-        let work = PreparationWork(expectsMusic:spatial.understand)
+        let work = PreparationWork()
         work.offlineWindows = s.plan.streaming
         let config = s.spatial
         let tail = config.hasArtificialRoomWetSignal && config.layout != .crossfeed
             ? min(8,max(2, 2 * config.erPreset.roomScale * config.lateRt60Seconds + 0.4)) : 0
-        let music = spatial.understand ? await AppleWorker.guidance(source) : MusicGuidance()
-        work.supply(music)
         try Task.checkCancellation()
         let spec = (s.converter == .jacket ? s.design : .standard).compatibleWithConversion(inputRate:sourceRate,outputRate:rate)
         let mode = s.upsample ? s.converter : .jacket
         func run(_ mode: SRCMode) throws -> PreparedAudio {
             try AudioPipeline.prepare(url:source,targetSampleRate:rate,filter:spec.resolvedFilter,
              designSpec:spec,peakProtection:s.protection && s.reference == nil,ceilingDb:s.ceilingDb,normalizationEnabled:s.normalization,
-             targetLufs:s.targetLufs,deferPeakCeiling:s.reference != nil,spatial:s.reference == nil ? spatial : nil,converter:mode,music:music,work:work,spatialExportTailSeconds:tail,
+             targetLufs:s.targetLufs,deferPeakCeiling:s.reference != nil,spatial:s.reference == nil ? spatial : nil,converter:mode,work:work,spatialExportTailSeconds:tail,
              isCancelled:{ Task.isCancelled })
         }
         let audio: PreparedAudio

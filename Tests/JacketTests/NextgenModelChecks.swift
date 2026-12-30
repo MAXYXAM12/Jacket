@@ -31,11 +31,7 @@ private func runPA(_ mode: String, l: [Float], r: [Float], rate: Double, paralle
     let pl = TestFloatBuf(repeating: 0, count: n), pr = TestFloatBuf(repeating: 0, count: n)
     let al = TestFloatBuf(repeating: 0, count: n), ar = TestFloatBuf(repeating: 0, count: n)
     let ok: Bool
-    if mode == "e4" {
-        let p = PosteriorPrimaryAmbientProcessor(sampleRate: rate, transientProtection: 0.65, bassProtection: 0.6)!
-        ok = p.process(left: L.ptr, right: R.ptr, primaryLeft: pl.ptr, primaryRight: pr.ptr,
-                       ambientLeft: al.ptr, ambientRight: ar.ptr, frameCount: n, parallel: parallel)
-    } else if mode == "e5" {
+    if mode == "e5" {
         let p = PriorGuidedAPESProcessor(sampleRate: rate)!
         ok = p.process(left: L.ptr, right: R.ptr, primaryLeft: pl.ptr, primaryRight: pr.ptr,
                        ambientLeft: al.ptr, ambientRight: ar.ptr, frameCount: n, parallel: parallel)
@@ -194,54 +190,6 @@ func checkNextgenModels() async throws {
         }
     }
 
-    // 3. E7 state-space model: online vs fixed-lag vs RTS, lookahead causality, long-run stability.
-    do {
-        let model = SpatialStateSpaceModel()
-        var obs: [SpatialStateSpaceModel.Observation] = []
-        var truthShare: [Double] = [], truthBal: [Double] = []
-        var st: UInt64 = 4242
-        func noise() -> Double { st = st &* 2862933555777941757 &+ 3037000493; return (Double((st >> 32) % 2000)/1000.0 - 1.0)*0.08 }
-        for i in 0..<900 {
-            let t = Double(i)*0.04
-            let bal = 0.55*sin(2*Double.pi*0.12*t)
-            let share = 0.4 + 0.22*sin(2*Double.pi*0.07*t + 1)
-            truthBal.append(bal); truthShare.append(share)
-            obs.append(SpatialStateSpaceModel.Observation(balance: bal + noise(), coherence: 0.6 + noise(), ambientShare: share + noise()*1.4, onset: i%45 == 0 ? 0.8 : 0))
-        }
-        let online = model.onlineFilter(observations: obs)
-        let rts = model.offlineSmooth(observations: obs)
-        let lag150 = model.fixedLagFilter(observations: obs, hopSeconds: 0.04, lookaheadMs: 150)
-        func rmse(_ traj: SpatialStateSpaceModel.Trajectory, key: (SpatialStateSpaceModel.Estimate) -> Double, truth: [Double]) -> Double {
-            var s = 0.0
-            for i in 0..<truth.count { let d = key(traj.estimates[i]) - truth[i]; s += d*d }
-            return (s/Double(truth.count)).squareRoot()
-        }
-        let onlineRMSE = rmse(online, key: { $0.ambientShare }, truth: truthShare)
-        let rtsRMSE = rmse(rts, key: { $0.ambientShare }, truth: truthShare)
-        let lagRMSE = rmse(lag150, key: { $0.ambientShare }, truth: truthShare)
-        let onlineBalRMSE = rmse(online, key: { $0.balance }, truth: truthBal)
-        let rtsBalRMSE = rmse(rts, key: { $0.balance }, truth: truthBal)
-        print(String(format: "PASS Nextgen 3: E7 share RMSE online %.4f / lag150 %.4f / RTS %.4f; balance online %.4f / RTS %.4f; lag latency %.1f ms",
-                     onlineRMSE, lagRMSE, rtsRMSE, onlineBalRMSE, rtsBalRMSE, lag150.lookaheadMilliseconds))
-        try expect(rts.estimates.count == obs.count && rts.estimates.allSatisfy { $0.ambientShare > 0 && $0.ambientShare < 1 }, "RTS out of range")
-        try expect(abs(lag150.lookaheadMilliseconds - 160) < 25 || abs(lag150.lookaheadMilliseconds - 160) < 40,
-                   "fixed-lag lookahead must equal rounded step count * hopSeconds: \(lag150.lookaheadMilliseconds)")
-        // Exact causality of fixed-lag: estimate at t never depends on observations beyond t + steps.
-        let steps = Int((0.15/0.04).rounded())
-        for t in [100, 250, 500] {
-            let endIdx = min(obs.count, t + steps + 1)
-            let prefixRun = model.fixedLagFilter(observations: Array(obs.prefix(endIdx)), hopSeconds: 0.04, lookaheadMs: 150)
-            let a = prefixRun.estimates[t], b = lag150.estimates[t]
-            try expect(abs(a.ambientShare - b.ambientShare) < 1e-12 && abs(a.balance - b.balance) < 1e-12,
-                       "fixed-lag estimate at t leaked future observations beyond t + steps")
-        }
-        // 10-minute equivalent simulation (15,000 steps at 40 ms hop) does not diverge.
-        let longObs = [SpatialStateSpaceModel.Observation](repeating: obs[10], count: 15_000)
-        let longRun = model.onlineFilter(observations: longObs)
-        try expect(longRun.estimates.allSatisfy { $0.ambientShare.isFinite && $0.balance.isFinite && $0.ambientShare > 0.001 && $0.ambientShare < 0.999 },
-                   "state-space model diverged over 10-minute simulation")
-    }
-
     // 4. SpatialSTFTCore identity reconstruction, exact complementarity and lane-span equivalence.
     do {
         guard let core = SpatialSTFTCore(sampleRate: rate) else { throw CheckError(message: "STFT core init failed") }
@@ -281,7 +229,7 @@ func checkNextgenModels() async throws {
         try expect(maxRecon < 2e-4, "identity STFT reconstruction error too large: \(maxRecon)")
     }
 
-    // 5. E4 / E5 decomposition vs v1 on synthetic ground truth + invariants (complementarity, mono, anti-phase).
+    // 5. APES decomposition vs v1 on synthetic ground truth + invariants (complementarity, mono, anti-phase).
     do {
         let n = Int(5.0*rate)
         var ptL = [Double](repeating: 0, count: n), ptR = [Double](repeating: 0, count: n)
@@ -299,7 +247,7 @@ func checkNextgenModels() async throws {
         }
         let mixL = zip(ptL, atL).map { $0 + $1 }.map(Float.init)
         let mixR = zip(ptR, atR).map { $0 + $1 }.map(Float.init)
-        for mode in ["v1", "e4", "e5"] {
+        for mode in ["v1", "e5"] {
             let t0 = ProcessInfo.processInfo.systemUptime
             let out = runPA(mode, l: mixL, r: mixR, rate: rate, parallel: true)
             let dt = ProcessInfo.processInfo.systemUptime - t0
@@ -335,7 +283,7 @@ func checkNextgenModels() async throws {
         let mono = (0..<nShort).map { Float(0.3*sin(Double($0)*0.05)) }
         let anti = mono.map { -$0 }
         let zeros = [Float](repeating: 0, count: nShort)
-        for mode in ["e4", "e5"] {
+        for mode in ["e5"] {
             for (name, l, r) in [("mono", mono, mono), ("antiPhase", mono, anti), ("silence", zeros, zeros)] {
                 let out = runPA(mode, l: l, r: r, rate: rate)
                 try expect(out.ok && out.pl.allSatisfy { $0.isFinite } && out.al.allSatisfy { $0.isFinite },
@@ -347,32 +295,17 @@ func checkNextgenModels() async throws {
         print("PASS Nextgen 5b: E4/E5 finite and bounded on mono, anti-phase and silence")
     }
 
-    // 6. E3 cross-window prior determinism, externalPrior zero-blend bit identity, continuous refine path.
+    // 6. Pure v1 externalAmbientPrior zero-blend bit identity and full-blend effect.
     do {
         let n = Int(3.0*rate)
         let l = (0..<n).map { (i: Int) -> Float in
             let t = Double(i)
-            let first: Double = 0.15*sin(t*0.05)
-            let second: Double = 0.04*cos(t*0.17)
-            return Float(first + second)
+            return Float(0.15*sin(t*0.05) + 0.04*cos(t*0.17))
         }
         let r = (0..<n).map { (i: Int) -> Float in
             let t = Double(i)
-            let first: Double = 0.11*sin(t*0.05)
-            let second: Double = 0.06*cos(t*0.13)
-            return Float(first + second)
+            return Float(0.11*sin(t*0.05) + 0.06*cos(t*0.13))
         }
-        let priorFrames = SpatialPriorBuilder.make(left: l, right: r, frameCount: n, sampleRate: rate)
-        let nFFT = 2048, hopC = 512
-        let cppT = (n + nFFT - 1)/hopC
-        try expect(priorFrames.count == cppT*4, "SpatialPriorBuilder frame count mismatch: \(priorFrames.count) vs \(cppT*4)")
-        for m in 0..<cppT {
-            let offset = m * 4
-            var s: Float = 0
-            for k in 0..<4 { s += priorFrames[offset + k] }
-            try expect(abs(Double(s) - 1) < 1e-4, "spatial prior row does not sum to 1")
-        }
-
         let shapes = Array(repeating: StereoCovariance(ll: 1.2, rr: 0.8, crossReal: 0.1), count: 1025)
         func runV1(_ ext: [StereoCovariance]?, _ blend: Double) -> [Float] {
             let pl = TestFloatBuf(repeating: 0, count: n), pr = TestFloatBuf(repeating: 0, count: n)
@@ -388,60 +321,7 @@ func checkNextgenModels() async throws {
                    "priorBlend=0 with non-nil externalPrior must be bit-identical to no externalPrior")
         let fullExt = runV1(shapes, 1.0)
         try expect(fullExt != noExt, "priorBlend=1 external prior had zero effect on decomposition")
-
-        // CrossWindowAmbientPrior determinism and content.
-        let longN = Int(7.0*rate)
-        let longL = (0..<longN).map { i in Float(0.15*sin(Double(i)*0.04)) }
-        let longR = (0..<longN).map { (i: Int) -> Float in
-            let t = Double(i)
-            let first: Double = 0.08*cos(t*0.06)
-            let second: Double = 0.05*sin(t*0.21)
-            return Float(first + second)
-        }
-        let smoother = try require(CrossWindowAmbientPrior(left: longL, right: longR, frameCount: longN,
-                                                            sampleRate: rate, blockSeconds: 2.0), "smoother nil")
-        let s1 = smoother.shapes(atCenterSeconds: 3.0, windowHalfWidthSeconds: 1.5)
-        let s2 = smoother.shapes(atCenterSeconds: 3.0, windowHalfWidthSeconds: 1.5)
-        try expect(s1.count == smoother.bins && s1.count > 500, "smoother bins mismatch")
-        for k in stride(from: 0, to: s1.count, by: 37) {
-            try expect(abs(s1[k].ll - s2[k].ll) < 1e-12, "cross-window prior not deterministic")
-        }
-
-        // The first decode batch must not determine the rest of the song.
-        let cut = Int(4 * rate)
-        var swappedL = longL, swappedR = longR
-        swappedL[cut...] = longR[cut...]
-        swappedR[cut...] = longL[cut...]
-        func rolling(_ end: Int) throws -> [StereoCovariance] {
-            try require(CrossWindowAmbientPrior.rollingShapes(left: swappedL, right: swappedR,
-                window: (end - Int(2*rate))..<end, sampleRate: rate), "no rolling prior")
-        }
-        let first = try rolling(Int(2*rate)), last = try rolling(longN)
-        try expect(zip(first,last).contains { abs($0.ll - $1.ll) > 1e-6 }, "prior frozen at startup")
-        try expect(CrossWindowAmbientPrior.rollingShapes(left: longL, right: longR,
-            window: cut..<longN, sampleRate: rate, isCancelled: { true }) == nil, "prior cancellation ignored")
-
-        // Offline SpatialPreprocessor continuous refine ON vs OFF: both succeed, finite and distinct.
-        func prepPCM(continuity: Bool, refine: Bool) -> [Float]? {
-            var s = SpatialSettings.adaptiveReference
-            s.modelVersion = SpatialModelVersion.legacy
-            s.next.refinement = refine ? .combined : .off
-            s.experiments.refineContinuity = continuity
-            s.roomEnabledAcrossLayouts = false; s.erEnabled = false
-            s.normalize()
-            let cfg = SpatialPrepConfig(settings: s)
-            guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: false),
-                  let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(longN)) else { return nil }
-            b.frameLength = AVAudioFrameCount(longN)
-            for i in 0..<longN { b.floatChannelData![0][i] = longL[i]; b.floatChannelData![1][i] = longR[i] }
-            guard let out = SpatialPreprocessor.process(stereo: b, config: cfg), let ptr = out.buffers[0].floatChannelData else { return nil }
-            return Array(UnsafeBufferPointer(start: ptr[0], count: longN))
-        }
-        let contOff = try require(prepPCM(continuity: false, refine: true), "refine continuity off returned nil")
-        let contOn = try require(prepPCM(continuity: true, refine: true), "refine continuity on returned nil")
-        try expect(contOn.allSatisfy { $0.isFinite }, "continuous refine produced non-finite")
-        try expect(contOn != contOff, "continuous refine flag did not change refined output")
-        print("PASS Nextgen 6: E3 prior grid alignment, zero-blend bit identity, deterministic cross-window prior and continuous refine path")
+        print("PASS Nextgen 6: v1 externalPrior zero-blend bit identity and full-blend decomposition effect")
     }
 
     // 7. E6 orthogonal matrices & parametric scene in SpatialPreprocessor.
@@ -469,7 +349,6 @@ func checkNextgenModels() async throws {
         }
 
         var s = SpatialSettings.adaptiveReference
-        s.next.fiveDirections = true
         s.next.ambient = .diffuse
         s.roomEnabledAcrossLayouts = false
         let n = Int(3.0*rate)
@@ -486,42 +365,25 @@ func checkNextgenModels() async throws {
                 b.floatChannelData![1][i] = Float(0.15*sin(Double(i)*0.05 + 0.4))
             }
             guard let out = SpatialPreprocessor.process(stereo: b, config: cfg) else { return nil }
-            return out.buffers.compactMap { buf -> [Float]? in
+            return out.routed.compactMap { buf -> [Float]? in
                 guard let d = buf.floatChannelData else { return nil }
                 return Array(UnsafeBufferPointer(start: d[0], count: n))
             }
         }
         let off = try require(runScene(false), "parametricScene off failed")
         let on = try require(runScene(true), "parametricScene on failed")
-        try expect(off.count == 5 && on.count == 5, "fiveDirections bus count changed")
+        try expect(off.count == 4 && on.count == 4, "diffuse routed bus count")
         try expect(on.flatMap { $0 }.allSatisfy { $0.isFinite }, "parametricScene non-finite")
         try expect(off != on, "parametricScene had no effect when enabled")
-        print("PASS Nextgen 7: E6 orthonormal 5x2 front matrices, energy-preserving ambient map and 5-bus pipeline")
+        print("PASS Nextgen 7: E6 ambient branch mapping active on 4-way diffuse route")
     }
 
-    // 8. B3 disk cache, blend curve and non-blocking AudioPipeline preparation.
+    // 8. Non-blocking streaming preparation publishes immutable prefixes without external prior.
     do {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("JacketB3Test-\(UUID().uuidString)")
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("JacketStreamingPrefix-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let cache = MusicPriorDiskCache(directory: dir)
-        let music = MusicGuidance(vocal: [.init(0.0, 0.5), .init(1.2, 0.9)], drum: [.init(0.5, 0.3)], bass: [.init(0.2, 0.7)], status: "unit")
-        let fakeURL = URL(fileURLWithPath: "/tmp/nonexistent_test_file.wav")
-        let key = MusicPriorDiskCache.makeKey(path: fakeURL.path, size: 1234, mtime: 1_700_000_000)
-        try expect(cache.store(music, key: key), "disk cache store failed")
-        let loaded = try require(cache.load(key: key), "disk cache load failed")
-        try expect(loaded == music, "disk cache roundtrip mismatch")
-        try expect(!cache.store(MusicGuidance(), key: "empty_key"), "empty guidance should not be stored")
-        try expect(cache.load(key: "empty_key") == nil, "empty key should not exist")
-
-        let t0 = 4.0
-        try expect(MusicPriorBlender.weight(atMediaTime: t0 - 0.1, blendStart: t0) == 0, "blend weight before start not 0")
-        try expect(abs(MusicPriorBlender.weight(atMediaTime: t0 + 1.0, blendStart: t0) - 0.5) < 1e-12, "blend midpoint not 0.5")
-        try expect(abs(MusicPriorBlender.weight(atMediaTime: t0 + 2.0, blendStart: t0) - 1.0) < 1e-12, "blend end not 1")
-        try expect(MusicPriorBlender.weight(atMediaTime: t0 + 50, blendStart: t0) == 1, "blend saturates after transition")
-
-        // Non-blocking WindowedPreparation via AudioPipeline: first prefix published before delayed supply arrives.
-        let wavURL = dir.appendingPathComponent("nonblock.wav")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let wavURL = dir.appendingPathComponent("stream.wav")
         let sr = 48_000.0, dur = 10.0
         let frames = Int(sr*dur)
         var wl = [Double](repeating: 0, count: frames), wr = [Double](repeating: 0, count: frames)
@@ -533,9 +395,9 @@ func checkNextgenModels() async throws {
         try Float32WAV.write(channels: [wl, wr], sampleRate: sr, to: wavURL)
 
         let lock = NSLock()
-        var firstPrefixTime: Double? = nil, supplyTime: Double? = nil
+        var firstPrefixTime: Double? = nil
         var prefixSnapshot: [Float] = []
-        let work = PreparationWork(expectsMusic: true, stage: { _ in }, prefix: { audio, end in
+        let work = PreparationWork(prefix: { audio, end in
             lock.lock()
             if firstPrefixTime == nil {
                 firstPrefixTime = ProcessInfo.processInfo.systemUptime
@@ -546,27 +408,16 @@ func checkNextgenModels() async throws {
             lock.unlock()
         })
         let startUptime = ProcessInfo.processInfo.systemUptime
-        let plannedSupplyAt = startUptime + 1.5
-        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
-            work.supply(MusicGuidance(vocal: [.init(0, 0.8), .init(6, 0.9)], status: "delayed"))
-            lock.lock(); supplyTime = ProcessInfo.processInfo.systemUptime; lock.unlock()
-        }
         var s = SpatialSettings.adaptiveReference
         s.streamingAnalysis = true
-        s.next.understand = true
-        s.experiments.nonBlockingMusicPrior = true
         let cfg = SpatialPrepConfig(settings: s)
-        try expect(cfg.nonBlockingMusicPrior && cfg.understand, "B3 nonBlockingMusicPrior not propagated to prep config")
         let prepared = try AudioPipeline.prepare(url: wavURL, targetSampleRate: sr, filter: .polySincExt2,
             designSpec: FilterDesignSpec.standard, peakProtection: false, ceilingDb: -1, spatial: cfg, work: work)
-        let prefixTime = try require(firstPrefixTime, "non-blocking prep never published a prefix")
-        print(String(format: "PASS Nextgen 8: non-blocking first prefix published %.3fs after start, before scheduled 1.50s timeline supply",
-                     prefixTime - startUptime))
-        try expect(prefixTime < plannedSupplyAt, "non-blocking prep waited for music timeline before first prefix")
-        _ = suppliedAtIfReady(lock, supplyTime)
+        let prefixTime = try require(firstPrefixTime, "streaming prep never published a prefix")
+        print(String(format: "PASS Nextgen 8: streaming prefix published %.3fs after start, immutable", prefixTime - startUptime))
         let outCount = Int(prepared.spatial!.buffers[0].frameLength)
         let fin = Array(UnsafeBufferPointer(start: prepared.spatial!.buffers[0].floatChannelData![0], count: min(outCount, prefixSnapshot.count)))
-        try expect(fin.count == prefixSnapshot.count && fin.elementsEqual(prefixSnapshot), "published non-blocking prefix mutated later")
+        try expect(fin.count == prefixSnapshot.count && fin.elementsEqual(prefixSnapshot), "published prefix mutated later")
     }
 
     // 9. E2 Apple HRTF calibration (in-process quick + subprocess quick + store roundtrip + head motion).
@@ -587,7 +438,7 @@ func checkNextgenModels() async throws {
         let bed1 = quick.decorrelation.filter { $0.route == "bed" && abs($0.targetGammaIn - 1) < 0.01 }.first
         let bed0 = quick.decorrelation.filter { $0.route == "bed" && abs($0.targetGammaIn) < 0.01 }.first
         if let b1 = bed1, let b0 = bed0 {
-            print(String(format: "  ambienceBed post-HRTF IACC: input gamma 1 -> %.3f, input gamma 0 -> %.3f", b1.fullBandIacc, b0.fullBandIacc))
+            print(String(format: "  stereo ambience bed post-HRTF IACC: input gamma 1 -> %.3f, input gamma 0 -> %.3f", b1.fullBandIacc, b0.fullBandIacc))
         }
         try expect(quick.externalizationPoints.allSatisfy { $0.drrDb.isFinite && $0.c80Db.isFinite }, "non-finite externalization metrics")
         let storeDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("JacketCalStore-\(UUID().uuidString)")
@@ -767,7 +618,7 @@ func checkNextgenModels() async throws {
     }
 
     // 12. Physical Apple-HRTF ground-truth remix benchmark (primary stems vs ambient stems rendered separately)
-    //     comparing v1, E4, E5 and E7 stateSpacePrior ON/OFF combinations.
+    //     comparing v1 and APES decomposition.
     if AppleCapabilities.spatialMixer {
         let stemDur = 8.0
         let stemN = Int(stemDur*rate)
@@ -813,28 +664,19 @@ func checkNextgenModels() async throws {
         }
         let mixL = zip(pTL, aTL).map { Float($0 + $1) }, mixR = zip(pTR, aTR).map { Float($0 + $1) }
         print("Nextgen 12: physical Apple-HRTF remix ground-truth benchmark (8s, moving lead -35..+40 deg + keys + 4 ambient points)")
-        let configs: [(String, String, Bool)] = [
-            ("v1", "v1", false), ("v1 + E7", "v1", true),
-            ("E4 posterior-v2", "e4", false), ("E4 + E7", "e4", true),
-            ("E5 prior-APES", "e5", false)
-        ]
-        for (label, kind, ss) in configs {
+        let configs: [(String, String)] = [("v1", "v1"), ("E5 prior-APES", "e5")]
+        for (label, kind) in configs {
             let pl = TestFloatBuf(repeating: 0, count: stemN), pr = TestFloatBuf(repeating: 0, count: stemN)
             let al = TestFloatBuf(repeating: 0, count: stemN), ar = TestFloatBuf(repeating: 0, count: stemN)
             let L = TestFloatBuf(mixL), R = TestFloatBuf(mixR)
             let t0 = ProcessInfo.processInfo.systemUptime
             let ok: Bool
-            if kind == "e4" {
-                let p = PosteriorPrimaryAmbientProcessor(sampleRate: rate, transientProtection: 0.65, bassProtection: 0.6,
-                    stateSpacePrior: ss)!
-                ok = p.process(left: L.ptr, right: R.ptr, primaryLeft: pl.ptr, primaryRight: pr.ptr,
-                               ambientLeft: al.ptr, ambientRight: ar.ptr, frameCount: stemN)
-            } else if kind == "e5" {
-                let p = PriorGuidedAPESProcessor(sampleRate: rate, stateSpacePrior: ss)!
+            if kind == "e5" {
+                let p = PriorGuidedAPESProcessor(sampleRate: rate)!
                 ok = p.process(left: L.ptr, right: R.ptr, primaryLeft: pl.ptr, primaryRight: pr.ptr,
                                ambientLeft: al.ptr, ambientRight: ar.ptr, frameCount: stemN)
             } else {
-                let p = ModelPrimaryAmbientProcessor(sampleRate: rate, stateSpacePrior: ss)!
+                let p = ModelPrimaryAmbientProcessor(sampleRate: rate)!
                 ok = p.process(left: L.ptr, right: R.ptr, primaryLeft: pl.ptr, primaryRight: pr.ptr,
                                ambientLeft: al.ptr, ambientRight: ar.ptr, frameCount: stemN)
             }
@@ -852,7 +694,7 @@ func checkNextgenModels() async throws {
                          rep.primaryTargetProjectionGain, rep.primaryAmbientLeakProjectionGain))
             try expect(rep.closureRelativeError < 1e-6 && rep.dsrDistortionRatio.isFinite, "\(label) invalid decomposition")
         }
-        print("PASS Nextgen 12: physical HRTF remix benchmark and E7 stateSpacePrior combination completed")
+        print("PASS Nextgen 12: physical HRTF remix ground-truth benchmark (v1 and APES)")
     }
 
     print("ALL Nextgen model & evaluation checks PASSED")

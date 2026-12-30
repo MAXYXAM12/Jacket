@@ -5,12 +5,10 @@ import Foundation
 public enum FrontLayout: String, CaseIterable, Sendable {
     case pair = "双音箱"
     case center = "独立中置"
-    case five = "五方向"
     public var displayTitle: String {
         switch self {
         case .pair: return "双音箱（原声像优先）"
         case .center: return "稳定中央"
-        case .five: return "宽声场（实验）"
         }
     }
 }
@@ -23,33 +21,22 @@ public extension SpatialSettings {
     var canAdjustPAImage: Bool {
         guard hasModel else { return false }
         guard effectiveModelVersion == SpatialModelVersion.paramWiener else { return true }
-        return primaryImagePreservation >= 1 || (next.refinement != .off && directionalFocus > 0)
-            || (next.directionalSendCovarianceEnabled && effectiveAmbient == .multiband
-                && next.diffusionAmount > 0 && next.covarianceStrength > 0)
-    }
-    var canUseDirectionalSendCovariance: Bool {
-        hasModel && effectiveAmbient == .multiband && next.diffusionAmount > 0 && primaryImagePreservation < 1
-    }
-    var usesDirectionalSendCovariance: Bool {
-        canUseDirectionalSendCovariance && next.directionalSendCovarianceEnabled
+        return primaryImagePreservation >= 1
     }
     var frontLayout: FrontLayout {
-        usesFiveDirections ? .five : usesIndependentCenter ? .center : .pair
+        usesIndependentCenter ? .center : .pair
     }
     mutating func chooseFront(_ choice: FrontLayout) {
-        guard choice == .pair || (hasModel && !usesPhase) else { return }
-        next.fiveDirections = choice == .five
+        guard choice == .pair || hasModel else { return }
         next.independentCenter = choice == .center
         if choice == .center {
-            next.nmfEnabled = true
-            if next.centerAllocation == 0 { next.centerAllocation = 0.5 }
+            if next.centerAllocation == 0 { next.centerAllocation = 0.35 }
         }
     }
-    var frontAngle: Double { layout == .speakerNatural ? 32 : sideAzimuthDeg }
+    var frontAngle: Double { sideAzimuthDeg }
     var frontAzimuths: [Double] {
         guard enabled && layout.hasPointSources else { return [] }
         let a = frontAngle
-        if usesFiveDirections { return [-a,a,0,-a/2,a/2] }
         if layout == .msThree || usesIndependentCenter { return [-a,a,0] }
         return [-a,a]
     }
@@ -64,24 +51,20 @@ public extension SpatialSettings {
         guard hasPA && (next.midSend > 0 || next.sideSend > 0) else { return [] }
         let pair = (0..<2).map(ambientPointAzimuth)
         switch effectiveAmbient {
-        case .bed,.quad: return []
+        case .quad: return []
         case .points: return pair
         case .diffuse: return (0..<4).map(ambientPointAzimuth)
-        case .multiband: return next.diffusionAmount > 0 ? (0..<4).map(ambientPointAzimuth) : pair
         }
     }
     var roomLabel: String {
         guard enabled && effectiveRoomEnabled else { return "关闭" }
         if !hasArtificialRoomWetSignal { return "无湿声" }
-        if usesPhase { return next.lateEnabled ? "PHASE ER + LR" : "PHASE ER" }
         switch effectiveRoomEngine {
         case .calibrated:
             if sideReverbBlend == 0 { return next.lateEnabled ? "仅晚场" : "无发送" }
             if !next.lateEnabled { return "仅早反射" }
             return next.fdnEnabled ? "镜像 + FDN" : "分频镜像"
         case .apple: return "Apple Reverb"
-        case .jacket: return next.lateEnabled ? "Jacket ER + LR" : "Jacket ER"
-        case .rays: return next.lateEnabled ? "镜像 + Apple" : "仅镜像"
         }
     }
 }

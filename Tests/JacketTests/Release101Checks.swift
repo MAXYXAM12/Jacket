@@ -58,12 +58,11 @@ func checkRelease101() throws {
     }
     let left = v.map { $0 + 0.095*noise() }
     let right = v.map { $0 + 0.017*noise() }
-    func run(_ l:[Float], _ r:[Float], _ method:PrimaryAmbientAlgorithm, _ protect:Bool, _ refine:Bool) throws -> [[Float]] {
+    func run(_ l:[Float], _ r:[Float], _ method:PrimaryAmbientAlgorithm, _ protect:Bool) throws -> [[Float]] {
         let buf = try PolyphaseResampler.makeBuffer(samples:[l.map(Double.init),r.map(Double.init)],sampleRate:48000)
         var cfg = SpatialPrepConfig(settings:.adaptiveReference)
         cfg.stabilizeCenter = protect
         cfg.primaryAmbientAlgorithm = method
-        cfg.refine = refine
         let result = try require(SpatialPreprocessor.process(stereo:buf,config:cfg),"adaptive result")
         let y = result.stereoBuffer!.floatChannelData!
         let front = result.buffers.map { Array(UnsafeBufferPointer(start:$0.floatChannelData![0],count:n)) }
@@ -82,15 +81,15 @@ func checkRelease101() throws {
         return 20*log10(abs(l/r))
     }
     for method in PrimaryAmbientAlgorithm.allCases {
-        for refine in [false,true] where !refine || method == .covarianceModel {
-            let before = try run(left,right,method,false,refine)
-            let after = try run(left,right,method,true,refine)
-            let swapped = try run(right,left,method,true,refine)
-            let mono = try run(v,v,method,true,refine)
+        do {
+            let before = try run(left,right,method,false)
+            let after = try run(left,right,method,true)
+            let swapped = try run(right,left,method,true)
+            let mono = try run(v,v,method,true)
             let bias = projection(mono)
             let mirror = abs(projection(swapped)+projection(after))
-            print(String(format:"CENTER  %@ refine=%d mono=%.6f dB mirror=%.6f dB, shared tone before %.4f after %.4f",
-                         method.rawValue,refine ? 1 : 0,bias,mirror,projection(before),projection(after)))
+            print(String(format:"CENTER  %@ mono=%.6f dB mirror=%.6f dB, shared tone before %.4f after %.4f",
+                         method.rawValue,bias,mirror,projection(before),projection(after)))
             try expect(abs(bias)<0.005 && mirror<0.01,"mono or mirror bias")
         }
     }
@@ -110,11 +109,8 @@ func diffuseMirrorProbe() throws -> Double {
         let input = try PolyphaseResampler.makeBuffer(samples:channels,sampleRate:48000)
         var config = SpatialPrepConfig(settings:.adaptiveReference)
         config.ambient = .diffuse
-        config.refine = true
         config.adaptiveAmbientBlend = 0.7
-        config.understand = true
-        let guide = MusicGuidance(vocal:[.init(0,1),.init(2,1)])
-        guard let result = SpatialPreprocessor.process(stereo:input,config:config,music:guide),
+        guard let result = SpatialPreprocessor.process(stereo:input,config:config),
               result.routed.count == 4 else { throw AudioPipelineError.invalidSource }
         return result
     }

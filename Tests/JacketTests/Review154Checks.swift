@@ -5,35 +5,11 @@ func checkReview154() throws {
     var s = SpatialSettings.adaptiveReference
     s.enabled = true; s.layout = .adaptive; s.primaryAmbientAlgorithm = .covarianceModel
     s.adaptiveAmbientBlend = 0.6; s.primaryImagePreservation = 0.2
-    s.next.covarianceStrength = 0.5; s.next.directionalSendCovarianceEnabled = true
-    s.next.ambient = .multiband; s.next.diffusionAmount = 0.7; s.next.backend = .hrtfHQ
-    try expect(s.usesDirectionalSendCovariance && SpatialPrepConfig(settings:s).directionalSendCovariance > 0 &&
-        SpatialPrepConfig(settings:s).covarianceStrength == 0, "one active covariance stage")
-    s.next.diffusionAmount = 0
-    try expect(!s.usesDirectionalSendCovariance && s.next.directionalSendCovarianceEnabled &&
-        SpatialPrepConfig(settings:s).directionalSendCovariance == 0 &&
-        SpatialPrepConfig(settings:s).covarianceStrength > 0, "paused directional preference, residual actually active")
-    s.next.diffusionAmount = 1; s.primaryImagePreservation = 1
-    try expect(!s.usesDirectionalSendCovariance && SpatialPrepConfig(settings:s).covarianceStrength == 0, "image preservation pauses covariance")
-    s.primaryImagePreservation = 0.2
+    s.next.ambient = .diffuse; s.next.diffusionAmount = 0.7; s.next.backend = .hrtfHQ
+    try expect(s.canUseParametricScene, "diffuse route supports parametric scene")
     s.next.ambientAngle = 130; s.next.midSend = 0.5; s.next.sideSend = 0.5
     try expect(s.ambientAzimuths == [-130, 130, -65, 65], "AV four point geometry")
-    s.next.backend = .phase
-    try expect(s.effectiveAmbient == .points && SpatialPrepConfig(settings:s).ambient == .points &&
-        s.ambientAzimuths == [-130,130] && s.ambientPointAzimuth(2) == -65 &&
-        s.ambientPointAzimuth(3) == 65, "PHASE forces two points and shares distinct geometry")
-    s.sideAzimuthDeg = 30
-    s.speakerRadiusMeters = 2; s.sideDistanceFactor = 1.25; s.sideElevationMeters = 0.2
-    let phasePoints = (0..<4).map { s.phaseSourceTranslation(index: $0) }
-    for index in [0, 2] {
-        let left = phasePoints[index], right = phasePoints[index + 1]
-        try expect(left.x < 0 && right.x > 0 && abs(left.x + right.x) < 0.00001 &&
-            abs(left.z - right.z) < 0.00001 && abs(left.y - 0.2) < 0.00001 &&
-            left.w == 1 && right.w == 1, "PHASE source transform must keep left and right separate")
-    }
-    try expect(phasePoints[0].z < 0 && phasePoints[2].z > 0, "PHASE front and rear half-spaces")
-    try expect(PlaybackPlan(s,peakProtection:false).streamingBlockReason != nil, "PHASE streaming unavailable")
-    s.next.backend = .hrtfHQ; s.streamingAnalysis = true; s.progressiveStart = true
+    s.streamingAnalysis = true; s.progressiveStart = true
     try expect(PlaybackPlan(s,peakProtection:false).canAppend, "progressive enabled")
     try expect(PlaybackPlan(s,peakProtection:true).progressiveBlockReason != nil, "peak protection prevents append")
     s.layout = .directStereo
@@ -77,9 +53,9 @@ func checkReview154() throws {
     try expect(start != HeadTrackingConfiguration(settings:s), "filter update changes capture config")
     s.manualYawEnabled = true
     try expect(HeadTrackingConfiguration(settings:s).source == nil, "manual pose stops tracker")
-    s.layout = .msThree; s.next.room = .rays
-    try expect(!s.usesRays, "M/S layout cannot use image-source room; Mid/Side preview correct")
-    print("PASS 0.15.4 covariance routing, effective PHASE geometry, startup and capture configuration")
+    s.layout = .msThree; s.next.room = .calibrated
+    try expect(s.effectiveRoomEngine == .apple, "M/S layout uses Apple room")
+    print("PASS 0.15.4 covariance routing, ambient geometry, startup and capture configuration")
 }
 
 func canonicalizePresets(arguments: [String]) throws {

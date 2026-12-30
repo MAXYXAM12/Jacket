@@ -16,14 +16,10 @@ bin="$(swift build "${flags[@]}" --show-bin-path)"
 linked_sdk="$(otool -l "$bin/Jacket" | awk '/LC_BUILD_VERSION/{found=1} found && $1=="sdk"{print $2;found=0}')"
 print "Jacket SDK: $linked_sdk (active: $sdk_version)"
 [[ "${linked_sdk%%.*}" == "${sdk_version%%.*}" ]] || { print -u2 "Linked SDK mismatch"; exit 1; }
-if (( ${sdk_version%%.*} >= 27 )); then
-    otool -L "$bin/JacketAnalyzer" | grep -F 'MusicUnderstanding.framework/' >/dev/null || {
-        print -u2 "Missing MusicUnderstanding in JacketAnalyzer (SDK $sdk_version)"
-        exit 1
-    }
-else
-    print -u2 "Warning: SDK $sdk_version excludes Music Understanding even on macOS 27."
-fi
+! otool -L "$bin/JacketAnalyzer" | grep -F 'MusicUnderstanding.framework/' >/dev/null || {
+    print -u2 "Unexpected MusicUnderstanding.framework link in JacketAnalyzer"
+    exit 1
+}
 "$bin/JacketChecks" --dsp-only
 "$bin/JacketChecks" --apple-src
 "$bin/JacketChecks" --release-101
@@ -45,7 +41,6 @@ fi
 "$bin/JacketChecks" --spatial-basis
 "$bin/JacketChecks" --nextgen-models
 "$bin/JacketChecks" --pa-metric-selftest
-"$bin/JacketChecks" --apple-music-analysis
 "$bin/JacketChecks" --spatial-lab-core
 "$bin/JacketChecks" --spatial-lab-binaural
 "$bin/JacketChecks" --spatial-corpus-core
@@ -150,10 +145,9 @@ if [[ "$1" == "--dmg" ]]; then
     mv "$stage/release.dmg" "$PWD/dist/Jacket-$version.dmg"
     (cd dist && shasum -a 256 "Jacket-$version.dmg" > "Jacket-$version.dmg.sha256")
     presetdir="$stage/presets"
-    "$bin/JacketChecks" --canonicalize-presets "$presetdir" Experiments/014/Presets/M[0-7].json Experiments/015b/Presets/N[67].json Experiments/015/Presets/*.json "${bundled_presets[@]}"
-    cp Experiments/015/README.md "$presetdir/"
+    "$bin/JacketChecks" --canonicalize-presets "$presetdir" "${bundled_presets[@]}"
     if [[ -f Resources/Presets/README.md ]]; then
-        cp Resources/Presets/README.md "$presetdir/Kimi-Presets-README.md"
+        cp Resources/Presets/README.md "$presetdir/README.md"
     fi
     zip -qj "$stage/presets.zip" "$presetdir"/*
     unzip -t "$stage/presets.zip"

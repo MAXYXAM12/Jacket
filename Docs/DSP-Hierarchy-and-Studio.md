@@ -1,189 +1,258 @@
-# Jacket DSP 逻辑层级与全新设置中心说明
+# Jacket DSP 逻辑层级与设置中心说明
 
-适用版本：Jacket 0.17.0（`kimi` 分支）。本文是本次空间音频层级梳理与设置页重构的设计与核对文档。所有规则均可在源码与 `JacketChecks --spatial-lab-core` 中验证。
+适用版本：Jacket 0.18.1（Build 93，`kimi` 分支，未发布 GitHub Release 的本地验证版）。本文说明当前真实的 DSP 层级、参数目录、`SpatialPrepConfig` 语义与设置页信息架构。0.18.1 起 UI 彻底不再显示 L 编号；内部诊断 `inspect` 仍按 11 级建模用于探针与测试报告。
 
-## 1. 为什么要厘清层级
+## 1. 当前处理链的关键规则
 
-0.16.4 的空间音频参数已经超过一百个，分散在「空间音频」最多 7 个分段页签、「参数预设」「升频与滤波」「电平与响度」「空间探针」等页面中。用户很难回答三个基本问题：
+设置页把任务分组，DSP 规则则由 `SpatialSettings`、`SpatialPrepConfig` 与 `SpatialDspHierarchy.inspect(...)` 共同解释：
 
-1. 我拖动这个滑块时，信号到底流过了哪几级？
-2. 这个参数现在为什么不起作用（被总开关旁路、被布局回退、被另一个参数清零，还是只改存储不改当前 DSP）？
-3. 参数之间怎样互相影响（例如调大某个滑块反而把某个处理关掉了）？
+- **`midSend` / `sideSend` 不是前方音量增益**：`ResidualRouting.route` 计算 `mGain = midSend * adaptiveAmbientBlend`、`sGain = sideSend * adaptiveAmbientBlend`，将分解残差 `y` 按 Mid/Side 比例缩放为发送量（`mGain == sGain` 时直接缩放两路，否则 `mid = (a+b)*0.5*mGain`、`side = (a-b)*0.5*sGain`），再计算 `l = xL - y[0]`、`r = xR - y[1]`。未送入环境的部分留在前方主声。
+- **总环境发送为 0 会旁路本地 P/A**：离线本地路径 `adaptiveAmbientBlend == 0` 时 `hasPA == false`，跳过 STFT 分解，前方直接复制干声（房间仍可能作用于前方）；外部实时输入中 `blend = 0` 仍运行因果 STFT（固定 `N - H` 帧延迟），只把环境输出乘成 0。
+- **Mid 与 Side 发送同时为 0 不会旁路分解**：只要 `adaptiveAmbientBlend > 0`，分解照常运行并消耗 CPU，只是环境总线静音、所有成分留在前方。界面有效发送 `effectiveMidSend` / `effectiveSideSend` 与 `blend` 联动，编辑有效发送时保持互不干系（见 `SpatialEffectiveControls`）。
+- **`primaryImagePreservation = 1` 会清零部分耦合参数**：`SpatialPrepConfig` 将协方差强度与方向聚焦按 `primaryImagePreservation` 折减，`ip = 1` 时它们输出为 0；宏观旋钮写入时将 `ip` 夹在 `<= 0.95`。
+- **Wiener P2 不读基础声像保真滑块**：P2 基础掩膜使用冻结曲线 `0.55 + 0.45*(1 - coherence)`；`SpatialMacroControls` 在 P2 且不可调声像（`!canAdjustPAImage`）时给出未生效原因，不把旋钮静默变成空操作。
+- **模型版本与算法族分离**：`primaryAmbientAlgorithm` 可选 `covarianceModel`、`enhanced`（稳健 Wiener）、`classic`（PCA）等内核；`classic` 与 `enhanced` 忽略 `modelVersion`。`SpatialModelVersion` 只剩 `legacy`（v1，`spatial-stack-v1`）、`paramWiener`（P2，`pa-param-wiener-v1`）、`priorAPES`（APES）三个 case，`selectable` 与 `known` 一致；E4 后验 Wiener 已删除。主声置信保护 `confidenceProtection` 只在协方差 `model == .legacy`（v1）且 `next.confidenceProtectionEnabled == true` 时开启；流式 `streaming` 只在协方差模型（`model`）下开启。
+- **参数声源映射只作用于四向扩散**：`experiments.parametricScene` 经 `canUseParametricScene` 门控后写入 `SpatialPrepConfig.parametricScene`，只对 `.diffuse` 环境路由有意义。
+- **纯 DSP 相干中置不依赖 NMF**：`usesIndependentCenter` 的精确条件为 `enabled && layout == .adaptive && adaptiveAmbientBlend > 0 && primaryAmbientAlgorithm == .covarianceModel && next.independentCenter && next.centerAllocation > 0`。`SpatialPrepConfig.centerAllocation` 只在条件成立时取比例，否则为 0。
+- **房间引擎只有 2 个且存在布局回退**：`RoomEngine` 只剩 `.apple`（默认，`"Apple Reverb"`）与 `.calibrated`（`"分频镜像 + Jacket 晚混响"`）。在非 `.adaptive` / `.directStereo` 布局（如 `.msThree`）下，`effectiveRoomEngine` 遇到 `.calibrated` 回退为 `.apple`，存储偏好保留。`roomEnabledAcrossLayouts` 是计算属性，getter 在 `adaptive` 读 `next.adaptiveRoom`、其它读 `erEnabled`，setter 同时写这两个字段。
+- **自定义 HRIR/BRIR 是全替代**：生效时跳过 P/A、M/S、房间与镜像等常规声源路径，对干声做固定头位卷积；要求采样率匹配、关闭房间与头追。
+- **M/S 分频点在草稿与 DSP 中不同**：`SpatialPrepConfig.init` 内强制递增（`bass` 夹在 40–300 Hz，`mid` 至少 `bass + 100`，`hfSoftenFcHz` 至少 `mid + 500`），草稿显示值与 DSP 实际分界可能不同。
+- **外部实时输入走独立因果路径**：`OnlinePrimaryAmbient` v1 在线公式与 ±3000 ppm ASRC，因果单窗；不经过离线 LCR/多核整曲准备。
 
-源码里这些规则是真实存在且彼此耦合的。例如：
+## 2. 内部 11 级诊断模型与界面 4+2 菜单的区别
 
-- **`midSend` / `sideSend` 不是前方音量增益**：`ResidualRouting.route` 计算 `mGain = midSend * adaptiveAmbientBlend`、`sGain = sideSend * adaptiveAmbientBlend`，把分解残差 `y` 按中/侧比例缩放后送入环境总线，再用 `l = x - y_out` 重算前方。因此它们实际上是**送往环境的共同/差异成分比例**，未送出的 `(1 - g)` 部分全部留在前方。
-- **总环境发送为 0 会改变整条处理链的含义**：本地离线 `adaptiveAmbientBlend == 0` 时 `hasPA == false`，完全跳过 STFT 分解与精修，前方直接复制干声，但 Jacket 房间仍可能作用于前方；而在外部实时输入中 `blend = 0` 仍然运行因果 STFT（带来 `N - H` 帧固定延迟），只是把环境输出乘成 0。
-- **Mid 与 Side 同时为 0 不会旁路分解**：只要 `blend > 0`，分解和精修照常运行并消耗 CPU，只是环境总线静音、所有成分留在前方。
-- **`primaryImagePreservation = 1` 会静默清零其它旋钮**：`SpatialPrepConfig` 中 `covarianceStrength = next.covarianceStrength * (1 - ip)`，`directionalFocus` 乘 `(1 - ip²)`，所以 `ip = 1` 时方向聚焦与目标协方差即使非零也输出 0。
-- **Wiener P2 不读基础声像保真滑块**：P2 基础掩膜使用冻结曲线 `0.55 + 0.45*(1 - coherence)`，用户滑块只影响后续方向聚焦和发送级去相关。
-- **模型版本与算法族不是一回事**：`classic`（PCA）与 `enhanced`（稳健 Wiener）忽略 `modelVersion`；PCA 不读瞬态/低频保护滑块；`effectiveModelVersion` 在 PHASE 下强制回退 `spatial-stack-v1`。
-- **去相关只施加一次**：当 `ambient == .multiband` 且分频发送协方差开启时，`SpatialPrepConfig` 把残余级 `covarianceStrength` 搬到 `directionalSendCovariance` 并把残余级清零；非 v1 模型只能使用分频发送级。
-- **独立中置强依赖 NMF**：`usesIndependentCenter` 要求协方差 P/A 激活、`next.independentCenter`、`next.nmfEnabled`、`centerAllocation > 0` 且非 PHASE。关掉 NMF，独立中置立即退回前方双音箱。
-- **镜像房间的布局回退**：`rays` / `calibrated` 只在 `directStereo` 或 `adaptive` 生效，在 M/S 三路等布局下 `effectiveRoomEngine` 强制返回 `.apple`，但存储偏好保留。
-- **Apple 内嵌房间与 Apple Reverb 的差异**：Jacket 内嵌 ER/LR 离线烘进各单声道声源缓冲，会随该声源一起过 HRTF；`.apple` 是 `AVAudioEnvironmentNode` 共享混响，只收前方源发送，且当 `next.lateEnabled == false` 时整个 Apple Reverb 关闭（`hasRoomSend` 变 false）。分频镜像（`.calibrated`）的早反射是带独立 EQ 的点源，晚场由 `LateField` 独立生成 `lateBed`（不进 Jacket `State.process` 的瞬态门控）。
-- **PHASE 与外部输入是大面积强制覆盖区**：PHASE 强制 `.points` 环境路由、v1 分解、关五方向/独立中置/后级限幅/流式与渐进起播，输出锁定系统默认设备采样率，不支持 WAV 导出；外部实时输入强制关闭 NMF/WPE、五方向、独立中置、乐器辅助与多分辨率，统一跑 `OnlinePrimaryAmbient` v1 在线公式与 ±3000 ppm ASRC。
-- **自定义 HRIR/BRIR 是“全替代”而非“叠加”**：生效时跳过 P/A、M/S、房间、镜像、距离滚降和 `SpatialHeadroom` 静态空间余量，直接对干声做固定头位四路卷积。
-- **M/S 分频点在草稿与 DSP 中不同**：`normalize()` 各自独立夹范围、不互相改写；`SpatialPrepConfig` 才强制递增（`bass + 100`、`mid + 500`），所以草稿显示 4000 Hz 时实际 DSP 分界可能是 4500 Hz。
+### 内部诊断仍保留 11 级
 
-## 2. 统一 DSP 层级模型（L0–L10）
+`Sources/JacketCore/SpatialDspHierarchy.swift` 中 `SpatialDspStageID` 仍是 11 个 case 的 `String` 枚举，`code` 仍返回 `"L0"` 到 `"L10"`。这些值只用于 `inspect` 报告标识、链路数据与测试断言，**不在空间调校、双耳与头动或声音主页链路图 UI 中显示**。
 
-`Sources/JacketCore/SpatialDspHierarchy.swift` 把以上事实收敛为唯一事实源 `SpatialDspHierarchy.inspect(...)`，返回固定顺序的 11 个 `SpatialDspStageReport`。每个报告包含：
+`SpatialDspHierarchy.inspect(...)` 返回固定顺序的 11 个 `SpatialDspStageReport`，每个包含：
 
-- `stageID` / `code`（L0–L10）/ `title` / `state`（`.active`、`.partial`、`.bypassed`、`.fallback`、`.unavailable`）；
-- `summary`（当前实际在做什么的中文一句话摘要）、`flow`（该级的信号流向）；
-- `warnings: [String]`（针对当前草稿的静态风险与强制覆盖提示）；
-- `inactiveReasons: [String: String]`（**键不存在表示该参数此刻真正生效；键存在则给出未生效的具体原因**）。
+- `stageID` / `code`（内部标识）/ `title` / `state`（`.active`、`.partial`、`.bypassed`、`.fallback`、`.unavailable`）；
+- `summary`（当前实际行为的一句话摘要）与 `flow`（信号流向）；
+- `warnings: [String]`（针对当前草稿的静态风险与覆盖提示）；
+- `inactiveReasons: [String: String]`（**键不存在表示该参数此刻真正生效；键存在则给出未生效原因**）。
+
+### 内部阶段、80 键目录与 UI 落点对照
+
+参数目录 `SpatialDspHierarchy.parameterCatalog` 共 **80 个唯一键**，与 `SpatialSettingsView.parameterControl(for:reasons:proxy:)` 中 `switch key` 的 **80 个 case** 严格 1:1（已用 Python 正则核对集合相等、无重复）。
+
+| 内部 `SpatialDspStageID` case | 内部 `code` | `title` | 目录键数 | 当前 UI 落点（不显示 code） |
+| --- | --- | --- | ---: | --- |
+| `decode` | `L0` | 解码与声道 | 2 | `enabled` 在「空间调校」工具行总开关；`layout` 在「前方布局」菜单拓扑卡 |
+| `upsampling` | `L1` | 升频与采样率转换 | 4 | 「升频与滤波」页（`src`，`isGlobalDSP` 全局参数） |
+| `staticLevel` | `L2` | 干声电平预处理 | 3 | 「输出与电平」页（`output`，`isGlobalDSP` 全局参数） |
+| `paDecomposition` | `L3` | 主声 / 环境分解 | 6 | 「空间调校 → 分解与保护」菜单 |
+| `paRefinement` | `L4` | 分解保护与分块 | 2 | 「空间调校 → 分解与保护」菜单（另含非目录的渐进起播与独听控件） |
+| `ambienceSend` | `L5` | 环境发送与分频 | 20 | 「空间调校 → 环境发送」菜单 |
+| `frontAllocation` | `L6` | 前方布局与几何 | 12 | 「空间调校 → 前方布局」菜单（含相干中置开关与比例） |
+| `roomAcoustics` | `L7` | 房间声学 | 11 | 「空间调校 → 房间声学」菜单 |
+| `binauralRender` | `L8` | 双耳渲染 | 1 | 「双耳与头动 → 双耳渲染」菜单（简洁卡另显示静态 HRTF HQ 信息） |
+| `headTracking` | `L9` | 头动与听者姿态 | 17 | 「双耳与头动 → 头动追踪」菜单（简洁卡含追踪来源与灵敏度） |
+| `spatialOutput` | `L10` | 余量与后级限幅 | 2 | 「输出与电平」页（`spatialHeadroom` 与 `outputLimiter`） |
+
+按内部 `stage` 汇总的 80 个键清单：
+
+- `decode`（2）：`enabled`、`layout`
+- `upsampling`（4）：`upsampling`、`converter`、`factor`、`designSpec`
+- `staticLevel`（3）：`peakProtection`、`ceilingDb`、`normalization`
+- `paDecomposition`（6）：`primaryAmbientAlgorithm`、`modelVersion`、`primaryImagePreservation`、`primaryImbalanceConstraint`、`primaryAmbientLearning`、`primaryStatisticalShrinkage`（标题「统计置信收缩」，`tier = .advanced`）
+- `paRefinement`（2）：`next.confidenceProtectionEnabled`、`streamingAnalysis`
+- `ambienceSend`（20）：`adaptiveAmbientBlend`、`effectiveMidSend`、`effectiveSideSend`、`next.midSend`、`next.sideSend`、`next.ambient`、`next.ambientAngle`、`next.diffusionAmount`、`experiments.parametricScene`、`bassMonoEnabled`、`bassMonoHz`、`sideMidCrossoverHz`、`hfSoftenFcHz`、`sideLowGainDb`、`sideMidGainDb`、`sideUpperMidGainDb`、`sideHighGainDb`、`naturalCrossfeedDb`、`naturalDelayMs`、`naturalCutoffHz`
+- `frontAllocation`（12）：`sideAzimuthDeg`、`speakerRadiusMeters`、`sideDistanceFactor`、`distanceReferenceMeters`、`distanceRolloffFactor`、`sideElevationMeters`、`centerElevationMeters`、`centerDistanceFactor`、`next.independentCenter`、`next.centerAllocation`、`centerGain`、`sideGain`
+- `roomAcoustics`（11）：`roomEnabledAcrossLayouts`、`next.room`、`erPreset`、`sideReverbBlend`、`centerReverbBlend`、`earlyLevelDb`、`lateLevelDb`、`lateRt60Seconds`、`lateDampingHz`、`next.lateEnabled`、`next.fdnEnabled`（`next.fdnEnabled` 提升为 `.advanced`）
+- `binauralRender`（1）：`customHRIR`（后端选择器 `next.backend` 已从目录移除，`next.backend` 枚举只剩 `.hrtfHQ`）
+- `headTracking`（17）：`listeningPose`、`trackerSource`、`trackingEnabled`、`manualYawEnabled`、`manualYawDeg`、`sensitivity`（标题「头动追踪灵敏度」，`tier = .advanced`）、`maxYawDeg`、`smoothing`、`next.predictionMS`、`next.translation`、`oneEuroMinCutoff`、`oneEuroBeta`、`oneEuroDerivativeCutoff`、`pitchSign`、`rollSign`、`experiments.softYawLimit`、`yawOverride`
+- `spatialOutput`（2）：`outputLimiter`、`spatialHeadroom`
+
+### 信号流程对照（去掉编号后的逻辑链）
 
 ```text
-输入音频（本地解码 或 外部进程 Tap / BlackHole）
+本地解码 / 外部进程 Tap 输入
   │
   ▼
-L0  解码与声道统一            SpatialLayout 拓扑决策；空间总开关关闭时旁路后续空间层
-  │                         （自定义 HRIR/BRIR 在此分支替代 L3–L10 图路径）
+解码与空间拓扑（enabled / layout；自定义 HRIR 分支在此替代常规空间图路径）
+  │
   ▼
-L1  升频与采样率转换          Jacket Float64 多相 FIR / Apple Mastering·Normal·MinimumPhase
-  │                         （采样率族 2×/4×；PHASE 对齐系统默认设备时钟；实时仅 ±3000 ppm ASRC）
+升频与 SRC（Jacket 多相 FIR / 系统 SRC；外部输入仅 ±3000 ppm ASRC）
+  │
   ▼
-L2  干声电平预处理            整曲 LUFS/TruePeak 测量 → 只衰减不提升的静态峰值余量 / 向下响度归一
-  │                         （增益变化只在 gainDb < -0.0001 时乘入）
+干声静态电平（整曲 LUFS/TruePeak 测量 → 只衰减的峰值余量 / 向下响度归一）
+  │
   ▼
-L3  主声 / 环境分解（P/A）    仅 adaptive 且 blend > 0：协方差 v1 / Wiener P2 / APES / E4 / PCA / 稳健 Wiener
-  │                         STFT → 环境模板 B(f) 学习 / 掩膜与保护 → 互补对 P + A = x
+P/A 分解与保护（仅 adaptive 且 blend > 0：协方差 v1 / Wiener P2 / APES / 稳健 Wiener / 经典 PCA；
+  │              纯分解直通，无 NMF/WPE 精修、无 Music Understanding 引导、无多分辨率与 E7）
   ▼
-L4  精修与乐器辅助            可选 NMF/EM、WPE（+ 持续音保护）、多分辨率、置信保护、E7 状态先验、
-  │                         E3 跨窗连续、Music Understanding 人声/鼓/贝斯活动曲线（仅调发送比）
+环境发送与相干中置（ResidualRouting.route → LateField.fill → ResidualRouting.allocate → Mapper.fill）
+  │
   ▼
-L5  环境发送与分频            ResidualRouting（mGain/sGain 有效发送缩放，front = x − sentResidual）
-  │                         → 中置抽取 allocate → 五方向 FrontPanner → Mapper（环境床/侧后点/四向/分频扩散）
-  │                         （M/S 三路在此层做四段零相位 Side 分频；Crossfeed 在此层做一阶低通+延迟串音）
+前方几何与映射（双音箱 / 相干中置 / M/S 三路 → SpatialScene.Mapper → 环境 quad/points/diffuse 总线）
+  │
   ▼
-L6  前方布局与几何            点声源总线位置（±sideAzimuthDeg / C / 内层 ±a/2）、基准半径、高度、
-  │                         距离衰减参考距离与滚降系数、layoutAzimuths 每布局角度记忆
+房间声学（二选一：Apple AVAudioEnvironmentNode 共享混响；或分频镜像早反射点源 + 独立晚场 LateField）
+  │
   ▼
-L7  房间声学                  互斥四路：Jacket 内嵌 ER+LR（烘入各声源）/ Apple 共享 Reverb /
-  │                         镜像 rays + Apple Reverb / 分频镜像 EQ 路径 + Jacket 或 8 向 FDN 独立晚场
+双耳渲染（AVAudioEnvironmentNode，HRTF HQ；或自定义 HRIR/BRIR 固定头位卷积替代分支）
+  │  ▲ 头动姿态只改 listener 朝向（或原生头追开关），不改声源世界坐标
   ▼
-L8  双耳渲染                  AVAudioEnvironmentNode（HRTF HQ / Apple Auto）或 PHASE 引擎；
-  │                         替代分支：自定义 HRIR/BRIR + 可选 HpTF 的四路 PartitionedFFTConvolver
-  ▼
-L9  头动与听者姿态（侧向作用于 L8） 不旋转声源世界坐标，只改 listener 姿态：
-  │                         摄像头 Vision / AirPods CoreMotion / 系统托管 / 手动偏航
-  │                         → yaw 符号校准 → One-Euro → 软/硬限位 → 短时预测 → 渲染器二次平滑 → 0.65 s 丢失回中
-  ▼
-L10 余量与后级限幅            SpatialHeadroom 静态保守余量（乘 environment.outputVolume，位于 HRTF 前）
-                            → applyOutputGain 镜像功率补偿 → 可选 Apple Peak Limiter（或自定义联动限幅）
-                            → mainMixerNode → 绑定所选设备的 AUHAL（Hog / 硬件音量 / 节点音量）
-                            → 输出 DAC
+余量与后级（SpatialHeadroom 静态余量 → 镜像功率补偿 → 可选 outputLimiter → 输出 DAC）
 ```
 
-### 0.18.0 界面与路由精简补充
+## 3. `SpatialPrepConfig` 现存字段与语义
 
-- **侧栏结构**：在「空间与测量」组内「空间调校」之下新增独立页面 **「双耳与头动」**（id `binaural`）。
-  - 「空间调校」页只渲染 **L3–L7** 五层（分解、精修、环境发送、前方布局、房间）。L0（解码/拓扑起播）、L1（升频）、L2（干声电平）、L10（后级余量与限幅）卡片在空间调校页直接移除；升频与滤波、输出与电平分别在 `src`、`output` 独立页调整。`inspect` 底层仍返回完整 11 层报告供链路图、体检与测试使用。
-  - 「双耳与头动」页渲染 **L8**（双耳渲染）与 **L9**（头动与听者姿态）两层。简洁层拆分为独立的「双耳渲染」卡与「头动与听者姿态」卡（空间调校简洁层原先合并的房间+后端+头位卡也拆开，房间卡只留空间感混响，后端与头位卡移入新页）。两页共用 `SpatialStudioView` 的 `scope` 模式与同一个 `SpatialDraftStore`，底部草稿栏在 `spatial` 与 `binaural` 页都常驻可应用。
-  - 搜索路由：`isGlobalDSP` 升频键跳 `src`、电平/限幅键跳 `output`；`binauralRender` 与 `headTracking` 的非全局参数以及旧 `.renderer`/`.pose` 面板搜索命中统一跳 `binaural` 页对应锚点。
-  - 简洁层分解模型选择器扩充为 5 个常规模型（协方差 v1、Wiener P2、APES、稳健 Wiener `enhanced`、经典 PCA `classic`），4 个内置精选预设所用模型均可在简洁层直接选中显示。
+`SpatialPrepConfig` 是处理器读取的规范化配置快照，不等于 UI 存储的全部字段；`init(settings:)` 会把当前布局/模型下不生效的参数归一到默认值，避免拖动无关滑块触发不必要的重解码/重渲染。
 
-### 0.18.0 实测精简补充
+### 主要路由与开关字段
 
-在 0.17.1 的 11 层结构与 103 项参数目录基础上，0.18.0 根据真实曲库开发/留出集全链路测试做了以下收口（参数目录键不删，保证搜索、旧预设与 `inactiveReasons` 索引完整）：
+| 字段 | 语义与来源 |
+| --- | --- |
+| `layout: SpatialLayout` | 4 个布局之一：`adaptive` / `directStereo` / `msThree` / `crossfeed`（`selectableModes` 同四项） |
+| `midSend` / `sideSend` | 有效残差 Mid/Side 发送比例（`decomposing` 时取 `next.midSend` / `next.sideSend`，否则 1） |
+| `adaptiveAmbientBlend` | 自适应环境总混合比例（非 `adaptive` 时取默认值） |
+| `ambient: AmbientRoute` | 3 个路由之一：`.quad` / `.points` / `.diffuse`（`selectableRoutes` 同三项；`NextOptions.ambient` 默认 `.quad`，`adaptiveReference` 设 `.points`） |
+| `diffusionAmount` | 四向扩散去相关强度 |
+| `parametricScene: Bool` | 参数声源映射开关（仅 `canUseParametricScene` 为真时开启，限 `.diffuse`） |
+| `streaming: Bool` | 流式分块分析开关（仅协方差模型下生效） |
+| `separateTail: Bool` | 是否独立生成晚场尾音（`usesCalibratedRoom && next.lateEnabled`） |
+| `fdnEnabled: Bool` | 八向 FDN 晚场开关（`tail && next.fdnEnabled`） |
+| `centerAllocation: Double` | 相干中置比例（`usesIndependentCenter` 成立时取 `next.centerAllocation`，否则 0） |
+| `modelVersion: SpatialModelVersion` | `legacy` / `paramWiener` / `priorAPES` |
+| `confidenceProtection: Bool` | 主声置信保护（仅协方差 v1 模型且 `next.confidenceProtectionEnabled` 开启） |
 
-- **环境路由 `selectableRoutes`** 精简为 `[.quad, .points, .diffuse]`：四声道环绕环境床（真 4ch Quad 格式）、侧后独立点声源、四向扩散（可配 `parametricScene`）。`.bed`（双声道环境床）实际把 `y_sent` 固定在正前 ±30° 立体声床，`frontAngle = sideAzimuthDeg = 30°` 时与主声 `l = x − y_sent` 在耳中同位相加，`l + y_sent = x` 把 P/A 100% 抵消成纯直通（实测 PCM SNR 140.6 dB）；`.multiband` 被 `.diffuse + parametricScene` 支配。两者均保留解码兼容并在 UI 标注“旧预设保留”。
-- **`canUseParametricScene`** 收窄为 `hasPA && !usesPhase && effectiveAmbient == .diffuse`：E6 只在四向扩散上有稳定收益，五方向开启反而拉低耳谱与中央保真（收窄后五方向不再走 E6）。
-- **精修 `selectableRefinements`** 精简为 `[.off, .nmf]`，WPE / combined 仅兼容旧预设；LCR 独立中置与 L4 并排 NMF/WPE 原始开关收专家层；E7、多分辨率、协方差去相关、联动湿声预算（安全阀）均在专家层。
-- **宏观与 canonical 存储**：`adaptiveAmbientBlend` 只以 `blend*midSend`、`blend*sideSend` 生效（已 bit-exact 验证），界面统一存 `blend = 1` 并独立编辑两个有效发送。
-- **渲染后端**：`Apple Auto` 与 `HRTF HQ` 离线逐样本等价（`maxAbsDiff = 0`），常规后端选择器只给 `HRTF HQ`（及 PHASE 入口）；`peakProtection` 关闭按纯线性输出处理，Core Audio 后级衰减承担 >0 dBTP 余量。
+### 保护、声像、M/S 与房间参数字段
 
-### 头动的精确入口
+- **固定内部常量化字段（存储层与目录滑块已删）**：`stabilizeCenter = true`、`primaryTransientProtection = 0.65`、`primaryBassProtection = 0.6` 由 `SpatialPrepConfig` 直接传固定值；HF 柔化内部也固定开启（`hfSoftenEnabled = true`、`hfSoftenDb = -5`），用户只能调截止频率 `hfSoftenFcHz`。注意：这些字段名在 `SpatialPrepConfig` 结构体内部仍存在，但已不是 `SpatialSettings` 的可调存储项。
+- **P/A 参数**：`primaryImbalanceConstraint`（稳健 Wiener `enhanced` 下读取）、`primaryAmbientLearning` 与 `primaryImagePreservation`（协方差模型下读取）、`primaryStatisticalShrinkage`（统计置信收缩，`.advanced`）、`centerGain` / `sideGain`（M/S 三路增益）。
+- **M/S 分频与 Crossfeed**：`bassMonoEnabled`、`bassMonoHz`、`sideMidCrossoverHz`、`sideLowGainDb`、`sideMidGainDb`、`sideUpperMidGainDb`、`sideHighGainDb`、`hfSoftenFcHz`，以及 `naturalCrossfeedDb`（取 `activeCrossfeedGain`）、`naturalDelayMs`（取 `activeCrossfeedDelay`）、`naturalCutoffHz`（取 `activeCrossfeedCutoff`）。Crossfeed 参数只在 `layout.usesCrossfeed` 时取用户值，否则取默认。
+- **房间字段**：`roomPreset`（`erPreset.canonical`）、`lateRt60Seconds`、`lateLevelDb`、`lateDampingHz` 只在 `tail`（分频镜像独立晚场开启）时取用户设置，否则取默认值。其中 RT60 / 阻尼只用于 `LateField`（Apple 工厂混响不读）。`earlyLevelDb` 不在 `SpatialPrepConfig` 内，而由渲染/方向房间路径（`DirectionalRoom.earlySend`）读取。
+- **明确不再存在的 `SpatialPrepConfig` 字段**：不再有 `roomEnabled` / `roomLateEnabled` 这类房间开关副本，也不再有 `earlyDelayMs`、`transientProtection`（房间瞬态保护）、`lateSendBudgetEnabled` 等已随旧 Jacket 内嵌房间或附加开关删除的字段。`SeparateTail` 对应的晚场是否生成直接由 `separateTail` 表达。
 
-Jacket 从不移动虚拟声源的世界坐标。自动/手动/系统姿态全部通过改变 `listenerAngularOrientation`（或原生 `isListenerHeadTrackingEnabled`）实现；正 yaw 表示物理向右转头，固定世界方位为 `W` 的声源在头向 `yaw` 时的相对方位是 `W - yaw`。离线 WAV 导出强制 `trackingEnabled = false`，若开启 `manualYawEnabled` 则把 `manualYawDeg` 作为固定偏航烘入导出。
+## 4. 纯 DSP 相干中置在准备管线中的位置
 
-### 参数目录
+相干中置实现在 `Sources/JacketCore/ResidualRouting.swift`（纯 Swift，`ResidualRouting.allocate`），替代已删除的旧 C++ `jacketAllocateCenter` 导出和 `Window.center` 累加路径。离线两条准备路径调用顺序完全一致：
 
-`SpatialDspHierarchy.parameterCatalog` 收录 103 个参数键，每条包含：
+- `SpatialPreprocessor` 的 `commit(_ batch:)`（及尾部 `tailFrames` span 处理）；
+- `WindowedPreparation` 的批次提交与尾部 span 处理。
 
-- `key`（稳定标识，如 `primaryImagePreservation`、`next.ambientAngle`、`peakProtection`）；
-- `title`（通俗中文名）与 `technical`（术语/英文原名，如 `协方差矩阵/标量 Wiener 混合`）；
-- 所属 `stage`（L0–L10）与最低展示层级 `tier`（简洁 / 进阶 / 专家）；
-- `plainEffect`（通俗作用）、`interaction`（与其它旋钮的耦合规则）、`minValue`/`maxValue`/`unit`；
-- `isGlobalDSP`（存在 `AudioPlayer` 上的升频/电平参数还是 `SpatialSettings` 上）。
+两者内部顺序均为：
 
-## 3. 静态参数体检（零渲染、即时运行）
+```text
+ResidualRouting.route(...)              // 计算环境发送并更新主声 l/r（front = input - sentResidual）
+  → late?.fill(l, r, lateTail, ...)     // 从主声抽取并填充分频镜像独立晚场 LateField（若 separateTail）
+  → ResidualRouting.allocate(l, r, center, span, centerAllocation, rate, &centerState, ...)
+  → mapper.fill(...)                    // WindowedPreparation 中名为 scene.fill：把主声与环境映射到各总线
+```
 
-`SpatialPresetLinter.check(...)` 不渲染任何音频即可给出结构化 `SpatialStaticCheck` 列表（`.pass` / `.info` / `.warning` / `.error`），覆盖上节全部常见陷阱，并为每条给出 `suggestion` 处理建议。`SpatialPresetLinter.repairCommonTraps` 提供非破坏性的常见陷阱修复（恢复 P/A 非零发送、恢复独立中置所需的 NMF、把 `ip = 1` 降到可恢复聚焦/去相关的范围、避免峰值余量与限幅双关）。
+关键点：
 
-这些检查在三个地方共用同一份逻辑：「声音主页」静态健康条、「空间调校」层级卡内警告与一键修复、「探针与评测 → 体检与对比」静态体检区。
+1. **先路由环境、再抽中置、后填映射**：`allocate` 作用于 `route` 之后的前方主声 `l`/`r`（此时环境残差已按发送比例分出），并在 `Mapper.fill` 之前完成，使中央总线 `center` 和左右前方总线一起交给后续场景映射/声源缓冲。
+2. **跨 span 连续包络**：`CenterState`（`em`、`es`、`initialized`）在整曲/窗口准备过程中持续复用，40 ms 一阶平滑系数 `1 - exp(-1 / (rate * 0.04))`，首样本初始化避免起步瞬态。首帧或 `amount <= 0`（无中置或 `center` 指针为空）直接安全返回。
+3. **覆写而非累加**：`center[i] = Float(d)`，随后 `l[i] -= cf`、`r[i] -= cf`。流式 overlap-add 下中置总线由 `allocate` 覆盖写出，不会因多窗重叠而重复累加导致幅度膨胀；折叠满足 `l' + center = l`、`r' + center = r`。
 
-## 4. 全新设置信息架构
+## 5. 房间信号流（2 个引擎）
 
-设置窗口从旧的 10 个碎片页面 + 最多 7 个空间分段页签，重组为按用户任务划分的 4 组 10 项（`SettingsNavItem` 位于 `Sources/JacketCore/SettingsNavigationCore.swift`）：
+### `apple`（Apple Reverb，默认）
 
-| 分组 | 新页面（ID） | 作用 | 兼容的旧 ID |
+- 走 `AVAudioEnvironmentNode.reverbParameters`（系统 Apple 工厂混响预设，预设由 `erPreset` 对应选择），作为 `SpatialRenderer` 中共享环境节点的混响接收前方声源发送。
+- `next.lateEnabled` 在 UI 标签为 **「启用 Apple Reverb」**：为 `false` 时整个 Apple 湿声关闭（`hasRoomSend` 变 false）。
+- 真正强效的参数是 `sideReverbBlend`（侧混响发送比例）与 `next.lateEnabled`；`lateLevelDb` 与 `erPreset` 被读取但单因子影响弱；`lateRt60Seconds` / `earlyLevelDb` / `lateDampingHz` 不被 Apple 工厂预设读取，`inspect` / linter 的 `inactiveReasons` 明确写出这一点，静态检查与 `SpatialOptimizer` 基因 `isActive` 保持一致。
+- `SpatialRoomProcessor.earlyTaps` 在 Apple 下返回空数组（不伪造工厂 IR 的早反射 tap），`measureLateDecay` 只对分频镜像独立晚场有效；Apple 下 UI 衰减预览区显示说明文字。
+
+### `calibrated`（分频镜像 + Jacket 晚混响）
+
+- 有效条件：`usesCalibratedRoom`（布局与房间开关满足，且 `effectiveRoomEngine == .calibrated`）。
+- **早反射**：`SpatialRenderer` 内用带独立 EQ 的镜像点声源（EQ + mixer 点源节点链）播放早反射；固定 **6 条一阶镜像路径**（左右严格对称，二阶反射 `extraReflections` 与微时差 `staggeredReflections` 已删）。`SpatialRoomProcessor.earlyTaps` 仅在 `usesCalibratedRoom` 时返回这些一阶镜像路径；`earlyLevelDb` 由 `DirectionalRoom.earlySend` 读取。
+- **晚场**：`LateField`（`SpatialRoomProcessor` 中保留）独立生成晚场床 `lateBed` / 尾音缓冲，`SpatialPrepConfig.separateTail` 开启时分配；`next.fdnEnabled == true` 时生成 **8 通道 FDN** 并由 8 路 `latePoints` 播放器送入环境节点，否则生成 **2 通道**晚场并由单个 `latePlayer` 播放。`next.lateEnabled` 在 UI 标签为 **「晚混响开关」**：只关独立晚场（`separateTail = false`），保留镜像早反射。
+- `SpatialRoomProcessor` 的旧 `FrontRoom`、`process` 静态入口、`State.process` 湿声混合、`earlyTapDelays` 已删除，`State` 变为纯晚场延迟网络（`lateSample`）；镜像点声源只由 `usesCalibratedRoom` 驱动，`usesRays` 已删除。房间卡片可测量独立晚场衰减曲线并查看各源早反射时延/频段电平。
+
+## 6. 已删除模块、文件与保留项核对
+
+### 已删除文件与导出清单
+
+以下文件已删除，不再是现存源码文件（也不得作为现存依赖引用）：
+
+- `Sources/JacketCore/FrontPanner.swift`（五方向布局）
+- `Sources/JacketCore/SpatialStateSpaceModel.swift`（E7 `stateSpacePrior`）
+- `Sources/JacketCore/AdaptiveDiffusion.swift`（自适应/分频扩散路由 `.multiband`）
+- `Sources/JacketCore/PosteriorPrimaryAmbientProcessor.swift`（E4 后验 Wiener）
+- `Sources/JacketCore/PhaseTransport.swift`（PHASE 传输与渲染）
+- `Sources/JacketCore/LateSendBudget.swift`（中低频避让 `lateSendBudgetEnabled`）
+- `Sources/JacketCore/SpatialContinuitySupport.swift`（E3 精修连续性）
+- Music Understanding 链路文件（`MusicGuidance.swift`、`MusicPriorPersistence.swift`、`Sources/JacketAnalyzer/Analysis.swift` 及对应逻辑；纯 DSP `route` 独立保留在新增的 `ResidualRouting.swift`）
+- `Sources/JacketResearch/Refine.cpp`、`Refine.inc` 与 `jacketRefine*` / 旧 C++ `jacketAllocateCenter` 导出；多分辨率 `MultiResolutionAnalysis`
+- 旧测试与预设：`Tests/RefinementLab`、`Tests/JacketTests/DiffusionChecks.swift`、`SeparationChecks.swift`、`RefinementChecks.swift`（含 CLI 入口）、`Tests/Portable/LateSendBudgetChecks.swift`、`Jacket-F-Focus.json`、`Experiments/013a` / `013b` / `013d` 预设目录（现预设候选 22 个 JSON，`--combination-gate` 断言 `>= 20`）。
+
+### 仍保留但易被误判的功能
+
+- **本机偏航方向校准**：`NextOptions` 内私有存储 `cameraYawOverride` / `motionYawOverride`，公开访问器 `yawOverride(for:)`，目录键 `yawOverride`。校准 UI 与 `HeadYawCalibration` 实际读取它，把不同传感器的旋转正负方向映射到 Jacket 世界坐标。字段、校准按钮与 JSON 编解码均保留，不是死调试开关。
+- **`stereoBed` 测量连接**：`SpatialRenderer` 内部 `stereoBed: Bool` 与 `bedPlayer.sourceMode = .ambienceBed` 链接到 `environment`，仅供离线参考核 `bedFromL`/`bedFromR`、参考耳谱与去相关行做立体声→HRTF 测量；不存在 `SpatialLayout.ambienceBed` 用户布局。`SpatialCalibration` 的 `three3` 映射到 LCR 3 总线，`SpatialAudit.fiveDirectionEnergy` 只是模拟诊断字段。
+- **`SpatialParameterPredictor`**：离线空间参数寻优预测器，与已删的 Music Understanding 乐器引导无关，完整保留。
+
+## 7. 静态参数体检与寻优一致性
+
+`SpatialPresetLinter.check(...)` 不渲染音频即可给出结构化 `SpatialStaticCheck` 列表（`.pass` / `.info` / `.warning` / `.error`），供「声音主页」静态健康条、「空间调校」面板内警告与一键修复、「探针与评测 → 体检与对比」三处共用。
+
+0.18.1 规则变化：
+
+- 删除 `lcr-needs-nmf` 规则与「LCR 自动开 NMF」修复逻辑；删除 `phase-overrides` 规则（PHASE 已不存在）。
+- `room-engine-fallback` 只在 `next.room == .calibrated && effectiveRoomEngine == .apple` 时提示（非 `.adaptive` / `.directStereo` 布局下的引擎回退），不再为已删的 Jacket 内嵌或 `rays` 引擎误报。
+- Apple 下 `lateRt60Seconds` / `lateDampingHz` / `earlyLevelDb` 的 `inactiveReasons` 写明 Apple 工厂预设不读取它们；`SpatialOptimizer` 对应基因 `isActive` 与 `inactiveReasons` 完全一致（`--spatial-lab-core` 断言活跃基因在 `inspect` 中无 `inactiveReason`）。
+- `repairCommonTraps` 只做非破坏性修复：恢复非零 P/A 总发送、在 `primaryImagePreservation = 1` 锁死耦合旋钮时降到安全值并 `normalize()`；**不改动 `peakProtection`**（纯线性输出是有意选择，余量交由 Jacket 之后的 Core Audio 数字衰减承担）。
+
+## 8. 设置信息架构与三层视图
+
+设置外壳 `SettingsNavItem.all` 按 4 组 11 项组织（导航页 ID）：
+
+| 分组 | 页面（导航 ID） | 作用 | 兼容的旧导航 ID |
 | --- | --- | --- | --- |
-| 聆听 | 声音主页 `home` | 默认首页。4 张一键听感目标卡（原声直通 / 宽场外部化 / 保真还原 / 沉浸包围）、5 个宏观听感旋钮、L0–L10 实时生效链路透视、静态健康提示 | 新页面 |
-| 聆听 | 参数预设 `presets` | 顶部内置精选预设（打包在 `.app/Contents/Resources/Presets`），下方我的预设库（保留损坏备份恢复、同名编号、确认框差异与安全警告）；新增「载入草稿」与导出 | `presets` |
-| 空间与测量 | 空间调校 `spatial` | 原「空间音频」彻底重做：**简洁 / 进阶 / 专家**三层视图 + 11 层状态卡 + 参数级搜索直达与未生效原因说明 | `advanced` |
-| 空间与测量 | 探针与评测 `lab` | 原「空间探针」扩展升级：**体检与对比 / 统筹寻优 / 方向与标定 / 链路检查** | `probe` |
-| 设备与信号 | 输出与电平 `output` | 合并旧「输出设备」与「电平与响度」，一个页面看清三道增益/保护级与「应用到当前曲目」按钮 | `basic`、`levels`（`levels` 自动定位到电平卡） |
-| 设备与信号 | 升频与滤波 `src` | 顶部 4 个一键质量预设卡（原采样率直通 / 均衡 2× FIR / 极致保真 2× FIR / Apple Mastering 2×），保留下方全部滤波器参数与实测频响/相位/冲激图 | `src` |
-| 设备与信号 | 外部输入 `live` | 保留原 `LiveInputView`，顶部新增实时能力限制说明与草稿提示 | `live` |
-| 系统 | 播放诊断 `status` / 外观 `appearance` / 关于 `about` | 原功能保留 | 同名 |
+| 聆听 | 声音主页 `home` | 4 张一键听感目标卡、5 个宏观旋钮、无编号实时链路透视、静态健康提示 | — |
+| 聆听 | 参数预设 `presets` | 4 个内置精选预设、载入草稿、导出 JSON 与我的预设库 | `presets` |
+| 空间与测量 | 空间调校 `spatial` | `SpatialStudioScope.spatialMain`：4 个分段菜单 + 简洁/进阶/专家 | `advanced` |
+| 空间与测量 | 双耳与头动 `binaural` | `SpatialStudioScope.binauralHead`：2 个分段菜单 + 简洁/进阶/专家 | — |
+| 空间与测量 | 探针与评测 `lab` | 体检与对比、统筹寻优、方向与标定、链路检查 | `probe` |
+| 设备与信号 | 输出与电平 `output` | 设备/独占/音量、整曲电平与峰值余量、`outputLimiter` 后级限幅（`levelsCard`） | `basic`、`levels` |
+| 设备与信号 | 升频与滤波 `src` | 4 个质量预设卡与全部 SRC/FIR 参数、频响/相位/冲激图 | — |
+| 设备与信号 | 外部输入 `live` | `LiveInputView` 实时输入与限制说明 | — |
+| 系统 | 播放诊断 `status` / 外观 `appearance` / 关于 `about` | 实际执行链路诊断、主题外观、版本与许可 | 同名 |
 
-### 统一的空间草稿模型
+注：`spatialMain` / `binauralHead` 是 `SpatialStudioView` 的作用域（`SpatialStudioScope`）枚举 case；导航项 ID 分别是 `spatial` / `binaural`。
 
-旧版把草稿藏在 `SpatialSettingsView` 私有 `@State` 里，同时部分控件绕过草稿直接写 `player`、标定按钮在草稿脏时禁用、预设页遇草稿只能报错。
+### 菜单式单面板与三层行为
 
-新版用共享的 `SpatialDraftStore`（由 `SettingsView` 持有，跨页面切换存活）统一管理空间草稿：
-
-- `draft` 是普通 `SpatialSettings` 结构体，`dirty` 即 `draft != player.spatialSettings`；
-- 底部常驻草稿栏明确写出本次应用属于哪一类：`player.changeForDraft(draft)` 的 `.live`（实时参数立即生效）/ `.graph`（复用已准备 PCM，只重连渲染器）/ `.audio`（重新准备当前曲目，保留进度与暂停状态），并提示外部输入运行中需重启输入；
-- 「撤销」「应用更改（⌘↩）」始终可用；预设页和探针页遇到脏草稿不再死锁，而是提供「载入草稿」（替换草稿并去空间调校预览）或「撤销草稿」入口；
-- 头动校准按钮直接作用于 `player` 采集与渲染器（设备校准本就属于本机即时状态），并只把 yaw 校准字段同步回草稿，**不覆盖用户其它未应用草稿字段**；
-- 探针方向扫描与体检/寻优默认读取**当前草稿**（不应用也能测），候选优化结果只「写入空间草稿」，必须由用户确认后点「应用更改」才影响播放；全局升频/电平参数与旧版一致直接写 `player` 偏好，并在行内明确标注「全局」与「应用到当前曲目」。
-
-### 空间调校的三层视图
-
-- **简洁**：只显示当前布局真正消费的核心控件（自适应下为音箱夹角、声像保真、有效 Mid/Side 环境发送比例、环境形态/角度、房间开关/尺度/发送、渲染后端、头动三态；M/S、Crossfeed 各有自己的精简核心卡），不显示一堆灰掉的无关滑块。底部提供「恢复当前方案默认参数」与「载入 P/A 参考配置」。
-- **进阶**：按 L0–L10 信号流分组成可折叠层级卡。每张卡顶部有层级编号、状态胶囊、`summary`（此刻实际做什么）和 `flow`（输入→处理→输出），卡内显示该层关键参数；未生效参数保留并灰显时一定附带 `inactiveReasons` 中的具体原因与常见一键满足按钮。嵌入原拓扑图 `SpatialStage`、M/S Side 频响曲线 `SideResponsePreview`、房间早反射 `EarlyReflectionPreview` 和晚混响衰减 `RoomDecayPreview`。
-- **专家**：显式按 **L0–L10 层级**排列全部 103 个参数（含实验开关、One-Euro 滤波、方向符号、内部比值 `midSend/sideSend` 等），左侧/顶部提供「跳到层级」菜单；所有控件都经过 `normalize()` 与 `SpatialPrepConfig` 同一事实源解释，界面文案修正了旧版的路径漂移（例如扩散参数已迁到环境发送层，不再标成旧「声场」路径）。
-
-所有 `parameterCatalog` 中的键在专家层都有 1:1 控件绑定（已用脚本核对 103/103 覆盖）。
+- **分段菜单**：两个 `SpatialStudioView` 作用域顶部均为 `.pickerStyle(.segmented)`，样式和 padding 与「探针与评测」一致。切换页签只渲染当前菜单对应的面板（`spatialMain` 的「分解与保护」合并展示 `paDecomposition` 与 `paRefinement` 模块；`layout` 放在「前方布局」拓扑卡），切换时滚动视图回顶。
+- **无 L 编号**：阶段徽章、跳转胶囊、卡片编号字样和主页链路图编号列全部移除。卡片只保留标题、状态胶囊、`summary` 与 `flow` 等信息。
+- **简洁层**：显示核心控制卡，不显示一堆灰掉的无关滑块。「头动追踪」简洁卡直接包含姿态模式、`trackerSource` 下拉与「头动追踪灵敏度（偏航增益 0.2×–3.0×）」滑块，并注明手动来源生效、Apple 系统托管头追由原生处理；「双耳渲染」简洁卡显示静态 HRTF HQ 信息；「房间声学」简洁卡提供房间引擎与房间开关（标签按引擎切换为「启用 Apple Reverb」或「晚混响开关」）。
+- **进阶层 / 专家层**：在当前菜单内展示默认展开、无编号徽章的模块卡（标题 + 状态胶囊 + `summary` + `flow`）与对应 `parameterControl` 控件；未生效参数显示 `inactiveReasons` 原因与可行的满足建议。`next.fdnEnabled` 与 `sensitivity`（目录项）位于进阶层（简洁卡显式提供的灵敏度控件同样可用）；相干中置比例 `next.centerAllocation` 开启时默认 0.35（实测最小代价档），功能开关本身默认关闭，界面文案统一为「纯 DSP 相干中置」。`outputLimiter` 实体开关在「输出与电平」`levelsCard`（锚点 `param:outputLimiter`）。
+- **共享草稿模型**：`SpatialDraftStore` 由设置外壳持有，跨「空间调校」「双耳与头动」与预设/探针页存活。底部草稿栏标明本次应用属于 `.live`（实时参数立即生效）/ `.graph`（复用已准备 PCM 重连渲染器）/ `.audio`（重新准备当前曲目，保留进度与暂停状态），并提供「撤销」「应用更改（⌘↩）」。头动校准按钮直接作用于 `player` 与渲染器并只把校准字段同步回草稿，不覆盖其它未应用草稿字段；探针寻优候选只「写入空间草稿」，确认应用后才影响播放。`isGlobalDSP` 的升频/电平参数直接写 `player` 全局偏好并标注「全局」。设置窗口支持自由缩放与布局自适配。
 
 ### 全文搜索与锚点跳转
 
-侧栏搜索统一调用 `SettingsSearchEngine.search(_:)`，不再只匹配 8 个面板关键词。索引覆盖：
+`SettingsSearchEngine` 索引 11 个导航页名称与关键词、探针中心功能落点、声音主页目标卡与宏观旋钮，以及全部 **80 个**目录参数（匹配通俗中文名、英文/技术名、效果说明与关键词，词间 AND、大小写不敏感）。
 
-- 10 个顶层页面名称与关键词；
-- 探针中心 5 个功能落点（体检、寻优、方向、标定、链路检查）；
-- 声音主页目标卡与宏观旋钮；
-- 全部 103 个参数（同时匹配通俗中文名、英文/技术名、层级名、效果说明与关键词；词间 AND、大小写不敏感）。
+点击搜索结果时：
 
-结果按精确标题匹配 > 前缀 > 子串 > 仅关键词排序。点击结果（或回车跳第一条）时：
+1. `canonicalPageID` 把旧导航 ID 归一（`advanced → spatial`、`probe → lab`、`basic/levels → output`）；
+2. 非空间页参数（升频 `src`、电平与 `outputLimiter` 所在 `output`）直接跳对应独立页；
+3. 空间/双耳/头动参数按 `stage` 与 `key` 定位到 `spatial` 或 `binaural` 页，并由 `SpatialStudioView.applyAnchor` 自动切到所属菜单页签、选择**能实际渲染该控件的最低层级**，用 `ScrollViewReader` 滚到 `.id("param:<key>")` 并高亮约 3.5 秒（`outputLimiter` 锚点 `param:outputLimiter` 落在 `output` 页开关上）；
+4. 参数若因当前草稿状态未生效，行内同时显示 `inactiveReasons` 原因。
 
-1. `pageID` 自动把 legacy 页 ID 归一到新页（`advanced → spatial`、`probe → lab`、`basic/levels → output`）；
-2. 若目标是空间参数，`SpatialStudioView.applyAnchor` 自动选择**能实际渲染该控件的最低层级**（避免把用户扔到不显示该行的页面），强制展开所属层级卡，用 `ScrollViewReader` 滚到 `.id("param:<key>")` 并高亮边框约 3.5 秒；
-3. 全局升频/电平参数自动路由到 `src` 或 `output` 页对应行；
-4. 若参数因当前草稿布局未激活，行内同时显示 `inactiveReasons` 原因，不会静默隐藏。
+### 宏观听感旋钮（`SpatialMacroControls`）
 
-## 5. 宏观听感旋钮（`SpatialMacroControls`）
+5 个宏观旋钮不新增存储字段，写入前统一 `normalize()`：
 
-宏观旋钮不新增存储字段，只把已有参数按文档化曲线映射，写入前统一 `normalize()`：
-
-| 旋钮 | 自适应方案映射 | 其它布局映射 | 关键保护 |
+| 旋钮 | 自适应（P/A）映射 | 其它布局映射 | 关键保护 |
 | --- | --- | --- | --- |
-| 声场外化与宽度 `width` | 联动 `sideAzimuthDeg`（24→46°）、`ambientAngle`（105→145°）、有效 Side 环境发送（0.30→0.90），必要时抬升 `blend` | M/S：音箱角 + 中/上 Side 增益；Crossfeed：串音电平；其它：音箱角 | 永不因调宽度把 `blend` 掉到 0 而意外旁路 P/A |
-| 主体聚焦与清晰度 `focus` | v1/APES 联动 `primaryImagePreservation`（0.12→0.80）与有效 Mid/Side 发送；P2 联动有效发送与方向聚焦 | M/S：Mid 总电平与 Side 能量 | 使用 `setEffectiveAmbient*` 保持两路有效值互不干扰；`ip` 夹在 ≤0.95 不触发 `ip=1` 清零 |
-| 环境包围量 `ambience` | 等比调整总环境发送 `adaptiveAmbientBlend`，保持当前 `next.midSend`/`next.sideSend` 配比 | 非自适应布局显示不可用原因 | 大于 0 的目标夹在 ≥0.02，避免从非零直接归零时无提示旁路分解 |
-| 房间湿润感 `roomWet` | 0 关闭房间；>0 开启房间并联动 `sideReverbBlend`、早反射/晚混响电平 | 房间不支持布局显示不可用原因 | 晚场电平上限受控，避免满量程湿声 |
-| 低频紧实度 `bassTightness` | `primaryBassProtection` | M/S：开启低频单声道并映射 `bassMonoHz`（40→300 Hz） | 只在对应布局生效 |
+| 声场外化与宽度 `width` | 联动 `sideAzimuthDeg`（24→46°）、`ambientAngle`（105→145°）与有效 Side 环境发送（0.3→0.9） | M/S：音箱角 + Side 分频增益；Crossfeed：`activeCrossfeedGain`；双音箱：`sideAzimuthDeg` | 不旁路 P/A；无点声源且非 Crossfeed 布局报未生效 |
+| 主体聚焦与清晰度 `focus` | 非 P2 联动 `primaryImagePreservation`（上限 0.95）与有效 Mid/Side 发送；P2 只调有效发送，不可调声像时给出原因 | M/S：`centerGain` 与 Side 分频增益 | 不让 `ip` 到 1；非自适应/非 M/S 布局报未生效 |
+| 环境包围量 `ambience` | 等比缩放有效 Mid/Side 发送，保持当前配比 | 非 `adaptive` 或未开启空间显示未生效原因 | 不意外把总环境发送归零旁路 P/A |
+| 房间湿润感 `roomWet` | 读 `sideReverbBlend` 与 `lateLevelDb`；写时开房间并联动发送与晚混响/Apple Reverb 电平 | 布局不支持人工房间时显示未生效原因 | 湿声比例夹在安全上限内 |
+| 低频紧实度 `bassTightness` | 仅 M/S 三路生效（自适应下的低频保护已固定为默认常量） | M/S：联动 `bassMonoEnabled` 与 `bassMonoHz`（40–300 Hz 单声道分界） | 非 `msThree` 布局返回未生效原因（“自适应分解保护已固定为合理默认值”） |
 
-## 6. 旧功能迁移与源码索引
+## 9. 源码索引（现存核心文件）
 
-- 全部旧一级页 ID 和搜索词兼容（`SettingsNavItem.canonicalPageID`），UserDefaults 的 `"jacket.settings.page"` 打开时自动迁移为新 canonical ID；空间设置本体 `SpatialSettings` 的 Codable schema、默认值迁移、`ListeningPreset` v1 导入导出规则完全未改，旧预设与现有用户配置可直接使用。
-- 核心逻辑文件（`JacketCore`，可被 `JacketChecks` 直接测试）：
-  - `SpatialDspHierarchy.swift`：11 层状态计算、103 参数目录、静态体检与陷阱修复；
-  - `SpatialMacroControls.swift`：5 个宏观旋钮的读写映射；
-  - `SettingsNavigationCore.swift`：新页面模型、旧 ID 迁移、全文搜索引擎。
-- 界面文件（`Sources/Jacket/`）：
-  - `SettingsView.swift`（外壳、侧栏搜索、草稿栏）、`SpatialDraftStore.swift`（共享草稿与导航请求）、`SoundHomeView.swift`（主页与一键目标）、`SpatialSettingsView.swift`（`SpatialStudioView` 三层调校台）、`SpatialProbeView.swift`（探针会话与方向/标定）、`SpatialLabCenterView.swift`（体检、寻优、链路检查）、`ListeningPresetView.swift` + `BundledPresets.swift`（内置预设与预设库安全）、`BasicSettingsView.swift`（输出与电平、SRC、诊断、外观、关于）、`SettingsComponents.swift`（统一卡片、开关行、滑块行与评分条）、`SnapshotRenderer.swift` + `JacketApp.swift`（Release 可用的 `--settings-fixture` 离屏快照）。
+- `Sources/JacketCore/SpatialDspHierarchy.swift`：11 个内部阶段诊断 `inspect`、80 键 `parameterCatalog`、静态体检规则；
+- `Sources/JacketCore/ResidualRouting.swift`：纯 DSP `ResidualRouting.route` 残差路由与 `ResidualRouting.allocate` 相干中置（含 `CenterState` / `Sender`）；
+- `Sources/JacketCore/SpatialSettings.swift` / `AppleSpatialOptions.swift`：`SpatialSettings`、`SpatialPrepConfig`、3 个 `AmbientRoute`、4 个 `SpatialLayout`、2 个 `RoomEngine` 与本机偏航校准字段；
+- `Sources/JacketCore/SpatialPreprocessor.swift` / `WindowedPreparation.swift`：离线整曲/分块准备，按 `route → late.fill → allocate → Mapper/scene.fill` 顺序调用；
+- `Sources/JacketCore/SpatialRoomProcessor.swift` / `SpatialRenderer.swift`：分频镜像 `LateField` 晚场、Apple 共享混响与 EQ+mixer 镜像点源连接；
+- `Sources/JacketCore/SpatialMacroControls.swift`：5 个宏观旋钮映射；`SettingsNavigationCore.swift`：页面模型与全文搜索；
+- `Sources/Jacket/SpatialSettingsView.swift`：`SpatialStudioScope`（`spatialMain` / `binauralHead`）、菜单式 `SpatialStudioView` 与 80 case `parameterControl`；`SettingsView.swift`、`SoundHomeView.swift`（无编号链路图）、`BasicSettingsView.swift`（`levelsCard` 内 `outputLimiter`）、`SnapshotRenderer.swift`（离屏快照与 resize 自检）。

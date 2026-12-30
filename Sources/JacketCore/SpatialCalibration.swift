@@ -212,7 +212,8 @@ public enum SpatialCalibration {
     /// `SpatialRenderer` Apple graph (no output device or playback session).
     public static func render(front: [[Float]], stereo: ([Float], [Float])? = nil,
                               routed: [[Float]] = [], settings: SpatialSettings,
-                              frames: Int, rate: Double, yawDeg: Double = 0) throws -> (left: [Double], right: [Double], evidence: String) {
+                              frames: Int, rate: Double, yawDeg: Double = 0,
+                              stereoBed: Bool = false) throws -> (left: [Double], right: [Double], evidence: String) {
         guard AppleCapabilities.spatialMixer else { throw SpatialBasisProbeError.unavailable }
         guard frames > 0, rate.isFinite, (8000...192000).contains(rate) else {
             throw SpatialBasisProbeError.invalidParameter("frame count or rate")
@@ -234,7 +235,8 @@ public enum SpatialCalibration {
         defer { renderer.stop(); engine.stop(); renderer.disconnect() }
         try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 2048)
         renderer.apply(s)
-        try renderer.connect(layout: s.layout, outputFormat: format)
+        let busLayout: SpatialLayout = stereoBed ? .directStereo : s.layout
+        try renderer.connect(layout: busLayout, outputFormat: format, stereoBed: stereoBed)
         engine.prepare()
         try engine.start()
 
@@ -250,17 +252,35 @@ public enum SpatialCalibration {
         var routedInputs = routed
         if s.layout == .adaptive && routedInputs.isEmpty {
             let r = s.effectiveAmbient
-            let nodeCount = r == .points ? 2 : ((r == .diffuse || r == .multiband) ? 4 : 0)
+            let nodeCount = r == .points ? 2 : (r == .diffuse ? 4 : 0)
             if nodeCount > 0 { routedInputs = (0..<nodeCount).map { _ in [Float](repeating: 0, count: frames) } }
         }
         var routedBuffers: [AVAudioPCMBuffer] = []
-        for r in routedInputs {
-            guard let b = makeMono(r, rate: rate, length: frames) else { throw SpatialBasisProbeError.render("routed buffer") }
-            routedBuffers.append(b)
+        if s.layout == .adaptive && s.effectiveAmbient == .quad && !stereoBed {
+            let qfmt = SpatialScene.quadFormat(rate)
+            guard let qb = AVAudioPCMBuffer(pcmFormat: qfmt, frameCapacity: AVAudioFrameCount(frames)),
+                  let qd = qb.floatChannelData else { throw SpatialBasisProbeError.render("quad buffer") }
+            qb.frameLength = AVAudioFrameCount(frames)
+            for i in 0..<frames {
+                let l: Float, r: Float
+                if routed.count >= 2 && i < routed[0].count && i < routed[1].count {
+                    l = routed[0][i]; r = routed[1][i]
+                } else {
+                    l = Float(stL[i]); r = Float(stR[i])
+                }
+                qd[0][i] = 0.5 * l; qd[1][i] = 0.5 * r
+                qd[2][i] = 0.8660254 * l; qd[3][i] = 0.8660254 * r
+            }
+            routedBuffers = [qb]
+        } else {
+            for r in routedInputs {
+                guard let b = makeMono(r, rate: rate, length: frames) else { throw SpatialBasisProbeError.render("routed buffer") }
+                routedBuffers.append(b)
+            }
         }
-        let channels = SpatialChannels(layout: s.layout, buffers: frontBuffers,
+        let channels = SpatialChannels(layout: busLayout, buffers: frontBuffers,
                                        monoFormat: monoFmt, stereoBuffer: bed, routed: routedBuffers)
-        try renderer.schedule(channels: channels, stereoBuffer: bed, layout: s.layout, offset: 0, completion: {})
+        try renderer.schedule(channels: channels, stereoBuffer: bed, layout: busLayout, offset: 0, completion: {})
         renderer.play()
         renderer.setManualListener(yawDegrees: yawDeg)
         guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048) else {
@@ -387,8 +407,8 @@ public enum SpatialCalibration {
                 octaveBandCentersHz: octaveCenters, directionBandRangesHz: bandEdges4.map { [$0.0, $0.1] }, notes: [])
         }
         guard AppleCapabilities.spatialMixer else { return empty("系统未提供 Spatial Mixer，未执行 Apple HRTF 标定") }
-        guard request.backend == .hrtfHQ || request.backend == .automatic else {
-            return empty("空间基标定只支持 Apple HRTF HQ / Apple Auto，拒绝 PHASE")
+        guard request.backend == .hrtfHQ else {
+            return empty("空间基标定只支持 Apple HRTF HQ")
         }
         guard SpatialProbePlan.rates.contains(request.sampleRate) else { return empty("不支持的测量采样率") }
         let rate = request.sampleRate
@@ -485,33 +505,8 @@ public enum SpatialCalibration {
             if u <= 1 { let f = u; return [cos(.pi/2*f), 0, sin(.pi/2*f)] }
             let f = u - 1; return [0, sin(.pi/2*f), cos(.pi/2*f)]
         }, label: "三向正弦 45°"))
-        candidates.append(Candidate(scheme: "五向恒定功率相邻对", topology: "five5", baseAngle: 45, busAngles: [-45, 45, 0, -22.5, 22.5], weightFn: { target in
-            let sorted = [(-45.0, 0), (-22.5, 3), (0.0, 2), (22.5, 4), (45.0, 1)]
-            for s in 0..<4 where target >= sorted[s].0 && target <= sorted[s+1].0 {
-                let f = (target - sorted[s].0)/(sorted[s+1].0 - sorted[s].0)
-                var w = [Double](repeating: 0, count: 5)
-                w[sorted[s].1] = cos(.pi/2*f); w[sorted[s+1].1] = sin(.pi/2*f)
-                return w
-            }
-            if target < -45 { return [1, 0, 0, 0, 0] }
-            return [0, 1, 0, 0, 0]
-        }, label: "五向恒定功率 45°"))
-        candidates.append(Candidate(scheme: "FiveDirectionPrimary现有分配律", topology: "five5", baseAngle: 45, busAngles: [-45, 45, 0, -22.5, 22.5], weightFn: { target in
-            let s = FiveDirectionPrimary.allocate(SIMD2(0.5, 0.5), pan: target/45.0, confidence: 0.95)
-            // Sends fields farLeft/farRight map to outer L/R slots 0,1 in [-a,+a,0,-a/2,+a/2] order.
-            return [s.farLeft, s.farRight, s.center, s.leftMid, s.rightMid]
-        }, label: "现有五向分配律 45°"))
-
-        // One shared topology settings for adaptive renders: fiveDirections=true gives 5 front buses [-a,+a,0,-a/2,+a/2]
-        // plus 2 ambient points at +/-ambientAngle (silent here). Use bus indices mapped into that order.
         let frontOrderForTopology: (String) -> [Int] = { topo in
-            // Returns bus indices in our weights order mapped to renderer's 5 front slots [L(-a),R(+a),C(0),inL(-a/2),inR(+a/2)]:
-            // pair2 weights [L,R] -> slots [0,1]; three3 weights [L,R,C] -> [0,1,2]; five5 weights [L,R,C,inL,inR] -> [0,1,2,3,4].
-            switch topo {
-            case "pair2": return [0, 1]
-            case "three3": return [0, 1, 2]
-            default: return [0, 1, 2, 3, 4]
-            }
+            topo == "three3" ? [0, 1, 2] : [0, 1]
         }
 
         let targetCount = request.quick ? 5 : 9
@@ -525,13 +520,20 @@ public enum SpatialCalibration {
                     let weights = cand.weightFn(targetAz)
                     guard weights.count == slotMap.count else { continue }
                     let noise = burstBuffer(count: frames, start: 2048, length: 12_288, seed: 7000, amplitude: 0.2)
-                    var front = [[Float]](repeating: [Float](repeating: 0, count: frames), count: 5)
-                    for j in 0..<weights.count where slotMap[j] < 5 {
+                    let busCount = cand.topology == "three3" ? 3 : 2
+                    var front = [[Float]](repeating: [Float](repeating: 0, count: frames), count: busCount)
+                    for j in 0..<weights.count where slotMap[j] < busCount {
                         let w = weights[j]
                         for i in 0..<noise.count { front[slotMap[j]][i] = noise[i]*Float(w) }
                     }
                     var s = cleanSettings(layout: .adaptive, backend: request.backend)
-                    s.next.fiveDirections = true
+                    if cand.topology == "three3" {
+                        s.primaryAmbientAlgorithm = .covarianceModel
+                        s.modelVersion = SpatialModelVersion.legacy
+                        s.adaptiveAmbientBlend = max(0.5, s.adaptiveAmbientBlend)
+                        s.next.independentCenter = true
+                        s.next.centerAllocation = 0.5
+                    }
                     s.sideAzimuthDeg = cand.baseAngle
                     s.next.ambient = .points
                     s.next.ambientAngle = 110
@@ -566,66 +568,7 @@ public enum SpatialCalibration {
             }
         }
 
-        // FrontPanner end-to-end comparison (legacy vs parametricScene) rendered through 5-point HRTF graph.
-        var pannerComparison: SpatialFrontPannerComparison? = nil
-        if !request.quick {
-            var legacyComb: [Double] = [], paraComb: [Double] = []
-            var legacyErr: [Double] = [], paraErr: [Double] = []
-            var legacyIacc: [Double] = [], paraIacc: [Double] = []
-            let rateI = Int(rate), n = rateI
-            for targetAz in stride(from: -24.0, through: 24.0, by: 8.0) {
-                // Stereo input at exact tangent-law position between +-30° virtual pair.
-                let tanRatio = tan(targetAz * .pi/180) / tan(30.0 * .pi/180)
-                let stereoGainL = (1 - min(1, max(-1, tanRatio)))*0.5
-                let stereoGainR = 1 - stereoGainL
-                let noise = whiteNoise(count: n, seed: UInt64(91_000 + Int((targetAz + 40)*100)), amplitude: 0.2)
-                let lIn = noise.map { Float($0*stereoGainL) }, rIn = noise.map { Float($0*stereoGainR) }
-                func runPanner(parametric: Bool) -> [AVAudioPCMBuffer] {
-                    let monoFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
-                    let buffers = (0..<5).map { _ in AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: AVAudioFrameCount(n))! }
-                    for b in buffers {
-                        b.frameLength = AVAudioFrameCount(n)
-                        b.floatChannelData![0].update(repeating: 0, count: n)
-                    }
-                    for i in 0..<n { buffers[0].floatChannelData![0][i] = lIn[i]; buffers[1].floatChannelData![0][i] = rIn[i] }
-                    var panner = FrontPanner(rate: rate, parametricScene: parametric)
-                    _ = panner.apply(buffers, 0..<n, cancelled: { false })
-                    return buffers
-                }
-                var s = cleanSettings(layout: .adaptive, backend: request.backend)
-                s.next.fiveDirections = true; s.sideAzimuthDeg = 30; s.next.ambient = .points; s.next.ambientAngle = 110; s.normalize()
-                // Only compare targets resolved by both methods.
-                var pair: [(comb: Double, error: Double, iacc: Double)] = []
-                // (buses are independent signals here so single joint render equals linear sum of separate renders).
-                for (isParam, bufs) in [(false, runPanner(parametric: false)), (true, runPanner(parametric: true))] {
-                    let front = bufs.map { b -> [Float] in
-                        Array(UnsafeBufferPointer(start: b.floatChannelData![0], count: Int(b.frameLength)))
-                    }
-                    // Linear graph => joint render equals sum of per-bus renders when inputs occupy distinct buses.
-                    guard let res = attempt("FrontPanner isParam=\(isParam) targetAz=\(targetAz)", { try render(front: front, settings: s, frames: n, rate: rate) }) else { continue }
-                    let sumL = res.left, sumR = res.right
-                    let comb = PostHRTFProxies.analyze(left: sumL, right: sumR, sampleRate: rate).combResidualDb
-                    let ild = SpatialSignalDSP.ildDb(sumL, sumR)
-                    guard let eq = equivalentAzimuth(fromIld: ild, basis: basis) else { continue }
-                    let earlyEnd = min(n, 8192)
-                    let iacc = SpatialSignalDSP.iacc(Array(sumL[0..<earlyEnd]), Array(sumR[0..<earlyEnd]), maxLagSeconds: 0.001, sampleRate: rate)
-                    pair.append((comb, abs(eq - targetAz), iacc))
-                }
-                if pair.count == 2 {
-                    legacyComb.append(pair[0].comb); legacyErr.append(pair[0].error); legacyIacc.append(pair[0].iacc)
-                    paraComb.append(pair[1].comb); paraErr.append(pair[1].error); paraIacc.append(pair[1].iacc)
-                }
-            }
-            if !legacyComb.isEmpty, !paraComb.isEmpty {
-                pannerComparison = SpatialFrontPannerComparison(
-                    legacyMeanCombDb: legacyComb.reduce(0, +)/Double(legacyComb.count),
-                    parametricMeanCombDb: paraComb.reduce(0, +)/Double(paraComb.count),
-                    legacyMeanAbsErrorDeg: legacyErr.reduce(0, +)/Double(legacyErr.count),
-                    parametricMeanAbsErrorDeg: paraErr.reduce(0, +)/Double(paraErr.count),
-                    legacyMeanEarlyIacc: legacyIacc.reduce(0, +)/Double(max(1, legacyIacc.count)),
-                    parametricMeanEarlyIacc: paraIacc.reduce(0, +)/Double(max(1, paraIacc.count)))
-            }
-        }
+        let pannerComparison: SpatialFrontPannerComparison? = nil
 
         // 3. Decorrelation -> post-HRTF IACC.
         var decoRows: [SpatialDecorrelationRow] = []
@@ -644,10 +587,10 @@ public enum SpatialCalibration {
             let inputIacc = SpatialSignalDSP.iacc(inL, inR, maxLagSeconds: 0.001, sampleRate: rate)
             let silentM = [Float](repeating: 0, count: decoLength)
 
-            // (a) ambienceBed
-            var sBed = cleanSettings(layout: .ambienceBed, backend: request.backend)
-            sBed.layout = .ambienceBed; sBed.normalize()
-            if let r = attempt("deco bed gamma=\(gammaIn)", { try render(front: [], stereo: (lF, rF), settings: sBed, frames: decoLength, rate: rate) }) {
+            // (a) stereo ambience bed measurement channel
+            var sBed = cleanSettings(layout: .directStereo, backend: request.backend)
+            sBed.layout = .directStereo; sBed.normalize()
+            if let r = attempt("stereo bed gamma=\(gammaIn)", { try render(front: [], stereo: (lF, rF), settings: sBed, frames: decoLength, rate: rate, stereoBed: true) }) {
                 let bl = Array(r.left[decoStart..<decoLength]), br = Array(r.right[decoStart..<decoLength])
                 decoRows.append(SpatialDecorrelationRow(route: "bed", angleDeg: 0, targetGammaIn: gammaIn,
                     measuredInputIacc: inputIacc, outputIaccByBand: bandIaccList(bl, br, rate: rate, centers: octaveCenters),

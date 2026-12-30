@@ -6,7 +6,7 @@ import Foundation
 /// real `SpatialRenderer` graph. Offline manual rendering only: no physical
 /// output device, Hog ownership, camera or head tracker is touched.
 ///
-/// Scope boundary: only `.hrtfHQ` and `.automatic` are accepted. `.phase` is
+/// Scope boundary: only `.hrtfHQ` is accepted.
 /// rejected explicitly rather than silently substituted, and custom HRIR/BRIR
 /// convolution is never part of this basis probe.
 public struct SpatialBasisRequest: Codable, Equatable, Hashable, Sendable {
@@ -38,7 +38,7 @@ public struct SpatialBasisRequest: Codable, Equatable, Hashable, Sendable {
     }
 
     public func validate() throws {
-        guard backend == .hrtfHQ || backend == .automatic else {
+        guard backend == .hrtfHQ else {
             throw SpatialBasisProbeError.unsupportedBackend(backend.rawValue)
         }
         guard sampleRate.isFinite, sampleRate >= 8_000, sampleRate <= 192_000 else {
@@ -191,12 +191,11 @@ public enum SpatialBasisProbe {
         s.roomEnabledAcrossLayouts = false
         s.erEnabled = false
         s.next.lateEnabled = false
-        s.next.room = .jacket
+        s.next.room = .apple
         s.trackingEnabled = false
         s.manualYawEnabled = true
         s.manualYawDeg = request.yawDeg
-        s.next.fiveDirections = false
-        s.next.independentCenter = false
+                s.next.independentCenter = false
         switch request.route {
         case .front:
             s.layout = .directStereo
@@ -219,7 +218,7 @@ public enum SpatialBasisProbe {
         SpatialBasisContext(
             requestedBackend: request.backend.rawValue,
             effectiveBackend: settings.effectiveBackend.rawValue,
-            rendererLabel: settings.effectiveBackend == .automatic ? "Apple Auto" : "HRTF HQ",
+            rendererLabel: "HRTF HQ",
             sampleRate: request.sampleRate,
             layout: settings.layout.rawValue,
             route: request.route.rawValue,
@@ -300,7 +299,7 @@ public enum SpatialBasisProbe {
             throw SpatialBasisProbeError.render(String(describing: error))
         }
 
-        guard renderer.isConnected, !renderer.phaseActive else {
+        guard renderer.isConnected else {
             throw SpatialBasisProbeError.render("expected Apple environment graph, got \(renderer.graphEvidence)")
         }
         let evidence = renderer.graphEvidence
@@ -373,7 +372,7 @@ public enum SpatialBasisProbe {
     }
 
     /// Never fabricates values: without Spatial Mixer returns an unavailable
-    /// report with zero samples. Invalid/PHASE items in a batch go to `errors`
+    /// report with zero samples. Invalid items in a batch go to `errors`
     /// and never contaminate `samples`.
     public static func scan(_ requests: [SpatialBasisRequest],
                             baseSettings: SpatialSettings = SpatialSettings()) -> SpatialBasisScanReport {

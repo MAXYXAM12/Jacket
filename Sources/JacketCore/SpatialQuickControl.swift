@@ -3,7 +3,7 @@ import Foundation
 /// Editable shortcuts, not another layer of stored settings. The advanced
 /// control and its shortcut edit the same requested value.
 public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
-    case primary, diffusion, distance, reflections, late, transient
+    case primary, diffusion, distance, reflections, late
     public var id: Self { self }
 
     public var title: String {
@@ -13,7 +13,6 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
         case .distance: "声源距离"
         case .reflections: "早反射"
         case .late: "晚混响电平"
-        case .transient: "主声瞬态保留"
         }
     }
 
@@ -24,7 +23,6 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
         case .distance: "声场 → 声源基准半径"
         case .reflections: "房间 → 早期反射电平"
         case .late: "房间 → 晚混响电平"
-        case .transient: "P/A 分解 → 主声瞬态保留"
         }
     }
 
@@ -57,7 +55,6 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
         case .distance: \.speakerRadiusMeters
         case .reflections: \.earlyLevelDb
         case .late: \.lateLevelDb
-        case .transient: \.primaryTransientProtection
         }
     }
 
@@ -70,14 +67,12 @@ public enum SpatialQuickControl: String, CaseIterable, Identifiable, Sendable {
         let pa = settings.layout == .adaptive && effective.adaptiveAmbientBlend > 0
         switch self {
         case .primary: return pa && effective.primaryAmbientAlgorithm == .covarianceModel && settings.canAdjustPAImage
-        case .diffusion: return pa && effective.ambient == .multiband
+        case .diffusion: return pa && effective.ambient == .diffuse && effective.parametricScene
         case .distance: return settings.layout.hasPointSources
         case .reflections:
-            if settings.usesPhase || settings.usesRays { return settings.hasRoomSend }
-            return effective.roomEnabled && settings.hasRoomSend
+            return settings.usesCalibratedRoom && settings.hasRoomSend
         case .late:
             return settings.usesLateRoomStage
-        case .transient: return pa && effective.primaryAmbientAlgorithm != .classic
         }
     }
 

@@ -1,7 +1,6 @@
 import Foundation
 import AVFAudio
 import JacketCore
-import PHASE
 
 @main
 enum Analyzer {
@@ -11,9 +10,6 @@ enum Analyzer {
         let file = URL(fileURLWithPath:args.last!)
         if mode == "export", args.count == 4 {
             try await SpatialWAVExport.worker(source:URL(fileURLWithPath:args[2]),partial:file)
-        } else if mode == "music", args.count == 4 {
-            let music = await MusicGuidance.analyze(URL(fileURLWithPath:args[2]))
-            try JSONEncoder().encode(music).write(to:file,options:.atomic)
         } else if mode == "room", args.count == 5,
                   let side = Int(args[2]), let bytes = Data(base64Encoded:args[3]) {
             let settings = try JSONDecoder().decode(SpatialSettings.self,from:bytes)
@@ -120,7 +116,7 @@ enum Analyzer {
             for c in job.candidates {
                 let s = c.settings
                 let cfg = SpatialPrepConfig(settings: s)
-                print("CAND_CFG \(c.id) lay=\(s.layout.rawValue) model=\(s.effectiveModelVersion)/\(s.primaryAmbientAlgorithm.rawValue) ref=\(s.next.refinement.rawValue) sus=\(s.next.sustainProtectionEnabled) lcr=\(s.usesIndependentCenter)(\(s.next.centerAllocation)) five=\(s.usesFiveDirections) amb=\(s.effectiveAmbient.rawValue) room=\(s.effectiveRoomEnabled ? s.effectiveRoomEngine.rawValue : "off") fdn=\(cfg.fdnEnabled) midS=\(s.effectiveAmbientMidSend) sideS=\(s.effectiveAmbientSideSend) pp=\(c.peakProtection) lim=\(c.outputLimiter)")
+                print("CAND_CFG \(c.id) lay=\(s.layout.rawValue) model=\(s.effectiveModelVersion)/\(s.primaryAmbientAlgorithm.rawValue) lcr=\(s.usesIndependentCenter)(\(s.next.centerAllocation)) amb=\(s.effectiveAmbient.rawValue) room=\(s.effectiveRoomEnabled ? s.effectiveRoomEngine.rawValue : "off") fdn=\(cfg.fdnEnabled) midS=\(s.effectiveAmbientMidSend) sideS=\(s.effectiveAmbientSideSend) pp=\(c.peakProtection) lim=\(c.outputLimiter)")
             }
             let records = try await SpatialCorpusBenchmark.runShard(job: job) { done, total, label in
                 print(String(format: "PROGRESS shard %d/%d %d/%d %@", job.shardIndex, job.shardCount, done, total, label))
@@ -168,19 +164,13 @@ enum Analyzer {
     @MainActor private static func measure() -> String {
         var report = ["Apple 双耳脉冲响应   ·   左输入 −12 dBFS",
                       "相对声级差为左减右，时差为右耳相对左耳延迟。"]
-        if let p = PHASESpatialPipeline(flags:[.directPathTransmission,.earlyReflections,.lateReverb]) {
-            let mixer = PHASESpatialMixerDefinition(spatialPipeline:p,identifier:"probe")
-            let fmt = AVAudioFormat(standardFormatWithSampleRate:96000,channels:1)!
-            _ = PHASEPushStreamNodeDefinition(mixerDefinition:mixer,format:fmt,identifier:"left")
-            report.append("PHASE 管线 \(p.entries.count) 层，PCM \(Int(fmt.sampleRate)) Hz。此项只检查定义。")
-        }
         guard AppleCapabilities.spatialMixer else {
             return (report+["系统未提供 Spatial Mixer，未生成双耳测量数据。","有效测量：0/72"]).joined(separator:"\n")
         }
         report.append("Hz / 引擎 / 路径 / 偏航 / dBTP / ILD(dB) / ITD(μs) / IACC")
         var valid = 0
         for rate in [44100.0,48000,88200,96000] {
-            for backend in [SpatialBackend.hrtfHQ,.automatic] {
+            for backend in [SpatialBackend.hrtfHQ] {
                 for route in ["前方","侧后","环境床"] {
                     for yaw in [-30.0,0,30] {
                         do {
@@ -210,9 +200,9 @@ enum Analyzer {
         }
         var s = SpatialSettings.adaptiveReference
         s.next.backend = backend
-        if path == "环境床" { s.next.ambient = .bed }
+        if path == "环境床" { s.next.ambient = .points }
         let original = buffer(format), left = buffer(mono), right = buffer(mono)
-        let bed = buffer(format), sides = s.effectiveAmbient == .bed ? [] : [buffer(mono),buffer(mono)]
+        let bed = buffer(format), sides = [buffer(mono),buffer(mono)]
         let signal = path == "前方" ? left : (sides.first ?? bed)
         signal.floatChannelData![0][8192] = Float(pow(10.0,-12.0/20))
         let channels = SpatialChannels(layout:.adaptive,buffers:[left,right],monoFormat:mono,stereoBuffer:bed,routed:sides)

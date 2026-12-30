@@ -58,16 +58,15 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
             layout = c.layout.title
             if c.layout == .adaptive {
                 analysis = c.adaptiveAmbientBlend == 0 ? "P/A 旁路（强度 0）" :
-                    c.primaryAmbientAlgorithm.title + (c.refine ? " · " + c.refinement.label : "")
+                    c.primaryAmbientAlgorithm.title
                 if c.adaptiveAmbientBlend > 0 && c.primaryAmbientAlgorithm == .covarianceModel {
                     fields.append("分解版本 " + SpatialModelVersion.title(c.modelVersion))
-                    if c.stateSpacePrior { fields.append("E7 先验平滑") }
                 }
                 if c.adaptiveAmbientBlend > 0 {
-                    layout = (c.fiveDirections ? "五方向" : c.centerAllocation > 0 ? "独立中置" : "双音箱") + " + " + c.ambient.rawValue
+                    layout = (c.centerAllocation > 0 ? "L/C/R 三总线" : "双音箱") + " + " + c.ambient.rawValue
                     fields += [String(format:"环境强度 %.3f · Mid %.3f · Side %.3f",c.adaptiveAmbientBlend,c.midSend,c.sideSend),
-                               String(format:"声像保真 %.3f · 方向聚焦有效 %.3f · 残余 / 发送级协方差 %.3f / %.3f",c.primaryImagePreservation,c.effectiveFocus,c.covarianceStrength,c.directionalSendCovariance),
-                               "多分辨率 \(c.multiResolution ? "开" : "关") · 置信保护 \(c.confidenceProtection ? "开" : "关") · 乐器辅助请求 \(c.understand ? "开" : "关")"]
+                               String(format:"声像保真 %.3f · 统计收缩 %.3f",c.primaryImagePreservation,c.primaryStatisticalShrinkage),
+                               "置信保护 \(c.confidenceProtection ? "开" : "关")"]
                 }
             }
             if c.layout == .msThree {
@@ -75,8 +74,7 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
                 fields += [String(format:"实际分频 %.0f / %.0f / %.0f Hz · Mid ×%.2f · Side ×%.2f",c.bassMonoHz,c.sideMidCrossoverHz,c.hfSoftenFcHz,c.centerGain,c.sideGain)]
             }
             if c.layout.usesCrossfeed { analysis = "Crossfeed · 低通与对侧延迟" }
-            if c.roomEnabled && (c.sideReverbBlend > 0 || (c.layout == .msThree && c.centerReverbBlend > 0)) { room = c.roomLateEnabled ? "Jacket ER + LR" : "Jacket ER" }
-            if c.separateTail { room = c.fdnEnabled ? "独立八向 FDN" : "独立双声道晚场" }
+            if c.separateTail { room = c.fdnEnabled ? "分频镜像 + 八向 FDN 晚场" : "分频镜像 + 独立晚场" }
         }
         var measurements: [PCMObservation] = []
         if let buffer { measurements.append(.sample(buffer,label:"SRC / 静态电平之后（双声道）")) }
@@ -87,8 +85,7 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
                 measurements.append(.sample(b,label:i < labels.count ? labels[i] : "前方声源 #\(i+1)"))
             }
             if let b=channels.stereoBuffer {
-                let name = channels.layout == .crossfeed ? "Crossfeed 输出" :
-                    channels.layout == .ambienceBed ? "立体声环境床输出" : "录音环境声双声道"
+                let name = channels.layout == .crossfeed ? "Crossfeed 输出" : "录音环境声双声道"
                 measurements.append(.sample(b,label:name))
             }
             for (i,b) in channels.routed.enumerated() { measurements.append(.sample(b,label:"环境路由 #\(i+1)")) }

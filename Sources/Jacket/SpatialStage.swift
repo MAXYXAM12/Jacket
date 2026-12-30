@@ -17,7 +17,6 @@ struct SpatialStage: View, Equatable {
     }
     private var rearTitle: String {
         if s.next.midSend == 0 && s.next.sideSend == 0 { return "发送关闭" }
-        if s.effectiveAmbient == .multiband && s.next.diffusionAmount == 0 { return "双点 · 扩散关闭" }
         return s.effectiveAmbient.rawValue
     }
     private var details: String {
@@ -59,7 +58,7 @@ struct SpatialStage: View, Equatable {
                     context.fill(circle(p,5),with:.color(solid ? color : JacketTheme.panel))
                     if !solid { context.stroke(circle(p,5),with:.color(color),lineWidth:2.4) }
                 }
-                let bed = s.hasPA && (s.effectiveAmbient == .bed || s.effectiveAmbient == .quad)
+                let bed = s.hasPA && s.effectiveAmbient == .quad
                 if bed && (s.next.midSend > 0 || s.next.sideSend > 0) {
                     context.stroke(circle(origin,radius-4),with:.color(ambient.opacity(0.65)),style:StrokeStyle(lineWidth:3,dash:[4,4]))
                 }

@@ -17,8 +17,8 @@ struct LabCorpusModuleOption: Identifiable {
 final class LabCorpusViewModel: ObservableObject {
     @Published var roots: [String] = SpatialCorpusRunner.defaultMusicRoots()
     @Published var sizeMode = 1 // 0 快速, 1 标准, 2 深度
-    @Published var modelKey = "v1" // 精修/环境路由/前方结构基准模型
-    @Published var selectedModules: Set<String> = ["paModel", "refine", "layout", "ambientRoute", "frontStructure", "roomEngine", "presetsLinear"]
+    @Published var modelKey = "v1" // 环境路由/前方结构基准模型
+    @Published var selectedModules: Set<String> = ["paModel", "layout", "ambientRoute", "frontStructure", "roomEngine", "presetsLinear"]
     @Published var sceneCountPerStage = 36
     @Published var parallelWorkers = 4
     @Published var includeHeldout = true
@@ -41,13 +41,12 @@ final class LabCorpusViewModel: ObservableObject {
     private var task: Task<Void, Never>?
 
     static let moduleOptions: [LabCorpusModuleOption] = [
-        LabCorpusModuleOption("paModel", "分解模型与算法族", "协方差 v1 / Wiener P2 / APES / 后验 v2 / 稳健 Wiener / 经典 PCA / 不分解对照"),
-        LabCorpusModuleOption("refine", "残差精修", "无精修 / NMF / WPE / WPE+持续保护 / NMF+WPE / 跨窗连续"),
-        LabCorpusModuleOption("layout", "声场布局", "自适应 P/A、虚拟双音箱、M/S 三路、环境床、Crossfeed、自然音箱"),
-        LabCorpusModuleOption("ambientRoute", "环境路由", "点声源 / 环境床 / 四声道床 / 四向扩散 / 分频扩散及协方差去相关"),
-        LabCorpusModuleOption("frontStructure", "前方结构（LCR / 五方向）", "双音箱对照、五方向、LCR 25%–100% 各档（含 NMF 同成本对照）"),
-        LabCorpusModuleOption("roomEngine", "房间引擎", "关房间、Jacket、Apple Reverb、镜像+Apple、分频镜像及各预算组合"),
-        LabCorpusModuleOption("roomScales", "房间尺度", "6 档尺度在 Jacket 与 Apple Reverb 上的实测对比"),
+        LabCorpusModuleOption("paModel", "分解模型与算法族", "协方差 v1 / Wiener P2 / 方向 APES / 稳健 Wiener / 经典 PCA / 不分解对照"),
+        LabCorpusModuleOption("layout", "声场布局", "自适应 P/A、虚拟双音箱、M/S 强宽度三路、独立 Crossfeed"),
+        LabCorpusModuleOption("ambientRoute", "环境路由", "侧后点声源 / 四声道环绕环境床 / 四向扩散与参数声源映射"),
+        LabCorpusModuleOption("frontStructure", "前方结构（LCR 独立中置）", "双音箱对照、纯 DSP 相干中置 35% / 50% / 75% 各档"),
+        LabCorpusModuleOption("roomEngine", "房间引擎", "关房间、Apple Reverb（轻/中尺度）、分频镜像与八向 FDN 组合"),
+        LabCorpusModuleOption("roomScales", "房间尺度", "6 档工厂尺度在 Apple Reverb 上的实测对比"),
         LabCorpusModuleOption("presetsLinear", "内置预设（线性模式）", "关闭静态峰值余量与限幅后，对比内置预设与参考底床的真实表现")
     ]
 
@@ -189,14 +188,13 @@ final class LabCorpusViewModel: ObservableObject {
             let presetDir = BundledPresets.candidateDirectories().first?.path
             let mKey = modelKey
             var plans: [(tag: String, title: String, catalogKey: String, minB: Double, maxB: Double)] = []
-            let order = ["paModel", "refine", "layout", "ambientRoute", "frontStructure", "roomEngine", "roomScales", "presetsLinear"]
+            let order = ["paModel", "layout", "ambientRoute", "frontStructure", "roomEngine", "roomScales", "presetsLinear"]
             for m in order where selectedModules.contains(m) {
                 switch m {
                 case "paModel": plans.append(("paModel", "分解模型与算法族", "paModel", 12, 18))
-                case "refine": plans.append(("refine-\(mKey)", "残差精修（\(mKey.uppercased())）", "refine:\(mKey)", 18, 22))
                 case "layout": plans.append(("layout", "声场布局", "layout", 12, 18))
                 case "ambientRoute": plans.append(("ambientRoute-\(mKey)", "环境路由（\(mKey.uppercased())）", "ambientRoute:\(mKey)", 12, 18))
-                case "frontStructure": plans.append(("frontStructure-\(mKey)", "前方结构 LCR/五方向（\(mKey.uppercased())）", "frontStructure:\(mKey)", 16, 20))
+                case "frontStructure": plans.append(("frontStructure-\(mKey)", "前方结构 LCR（\(mKey.uppercased())）", "frontStructure:\(mKey)", 16, 20))
                 case "roomEngine": plans.append(("roomEngine", "房间引擎", "roomEngine", 12, 18))
                 case "roomScales": plans.append(("roomScales", "房间尺度", "roomScales", 12, 18))
                 case "presetsLinear": plans.append(("presetsLinear", "内置预设（线性模式）", "presetsLinear", 12, 18))
@@ -369,7 +367,7 @@ struct LabCorpusBenchmarkView: View, Equatable {
         SettingsCard("测试阶段与基准模型", subtitle: "每个阶段内部共享同一批随机场景（严格配对比较），只改本阶段被测选项", systemImage: "square.stack.3d.up") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 14) {
-                    Text("精修 / 环境路由 / 前方结构的基准分解模型").font(.system(size: 12.5))
+                    Text("环境路由 / 前方结构的基准分解模型").font(.system(size: 12.5))
                     Picker("基准模型", selection: $model.modelKey) {
                         Text("协方差 v1").tag("v1")
                         Text("Wiener P2").tag("p2")
@@ -559,7 +557,6 @@ struct LabCorpusBenchmarkView: View, Equatable {
         let m = model.modelKey
         let key: String
         if stageTag.hasPrefix("paModel") { key = "paModel" }
-        else if stageTag.hasPrefix("refine-") { key = "refine:\(m)" }
         else if stageTag == "layout" { key = "layout" }
         else if stageTag.hasPrefix("ambientRoute-") { key = "ambientRoute:\(m)" }
         else if stageTag.hasPrefix("frontStructure-") { key = "frontStructure:\(m)" }

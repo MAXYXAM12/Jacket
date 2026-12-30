@@ -172,18 +172,11 @@ public final class LiveInputSession: ObservableObject {
         var config=settings
         var notes=[String]()
         if !config.enabled { config.layout = .crossfeed; notes.append("空间音频关闭：直通") }
-        if config.usesPhase { config.next.backend = .hrtfHQ; notes.append("PHASE 暂不支持连续输入，使用 HRTF HQ") }
         if config.layout == .msThree && config.enabled { notes.append("实时 M/S 使用因果分频，本地使用零相位分频") }
         if config.layout == .adaptive && config.enabled {
             notes.append("连续 STFT · 因果版：\(config.primaryAmbientAlgorithm.title)")
-            if config.next.refine || config.next.understand { notes.append("NMF/WPE 和乐器辅助不启用") }
             if settings.usesIndependentCenter { notes.append("实时输入采用前方双音箱，跳过独立中置") }
-            if config.next.multiResolution { notes.append("多分辨率长窗改用因果单窗，保留目标协方差设置") }
-            config.next.multiResolution=false
-            if settings.usesFiveDirections { notes.append("五方向主声仅用于文件，实时输入使用双音箱") }
-            config.next.fiveDirections=false
             config.next.independentCenter=false
-            config.next.refine=false; config.next.understand=false
         }
         config.normalize()
         currentSettings=config

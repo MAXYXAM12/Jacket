@@ -10,7 +10,7 @@ public struct SpatialAudit: Encodable, Sendable {
     public let fiveDirectionEnergy: [Double]
     public let foldError: Double
     public let earlyArrivalsMs: [[Double]]
-    public let scope = "Synthetic 48 kHz / pre-HRTF / window snapshots before overlap-add / no music guidance"
+    public let scope = "Synthetic 48 kHz / pre-HRTF / window snapshots before overlap-add"
     public static func run(_ settings: SpatialSettings) throws -> Self {
         let rate = 48000.0, n = 96013
         let format = AudioPipeline.makeOutputFormat(targetSampleRate:rate)
@@ -45,13 +45,6 @@ public struct SpatialAudit: Encodable, Sendable {
         let alpha = -expm1(-1/(rate*0.025))
         for i in 0..<n {
             let a = Double(l[i]), b = Double(r[i])
-            if scene.buffers.count == 5 {
-                for (k,idx) in [0,3,2,4,1].enumerated() {
-                    let sample = Double(scene.buffers[idx].floatChannelData![0][i])
-                    energy[k] += sample*sample/Double(n)
-                }
-                continue
-            }
             ll += alpha*(a*a-ll); rr += alpha*(b*b-rr); lr += alpha*(a*b-lr)
             let pan = (sqrt(rr)-sqrt(ll))/(sqrt(rr)+sqrt(ll)+1e-15)
             let coherence = max(0,lr)/sqrt(max(1e-24,ll*rr))
@@ -61,21 +54,7 @@ public struct SpatialAudit: Encodable, Sendable {
             }
             error = max(error,abs(a-g.stereo[0]),abs(b-g.stereo[1]))
         }
-        if scene.buffers.count == 5 {
-            var baseline = settings
-            baseline.next.fiveDirections = false
-            baseline.next.independentCenter = false
-            guard let pair = SpatialPreprocessor.process(stereo:buffer,config:.init(settings:baseline),isCancelled:{Task.isCancelled}) else { throw AudioPipelineError.invalidSource }
-            let x = pair.buffers.map { $0.floatChannelData![0] }
-            let p = scene.buffers.map { $0.floatChannelData![0] }
-            for i in 0..<n {
-                let m = 0.5*Double(p[2][i]), u = Double(p[3][i]), v = Double(p[4][i])
-                let a = Double(l[i])+m+0.75*u+0.25*v
-                let b = Double(r[i])+m+0.25*u+0.75*v
-                error = max(error,abs(a-Double(x[0][i])),abs(b-Double(x[1][i])))
-            }
-        }
-        let arrivals = settings.usesRays ? (0..<scene.buffers.count).map { side in
+        let arrivals = settings.usesCalibratedRoom ? (0..<scene.buffers.count).map { side in
             DirectionalRoom.paths(settings,side:side).map { $0.relativeDelaySeconds*1000 }
         } : []
         return .init(path:settings.signalPath,planes:probe.summaries,

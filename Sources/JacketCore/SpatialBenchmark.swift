@@ -451,9 +451,8 @@ public enum SpatialBenchmark {
         s.roomEnabledAcrossLayouts = false
         s.erEnabled = false
         s.next.adaptiveRoom = false
-        s.next.room = .jacket
+        s.next.room = .apple
         s.next.ambient = .points
-        s.next.fiveDirections = false
         s.next.independentCenter = false
         s.next.centerAllocation = 0
         // Unity send gains make ResidualRouting.route an identity pass-through on
@@ -463,7 +462,6 @@ public enum SpatialBenchmark {
         s.adaptiveAmbientBlend = 1
         s.next.midSend = 1
         s.next.sideSend = 1
-        s.next.understand = false
         s.streamingAnalysis = false
         s.progressiveStart = false
         s.outputLimiter = false
@@ -483,23 +481,14 @@ public enum SpatialBenchmark {
             "blend=\(String(format: "%.6f", cfg.adaptiveAmbientBlend))",
             "m=\(String(format: "%.6f", cfg.midSend))",
             "sd=\(String(format: "%.6f", cfg.sideSend))",
-            "tp=\(String(format: "%.6f", cfg.primaryTransientProtection))",
-            "bp=\(String(format: "%.6f", cfg.primaryBassProtection))",
+            "tp=0.65",
+            "bp=0.6",
             "im=\(String(format: "%.6f", cfg.primaryImbalanceConstraint))",
             "ln=\(String(format: "%.6f", cfg.primaryAmbientLearning))",
             "ip=\(String(format: "%.6f", cfg.primaryImagePreservation))",
             "sh=\(String(format: "%.6f", cfg.primaryStatisticalShrinkage))",
-            "st=\(cfg.stabilizeCenter)",
-            "foc=\(String(format: "%.6f", cfg.effectiveFocus))",
-            "cov=\(String(format: "%.6f", cfg.covarianceStrength))",
-            "scov=\(String(format: "%.6f", cfg.directionalSendCovariance))",
-            "ref=\(cfg.refinement.rawValue)",
-            "sus=\(cfg.protectSustains)",
-            "mr=\(cfg.multiResolution)",
+            "st=true",
             "cp=\(cfg.confidenceProtection)",
-            "ss=\(cfg.stateSpacePrior)",
-            "rc=\(cfg.refineContinuity)",
-            "rcb=\(String(format: "%.4f", cfg.crossWindowPriorBlend))",
         ].joined(separator: "|")
     }
 
@@ -516,7 +505,7 @@ public enum SpatialBenchmark {
         let exS = extractionSettings(for: settings)
         let cfg = SpatialPrepConfig(settings: exS)
         let t0 = ProcessInfo.processInfo.systemUptime
-        guard let ch = SpatialPreprocessor.process(stereo: stereo, config: cfg, music: MusicGuidance(), tailFrames: 0, isCancelled: isCancelled),
+        guard let ch = SpatialPreprocessor.process(stereo: stereo, config: cfg, tailFrames: 0, isCancelled: isCancelled),
               ch.buffers.count >= 2, ch.routed.count >= 2,
               let p0 = ch.buffers[0].floatChannelData, let p1 = ch.buffers[1].floatChannelData,
               let a0 = ch.routed[0].floatChannelData, let a1 = ch.routed[1].floatChannelData
@@ -769,10 +758,8 @@ public enum SpatialBenchmark {
         let diffusionBonus: Double
         switch s.effectiveAmbient {
         case .points: diffusionBonus = 0
-        case .bed: diffusionBonus = hasPA ? 0.28 : 0
         case .quad: diffusionBonus = hasPA ? 0.2 : 0
         case .diffuse: diffusionBonus = hasPA ? 0.32 : 0
-        case .multiband: diffusionBonus = hasPA ? 0.35 * s.next.diffusionAmount : 0
         }
 
         let roomOn = s.effectiveRoomEnabled && s.layout.supportsRoom
@@ -784,12 +771,7 @@ public enum SpatialBenchmark {
             let send = s.sideReverbBlend
             switch eng {
             case .apple: wetLinear = send * pow(10, s.lateLevelDb / 20) * 3.0
-            case .jacket:
-                let er = send * pow(10, s.earlyLevelDb / 20) * 1.4
-                let lr = s.next.lateEnabled ? send * pow(10, s.lateLevelDb / 20) * 2.2 : 0
-                wetLinear = er + lr
-            case .rays: wetLinear = send * pow(10, s.earlyLevelDb / 20) * 2.0 + (s.next.lateEnabled ? send * pow(10, s.lateLevelDb / 20) * 2.5 : 0)
-            case .calibrated: wetLinear = DirectionalRoom.earlySend(s) * 2.5 + (s.next.lateEnabled ? send * pow(10, (s.lateLevelDb + DirectionalRoom.wetTrimDB(s)) / 20) * 2.0 : 0)
+            case .calibrated: wetLinear = DirectionalRoom.earlySend(s) * 2.5 + (s.next.lateEnabled ? send * pow(10, s.lateLevelDb / 20) * 2.0 : 0)
             }
         }
         let roomWrap = wetLinear > 0 ? clamp(0.55 * wetLinear / (0.08 + wetLinear), 0, 0.45) : 0
@@ -831,22 +813,6 @@ public enum SpatialBenchmark {
             m.stereoIsolationDb = s.enabled ? clamp(-cfDb * 0.95 + 1.0, 4, 28) : 70
             m.wrapAroundFraction = 0.02
             m.lateIacc = 0.92
-        case .ambienceBed:
-            m.frontIldSpanDb = s.enabled ? 6 : 18
-            m.azimuthErrorDeg = s.enabled ? 22 : 12
-            m.centerIldAbsDb = s.enabled ? 1.5 : 0.3
-            m.imagingFocusRatio = s.enabled ? 0.2 : 0.4
-            m.stereoIsolationDb = s.enabled ? 7 : 70
-            m.wrapAroundFraction = s.enabled ? 0.62 : 0.05
-            m.lateIacc = s.enabled ? 0.38 : 0.88
-        default:
-            m.frontIldSpanDb = 14
-            m.azimuthErrorDeg = 8
-            m.centerIldAbsDb = 0.5
-            m.imagingFocusRatio = 0.5
-            m.stereoIsolationDb = 30
-            m.wrapAroundFraction = 0.1
-            m.lateIacc = 0.8
         }
 
         m.musicIaccShift = roomWrap * 0.35 + (hasPA ? sendPower * 0.10 : 0) + (s.layout == .crossfeed ? 0.05 : 0)
@@ -856,8 +822,6 @@ public enum SpatialBenchmark {
             m.c80Db = clamp(12 - 8 * log10(max(1e-4, wetLinear)), -4, 24)
             if eng == .apple {
                 m.rt60Seconds = s.next.lateEnabled ? clamp(s.erPreset.roomScale * 1.1, 0.3, 4) : nil
-            } else if eng == .rays {
-                m.rt60Seconds = s.next.lateEnabled ? clamp(s.erPreset.roomScale * 1.0, 0.3, 4) : nil
             } else {
                 m.rt60Seconds = s.next.lateEnabled ? s.lateRt60Seconds * s.erPreset.roomScale : nil
             }
@@ -877,7 +841,7 @@ public enum SpatialBenchmark {
             let sdrPenalty = hasPA ? clamp((10 - pa.meanSdrDb) * 0.16, 0, 3.5) : 0
             let dsrPenalty = hasPA ? max(0, pa.dsrDb + 10) * 0.12 : 0
             spectrumErr = 0.8 + sdrPenalty + dsrPenalty + diffusionBonus * 1.2 + roomWrap * 10 + max(0, wetLinear - 0.12) * 12
-            comb = 1.6 + diffusionBonus * 2.2 + roomWrap * 5 + (s.next.refinement != .off ? 0.5 : 0)
+            comb = 1.6 + diffusionBonus * 2.2 + roomWrap * 5
             notch = 4.0 + diffusionBonus * 4 + roomWrap * 12
         case .msThree:
             let hfLoss = max(0, -s.sideHighGainDb) * 0.08 + (s.bassMonoEnabled ? 0.25 : 0)
@@ -894,13 +858,6 @@ public enum SpatialBenchmark {
             slopeErr = 0.55 / cutRatio
             treble = -1.2 / cutRatio
             crestLoss = 0.2
-        case .ambienceBed:
-            spectrumErr = 3.8 + roomWrap * 8
-            comb = 2.4 + roomWrap * 3
-            notch = 5.5 + roomWrap * 8
-            slopeErr = 0.5
-        default:
-            spectrumErr = 3.0
         }
         m.spectrumErrorDb = max(0.05, spectrumErr)
         m.spectrumP90ErrorDb = m.spectrumErrorDb * 1.55
@@ -909,7 +866,7 @@ public enum SpatialBenchmark {
         m.deepestNotchDb = notch
         m.slopeErrorDbPerOct = abs(slopeErr)
         m.trebleChangeDb = treble - roomWrap * 1.2
-        m.transientCrestLossDb = max(0, crestLoss + (s.hasPA ? max(0, 0.75 - s.primaryTransientProtection) * 4 : 0))
+        m.transientCrestLossDb = max(0, crestLoss + (s.hasPA ? max(0, 0.75 - 0.65) * 4 : 0))
         m.monoLossDb = clamp(0.8 - m.wrapAroundFraction * 4.0 - m.stereoIsolationDb * 0.04, -6, 2)
 
         let scores = SpatialScoreCard.make(from: m, hasGroundTruthPA: hasPA, staticChecks: staticChecks)
@@ -1009,17 +966,6 @@ public enum SpatialBenchmark {
             }
             try check(devA[0].dryAzimuths.first != held[0].dryAzimuths.first || devA[1].dryAzimuths.first != held[1].dryAzimuths.first, "held-out angles must differ from dev")
             logs.append("deterministic seeds, PAR accuracy and held-out shift OK")
-        }
-
-        do {
-            var cfgS = SpatialSettings.adaptiveReference
-            cfgS.next.covarianceStrength = 0.4
-            cfgS.next.ambient = .multiband
-            cfgS.next.diffusionAmount = 0.7
-            cfgS.next.directionalSendCovarianceEnabled = true
-            let cfg = SpatialPrepConfig(settings: cfgS)
-            try check(!(cfg.covarianceStrength > 0 && cfg.directionalSendCovariance > 0), "covariance single-stage invariant violated")
-            logs.append("single-stage covariance invariant OK")
         }
 
         let pmCheck = paMetrics(for: SpatialSettings.adaptiveReference, sampleRate: sampleRate, shortStage1: true)

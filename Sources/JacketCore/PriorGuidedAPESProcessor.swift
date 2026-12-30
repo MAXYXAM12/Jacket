@@ -6,6 +6,14 @@ import Foundation
 /// constrained Rayleigh quotient. Clamp the dominant eigenvector's R/L ratio
 /// to the learned interval. If that lies on the primary axis, use Wiener.
 public final class PriorGuidedAPESProcessor {
+    /// Blend short and long local covariances by directional-locality heuristic.
+    private static func localMixture(long: StereoCovariance, short: StereoCovariance) -> (mix: StereoCovariance, locality: Double) {
+        let ln = long.normalized(), sn = short.normalized()
+        let rise = max(0, sn.contrast - ln.contrast)
+        let stability = StereoCovariance.smoothstep((sn.contrast - 0.72) / 0.25)
+        let locality = 0.65 * stability * StereoCovariance.smoothstep((rise - 0.10) / 0.35)
+        return (ln.mixed(with: sn, amount: locality), locality)
+    }
     public struct MinimumResult: Equatable, Sendable {
         public var k: Double
         public var theta: Double
@@ -23,12 +31,11 @@ public final class PriorGuidedAPESProcessor {
     private let priorTrust: Double
     private let priorBlend: Double
     private let externalAmbientPrior: [StereoCovariance]?
-    private let stateSpacePrior: Bool
 
     public init?(sampleRate: Double, transientProtection: Double = 0.65,
                  bassProtection: Double = 0.6, ambientLearning: Double = 0.9,
                  imagePreservation: Double = 0, statisticalShrinkage: Double = 0.65, stabilizeCenter: Bool = false,
-                 priorTrust: Double = 0.65, stateSpacePrior: Bool = false,
+                 priorTrust: Double = 0.65,
                  externalAmbientPrior: [StereoCovariance]? = nil, priorBlend: Double = 0) {
         guard sampleRate.isFinite, sampleRate > 0 else { return nil }
         self.rate = sampleRate
@@ -39,7 +46,6 @@ public final class PriorGuidedAPESProcessor {
         self.statisticalShrinkage = statisticalShrinkage.isFinite ? min(1, max(0, statisticalShrinkage)) : 0.65
         self.stabilizeCenter = stabilizeCenter
         self.priorTrust = priorTrust.isFinite ? min(1, max(0, priorTrust)) : 0.65
-        self.stateSpacePrior = stateSpacePrior
         self.externalAmbientPrior = externalAmbientPrior
         self.priorBlend = externalAmbientPrior != nil && priorBlend.isFinite ? min(1, max(0, priorBlend)) : 0
     }
@@ -131,8 +137,6 @@ public final class PriorGuidedAPESProcessor {
         guard let refCore = SpatialSTFTCore(sampleRate: rate) else { return false }
         let h = refCore.hopSize, bins = refCore.fftSize/2 + 1, n = refCore.fftSize
 
-        // Optional state-space smoothed coherence multiplier per frame for fallback weight.
-        let ssScale = stateSpacePrior ? buildStateSpaceScale(left: left, right: right, frameCount: frameCount, cancelled: isCancelled) : []
         guard !isCancelled() else { return false }
 
         let lanes = min(parallel ? 12 : 1, max(1, ProcessInfo.processInfo.activeProcessorCount - 2),
@@ -157,10 +161,10 @@ public final class PriorGuidedAPESProcessor {
                         ambientLeft: ambientLeft, ambientRight: ambientRight,
                         frameCount: frameCount, span: lo..<hi, workspace: ws,
                         isCancelled: { failed.isCancelled || cancelled() }) { m, onset, w in
-                        let scale = ssScale.isEmpty ? 1 : ssScale[min(ssScale.count - 1, max(0, m))]
+                        let scale = 1.0
                         for k in 1..<bins - 1 {
                             let xSpecL = w.inLr[k], xSpecLI = w.inLi[k], xSpecR = w.inRr[k], xSpecRI = w.inRi[k]
-                            let (mix, locality) = PosteriorPrimaryAmbientProcessor.localMixture(long: w.longCov[k], short: w.shortCov[k])
+                            let (mix, locality) = Self.localMixture(long: w.longCov[k], short: w.shortCov[k])
                             let shape = shapes[k]
                             let filter = PrimaryAmbientCovarianceFilter(mixture: mix, ambient: shape, imagePreservation: preserve)
                             let freq = Double(k)*rate/Double(core.fftSize)
@@ -197,31 +201,4 @@ public final class PriorGuidedAPESProcessor {
         }
     }
 
-    private func buildStateSpaceScale(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
-                                      frameCount: Int, cancelled: () -> Bool) -> [Double] {
-        guard let core = SpatialSTFTCore(sampleRate: rate) else { return [] }
-        let model = SpatialStateSpaceModel()
-        let ws = core.makeWorkspace()
-        var obs = [SpatialStateSpaceModel.Observation]()
-        let complete = core.observe(left: left, right: right, frameCount: frameCount,
-                                    workspace: ws, isCancelled: cancelled) { _, onset, w in
-            var lSum = 0.0, rSum = 0.0, cr = 0.0, ci = 0.0
-            for k in 1..<(core.fftSize/4) {
-                lSum += w.shortCov[k].ll; rSum += w.shortCov[k].rr
-                cr += w.shortCov[k].crossReal; ci += w.shortCov[k].crossImag
-            }
-            let tr = lSum + rSum
-            let rho = tr > 1e-15 ? min(1, hypot(cr, ci)/sqrt(max(1e-20, lSum*rSum))) : 0
-            obs.append(SpatialStateSpaceModel.Observation(
-                balance: tr > 1e-15 ? (lSum - rSum)/tr : 0, coherence: rho,
-                ambientShare: min(1, max(0, (1 - rho)/0.85)), onset: onset))
-            return true
-        }
-        guard complete, !cancelled() else { return [] }
-        guard !obs.isEmpty else { return [] }
-        let smooth = model.offlineSmooth(observations: obs).estimates
-        // Map coherence to a blend factor near 1 when smoothed coherence matches mean.
-        let meanCoh = smooth.map(\.coherence).reduce(0, +)/Double(max(1, smooth.count))
-        return smooth.map { e in min(1.15, max(0.85, 1 + 0.5*(e.coherence - meanCoh))) }
-    }
 }

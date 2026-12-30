@@ -22,17 +22,16 @@ public final class SpatialRenderer {
     private var latePlayer: AVAudioPlayerNode?
     private var latePoints = [AVAudioPlayerNode]()
     private var rays: [(player: AVAudioPlayerNode, mixer: AVAudioMixerNode?, side: Int, path: ImageSourceRoom.Reflection)] = []
-    var phaseActive: Bool { phase != nil }
-    private var phase: PhaseTransport?
+    private var stereoBedMode = false
     private var limiter: AVAudioUnitEffect?
     private var transportWantsPlay = false
     private var extraNodes: [AVAudioPlayerNode] = []
-    private var route: AmbientRoute = .bed
+    private var route: AmbientRoute = .quad
     private var lastPreset: SpatialReverbPreset?
     public var onNote: ((String) -> Void)?
     private var connectedLayout: SpatialLayout?
     private(set) var hasIndependentCenter = false
-    var hasFiveDirections: Bool { inner.count == 2 }
+    var hasFiveDirections: Bool { false }
     private var inner: [AVAudioPlayerNode] = []
     private var frontCount: Int { hasIndependentCenter ? 3 + inner.count : 2 }
     /// Internal read-only node counts for offline basis diagnostics (same
@@ -110,8 +109,9 @@ public final class SpatialRenderer {
         engine.connect(from,to:to,format:format)
     }
 
-    public func connect(layout: SpatialLayout, outputFormat: AVAudioFormat) throws {
+    public func connect(layout: SpatialLayout, outputFormat: AVAudioFormat, stereoBed: Bool = false) throws {
         disconnect()
+        stereoBedMode = stereoBed
         connectedLayout = layout
         defer { if !isConnected { disconnect() } }
         if layout == .crossfeed {
@@ -133,7 +133,7 @@ public final class SpatialRenderer {
             environment = node
         }
         guard let environment else { throw AudioPipelineError.invalidSource }
-        if currentSettings.outputLimiter && !currentSettings.usesPhase {
+        if currentSettings.outputLimiter {
             guard AppleCapabilities.limiter else {
                 throw AudioPipelineError.conversionFailed("找不到 Apple Peak Limiter，请在空间设置中关闭限幅。")
             }
@@ -152,9 +152,9 @@ public final class SpatialRenderer {
         }
 
         let s = currentSettings
-        hasIndependentCenter = layout == .adaptive && (s.usesIndependentCenter || s.usesFiveDirections)
-        route = layout == .adaptive ? s.effectiveAmbient : .bed
-        let algorithm: AVAudio3DMixingRenderingAlgorithm = s.effectiveBackend == .automatic ? .auto : .HRTFHQ
+        hasIndependentCenter = layout == .adaptive && s.usesIndependentCenter && !stereoBed
+        route = layout == .adaptive ? s.effectiveAmbient : .points
+        let algorithm: AVAudio3DMixingRenderingAlgorithm = .HRTFHQ
         environment.renderingAlgorithm = algorithm
         guard let mono = monoFormat(for:outputFormat.sampleRate) else { throw AudioPipelineError.invalidSource }
         func point(_ player: AVAudioPlayerNode) throws {
@@ -173,14 +173,17 @@ public final class SpatialRenderer {
         if layout.hasPointSources {
             if layout == .msThree || hasIndependentCenter { try point(centerPlayer) }
             try point(leftPlayer); try point(rightPlayer)
-            if layout == .adaptive && s.usesFiveDirections { inner = [try extra(),try extra()] }
         }
-        if layout == .ambienceBed || layout == .adaptive {
-            if route == .points || route == .diffuse || route == .multiband {
+        if stereoBed {
+            try link(bedPlayer, environment, outputFormat)
+            bedPlayer.sourceMode = .ambienceBed
+            bedPlayer.renderingAlgorithm = algorithm
+        } else if layout == .adaptive {
+            if route == .points || route == .diffuse {
                 ambientNodes = try (0..<(route == .points ? 2 : 4)).map { _ in try extra() }
             } else {
                 let format = route == .quad ? SpatialScene.quadFormat(outputFormat.sampleRate) : outputFormat
-                try link(bedPlayer,environment,format)
+                try link(bedPlayer, environment, format)
                 bedPlayer.sourceMode = .ambienceBed
                 bedPlayer.renderingAlgorithm = algorithm
             }
@@ -197,27 +200,23 @@ public final class SpatialRenderer {
             node.renderingAlgorithm = algorithm
             node.reverbBlend = 0
         }
-        if s.usesRays {
+        if s.usesCalibratedRoom {
             for side in 0..<frontCount {
-                for path in SpatialScene.reflections(s,side:side) {
-                    if s.usesCalibratedRoom {
-                        let player = AVAudioPlayerNode()
-                        engine.attach(player)
-                        extraNodes.append(player)
-                        let eq = DirectionalRoom.makeEQ(path,rate:outputFormat.sampleRate)
-                        let mix = AVAudioMixerNode()
-                        engine.attach(eq); engine.attach(mix)
-                        filters.append(eq); filters.append(mix)
-                        try link(player,eq,mono)
-                        try link(eq,mix,mono)
-                        try link(mix,environment,mono)
-                        mix.sourceMode = .pointSource
-                        mix.renderingAlgorithm = algorithm
-                        mix.reverbBlend = 0
-                        rays.append((player,mix,side,path))
-                    } else {
-                        rays.append((try extra(),nil,side,path))
-                    }
+                for path in SpatialScene.reflections(s, side: side) {
+                    let player = AVAudioPlayerNode()
+                    engine.attach(player)
+                    extraNodes.append(player)
+                    let eq = DirectionalRoom.makeEQ(path, rate: outputFormat.sampleRate)
+                    let mix = AVAudioMixerNode()
+                    engine.attach(eq); engine.attach(mix)
+                    filters.append(eq); filters.append(mix)
+                    try link(player, eq, mono)
+                    try link(eq, mix, mono)
+                    try link(mix, environment, mono)
+                    mix.sourceMode = .pointSource
+                    mix.renderingAlgorithm = algorithm
+                    mix.reverbBlend = 0
+                    rays.append((player, mix, side, path))
                 }
             }
         }
@@ -229,7 +228,6 @@ public final class SpatialRenderer {
     /// 断开所有空间节点的输出连接（不影响其它节点）。
     public func disconnect() {
         endCameraInterpolation()
-        phase?.stop(); phase = nil
         transportWantsPlay = false
         for node in extraNodes {
             node.stop()
@@ -261,6 +259,7 @@ public final class SpatialRenderer {
         connectedLayout = nil
         activeClockNode = nil
         isConnected = false
+        stereoBedMode = false
     }
 
     private func monoFormat(for rate: Double) -> AVAudioFormat? {
@@ -276,9 +275,8 @@ public final class SpatialRenderer {
         }
         currentSettings = settings
         if #available(macOS 15, *) {
-            environment?.isListenerHeadTrackingEnabled = settings.nativeTracking && phase == nil
+            environment?.isListenerHeadTrackingEnabled = settings.nativeTracking
         }
-        phase?.apply(settings)
         if !settings.next.translation || !settings.trackingEnabled || settings.manualYawEnabled || settings.trackerSource != .visionCamera {
             setTranslation(.zero)
         }
@@ -334,9 +332,7 @@ public final class SpatialRenderer {
     }
 
     private func applyReverb(_ s: SpatialSettings) {
-        // AV fallback for PHASE uses a single Apple preset. Never combine
-        // the precomputed Jacket room with an additional wet path.
-        let enabled = s.usesLateRoomStage && !s.usesCalibratedRoom && (s.effectiveRoomEngine != .jacket || s.usesPhase)
+        let enabled = s.usesLateRoomStage && !s.usesCalibratedRoom
         guard let reverb = environment?.reverbParameters else { return }
         if enabled && lastPreset != s.erPreset {
             reverb.loadFactoryReverbPreset(s.erPreset.nativePreset)
@@ -349,7 +345,7 @@ public final class SpatialRenderer {
         for node in inner { node.reverbBlend = send }
         leftPlayer.reverbBlend = send
         rightPlayer.reverbBlend = send
-        bedPlayer.reverbBlend = connectedLayout == .ambienceBed ? send : 0
+        bedPlayer.reverbBlend = 0
     }
 
     /// Actual graph topology, not the requested preference. Apple does not
@@ -357,7 +353,6 @@ public final class SpatialRenderer {
     var graphEvidence: String {
         guard isConnected, let layout = connectedLayout else { return "未连接" }
         if layout == .crossfeed { return "双声道 Crossfeed · 无 HRTF" }
-        if phaseActive { return "PHASE · 系统默认输出 · 独立时钟" }
         let renderer = environment?.renderingAlgorithm == .auto ? "Apple Auto" : "HRTF HQ"
         let fronts = layout == .msThree ? 3 : layout.hasPointSources ? frontCount : 0
         let reverb = environment?.reverbParameters.enable == true ? "Apple Reverb 开启" : "Apple Reverb 关闭"
@@ -384,8 +379,6 @@ public final class SpatialRenderer {
         mirrorAttenuationDb = -20 * log10(1 + extra)
         let gain = volume * headroomGain / Float(1 + extra)
         environment?.outputVolume = gain
-        phase?.setGain(gain)
-        phase?.audition(adaptiveAudition)
         let adaptive = connectedLayout == .adaptive
         let foreground: Float = adaptive ? frontMix : 1
         latePlayer?.volume = foreground
@@ -401,8 +394,7 @@ public final class SpatialRenderer {
         }
         for node in ambientNodes { node.volume = adaptive ? rearMix : 1 }
         centerPlayer.volume = hasIndependentCenter ? foreground : 1
-        bedPlayer.volume = connectedLayout == .crossfeed ? volume * headroomGain
-            : (adaptive ? rearMix : 1)
+        bedPlayer.volume = stereoBedMode ? 1 : (connectedLayout == .crossfeed ? volume * headroomGain : (adaptive ? rearMix : 1))
     }
 
     public func setAdaptiveAudition(_ selection: PrimaryAmbientAudition) {
@@ -410,7 +402,7 @@ public final class SpatialRenderer {
         auditionFade?.cancel()
         let front: Float = selection == .ambient ? 0 : 1
         let rear: Float = selection == .primary ? 0 : 1
-        guard connectedLayout == .adaptive, phase == nil, isPlaying, !engine.isInManualRenderingMode else {
+        guard connectedLayout == .adaptive, isPlaying, !engine.isInManualRenderingMode else {
             frontMix = front; rearMix = rear
             applyOutputGain()
             return
@@ -450,11 +442,18 @@ public final class SpatialRenderer {
         let rate = stereoBuffer.format.sampleRate
         let startFrame = AVAudioFramePosition((max(0, offset) * rate).rounded())
 
-        switch layout {
-        case .ambienceBed, .crossfeed:
-            if layout == .crossfeed || SpatialPrepConfig(settings: currentSettings).roomEnabled {
-                guard channels?.stereoBuffer != nil else { throw AudioPipelineError.invalidSource }
+        if stereoBedMode {
+            guard let buffer = slice(channels?.stereoBuffer ?? stereoBuffer, from: startFrame) else { throw AudioPipelineError.invalidSource }
+            activeClockNode = bedPlayer
+            bedPlayer.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
+                completion()
             }
+            return
+        }
+
+        switch layout {
+        case .crossfeed:
+            guard channels?.stereoBuffer != nil else { throw AudioPipelineError.invalidSource }
             guard let buffer = slice(channels?.stereoBuffer ?? stereoBuffer, from: startFrame) else { throw AudioPipelineError.invalidSource }
             activeClockNode = bedPlayer
             bedPlayer.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
@@ -476,7 +475,7 @@ public final class SpatialRenderer {
                     player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
                 }
             }
-        case .directStereo, .speakerNatural, .stereoMonitor, .adaptive:
+        case .directStereo, .adaptive:
             guard let channels, channels.buffers.count == frontCount else { throw AudioPipelineError.invalidSource }
             let front = channels.buffers.compactMap { PCMWindow.view($0,start:Int(startFrame),end:through) }
             guard front.count == frontCount else { throw AudioPipelineError.invalidSource }
@@ -486,7 +485,10 @@ public final class SpatialRenderer {
                 rear = buffers.compactMap { PCMWindow.view($0,start:Int(startFrame),end:through) }
                 let nodes = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
                 guard rear.count == nodes.count else { throw AudioPipelineError.invalidSource }
-                for (node,b) in zip(nodes,rear) { node.scheduleBuffer(b) }
+                for (node, b) in zip(nodes, rear) {
+                    guard b.format.channelCount == node.outputFormat(forBus: 0).channelCount else { throw AudioPipelineError.invalidSource }
+                    node.scheduleBuffer(b)
+                }
             }
             try scheduleLatePoints(channels,start:Int(startFrame),end:through)
             if let latePlayer {
@@ -505,21 +507,6 @@ public final class SpatialRenderer {
                 let time = AVAudioTime(sampleTime:delay,atRate:rate)
                 ray.player.scheduleBuffer(front[ray.side],at:time,options:[])
             }
-            if currentSettings.usesPhase && !engine.isInManualRenderingMode {
-                do {
-                    phase = try PhaseTransport(buffers:front+rear,settings:currentSettings,completion:completion) { [weak self] in
-                        guard let self else { return }
-                        self.phase = nil
-                        self.apply(self.currentSettings)
-                        self.onNote?("PHASE 启动失败，回退至 HRTF HQ")
-                        if self.transportWantsPlay { self.play() }
-                    }
-                    apply(currentSettings)
-                    onNote?("PHASE · 系统默认输出 · 时间为估算值")
-                } catch {
-                    onNote?("PHASE 初始化失败，回退至 HRTF HQ（\(error.localizedDescription)）")
-                }
-            }
         }
     }
 
@@ -537,7 +524,7 @@ public final class SpatialRenderer {
     /// carry their propagation delays, so subsequent slices use contiguous time.
     func appendAdaptive(_ channels: SpatialChannels, frames: Range<Int>,
                         completion: @escaping () -> Void) throws {
-        guard connectedLayout == .adaptive, phase == nil, !frames.isEmpty else {
+        guard connectedLayout == .adaptive, !frames.isEmpty else {
             throw AudioPipelineError.invalidSource
         }
         let nodes = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
@@ -565,7 +552,7 @@ public final class SpatialRenderer {
     /// Append one complete, immutable live block. All sources receive the
     /// same frame count; the front clock signals actual playback completion.
     func appendLive(_ channels: SpatialChannels, completion: @escaping () -> Void) throws {
-        guard let layout = connectedLayout, channels.layout == layout, phase == nil, activeClockNode != nil else {
+        guard let layout = connectedLayout, channels.layout == layout, activeClockNode != nil else {
             throw AudioPipelineError.invalidSource
         }
         if layout == .adaptive {
@@ -573,7 +560,7 @@ public final class SpatialRenderer {
             try appendAdaptive(channels, frames: 0..<Int(frames), completion: completion)
             return
         }
-        if layout == .crossfeed || layout == .ambienceBed {
+        if layout == .crossfeed {
             guard let b=channels.stereoBuffer,b.frameLength>0 else { throw AudioPipelineError.invalidSource }
             bedPlayer.scheduleBuffer(b,at:nil,options:[],completionCallbackType:.dataPlayedBack) { _ in completion() }
             return
@@ -595,7 +582,6 @@ public final class SpatialRenderer {
 
     public func play() {
         transportWantsPlay = true
-        if let phase { phase.play(); return }
         let players = activePlayers.filter { !$0.isPlaying }
         guard !players.isEmpty else { return }
         if !engine.isInManualRenderingMode, players.count > 1 {
@@ -609,7 +595,6 @@ public final class SpatialRenderer {
 
     public func pause() {
         transportWantsPlay = false
-        if let phase { phase.pause(); return }
         for player in activePlayers { player.pause() }
     }
 
@@ -622,35 +607,34 @@ public final class SpatialRenderer {
         auditionFade = nil
         frontMix = adaptiveAudition == .ambient ? 0 : 1
         rearMix = adaptiveAudition == .primary ? 0 : 1
-        if connectedLayout == .adaptive && phase == nil { applyOutputGain() }
+        if connectedLayout == .adaptive { applyOutputGain() }
         activeClockNode = nil
         transportWantsPlay = false
-        phase?.stop(); phase = nil
         for node in extraNodes { node.stop() }
         for player in [centerPlayer, leftPlayer, rightPlayer, bedPlayer] { player.stop() }
     }
 
     private var activePlayers: [AVAudioPlayerNode] {
+        if stereoBedMode { return [bedPlayer] }
         switch connectedLayout {
         case .msThree: return [centerPlayer, leftPlayer, rightPlayer]
-        case .directStereo, .speakerNatural, .stereoMonitor: return [leftPlayer, rightPlayer] + extraNodes
+        case .directStereo: return [leftPlayer, rightPlayer] + extraNodes
         case .adaptive:
             let front = hasIndependentCenter ? [leftPlayer,rightPlayer,centerPlayer] : [leftPlayer,rightPlayer]
             let rear = ambientNodes.isEmpty ? [bedPlayer] : ambientNodes
             let direct = front + inner
             return direct + rear + rays.map { $0.player } + (latePlayer.map { [$0] } ?? []) + latePoints
-        case .ambienceBed, .crossfeed: return [bedPlayer]
+        case .crossfeed: return [bedPlayer]
         case nil: return []
         }
     }
 
-    public var isPlaying: Bool { phase?.isPlaying ?? activePlayers.contains { $0.isPlaying } }
+    public var isPlaying: Bool { activePlayers.contains { $0.isPlaying } }
 
     /// 当前时钟节点（用于读取播放进度）。
     public var clockNode: AVAudioPlayerNode? { activeClockNode }
 
     public func currentElapsedSeconds() -> Double? {
-        if let phase { return phase.elapsed }
         guard let node = activeClockNode,
               let nodeTime = node.lastRenderTime,
               let playerTime = node.playerTime(forNodeTime: nodeTime),
@@ -684,7 +668,7 @@ public final class SpatialRenderer {
         if let timing, s.next.predictionMS>0, s.trackingEnabled, !s.manualYawEnabled {
             if now>=nextLatencyRead {
                 nextLatencyRead=now+0.5
-                outputLag = phase == nil && engine.isRunning ? (environment?.outputPresentationLatency ?? 0) : 0
+                outputLag = engine.isRunning ? (environment?.outputPresentationLatency ?? 0) : 0
                 if !outputLag.isFinite || outputLag<0 || outputLag>1 { outputLag=0 }
             }
             estimate=prediction.predict(filtered:yaw,timing:timing,now:now,outputDelay:outputLag,limitMS:s.next.predictionMS)
@@ -767,7 +751,6 @@ public final class SpatialRenderer {
         let updated = p + (position-p)*factor
         if updated != p { environment.listenerPosition = AVAudio3DPoint(x:updated.x,y:updated.y,z:updated.z) }
         environment.listenerAngularOrientation = listenerOrientation
-        phase?.pose(listenerOrientation,environment.listenerPosition)
     }
 
     /// Retain nearly stationary jitter suppression but reduce cascaded lag
@@ -798,7 +781,6 @@ public final class SpatialRenderer {
     public func setTranslation(_ vector: SIMD3<Float>) {
         let position = AVAudio3DPoint(x:vector.x,y:vector.y,z:vector.z)
         environment?.listenerPosition = position
-        phase?.pose(listenerOrientation,position)
     }
 
     /// Reapply the current head pose after graph/song/seek scheduling. Only
@@ -812,7 +794,6 @@ public final class SpatialRenderer {
         }
         environment?.listenerAngularOrientation=listenerOrientation
         let position=environment?.listenerPosition ?? AVAudio3DPoint(x:0,y:0,z:0)
-        phase?.pose(listenerOrientation,position)
     }
 
     public func resetListener() {

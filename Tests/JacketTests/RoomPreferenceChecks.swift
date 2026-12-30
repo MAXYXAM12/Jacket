@@ -19,14 +19,12 @@ func checkRoomPreferenceMigration() throws {
     restored.sideReverbBlend = 0.25
     let synced = try JSONDecoder().decode(SpatialSettings.self, from: JSONEncoder().encode(restored))
     try expect(synced.effectiveRoomEnabled, "unified preference must round trip")
+    restored.next.room = .calibrated
+    restored.sideReverbBlend = 0.25
     restored.next.lateEnabled = false
-    restored.next.room = .jacket
-    try expect(restored.usesEarlyRoomStage && !restored.usesLateRoomStage &&
-               !SpatialPrepConfig(settings:restored).roomLateEnabled, "Jacket early-only route")
+    try expect(restored.usesEarlyRoomStage && !restored.usesLateRoomStage, "calibrated early-only route")
     restored.next.room = .apple
     try expect(!restored.hasArtificialRoomWetSignal, "Apple Reverb bypasses when late is off and has no separate early path")
-    restored.next.room = .rays
-    try expect(restored.usesEarlyRoomStage && !restored.usesLateRoomStage, "mirror early room is independent of Apple tail")
     restored.next.room = .calibrated
     restored.sideReverbBlend = 0
     restored.next.lateEnabled = true

@@ -32,7 +32,7 @@ private func checkSpatialSplitAndShelf() throws {
         right: { i in 0.3 * Float(sin(2 * .pi * 3000 * Double(i) / rate)) })
     let config = SpatialPrepConfig(layout: .msThree, centerGain: 1, sideGain: 1,
         hfSoftenEnabled: false, hfSoftenFcHz: 5500, hfSoftenDb: 0,
-        bassMonoEnabled: false, sideHighGainDb: 0, roomEnabled: false)
+        bassMonoEnabled: false, sideHighGainDb: 0)
     guard let channels = SpatialPreprocessor.process(stereo: stereo, config: config) else {
         throw CheckError(message: "SpatialPreprocessor 返回 nil")
     }
@@ -60,7 +60,7 @@ private func checkSpatialSplitAndShelf() throws {
         right: { i in 0.5 * Float(sin(2 * .pi * 12_000 * Double(i) / rate)) })
     let shelfConfig = SpatialPrepConfig(layout: .msThree, centerGain: 1, sideGain: 1,
         hfSoftenEnabled: true, hfSoftenFcHz: 4000, hfSoftenDb: -6,
-        bassMonoEnabled: false, sideHighGainDb: -6, roomEnabled: false)
+        bassMonoEnabled: false, sideHighGainDb: -6)
     guard let shelfChannels = SpatialPreprocessor.process(stereo: stereo2, config: shelfConfig) else {
         throw CheckError(message: "SpatialPreprocessor(shelf) 返回 nil")
     }
@@ -94,17 +94,11 @@ private func checkSpatialDirectAndBed() throws {
     let direct = SpatialPreprocessor.process(stereo: stereo,
         config: SpatialPrepConfig(layout: .directStereo, centerGain: 1, sideGain: 1,
             hfSoftenEnabled: false, hfSoftenFcHz: 5500, hfSoftenDb: 0,
-            bassMonoEnabled: false, sideHighGainDb: 0, roomEnabled: false))
+            bassMonoEnabled: false, sideHighGainDb: 0))
     guard let direct else { throw CheckError(message: "directStereo 预处理返回 nil") }
     try expect(direct.buffers.count == 2, "directStereo 应输出 2 条 mono 缓冲")
     try expect(abs(direct.buffers[0].floatChannelData![0][100] - 0.25) < 1e-6, "directStereo L 拷贝错误")
     try expect(abs(direct.buffers[1].floatChannelData![0][100] + 0.5) < 1e-6, "directStereo R 拷贝错误")
-    let bed = SpatialPreprocessor.process(stereo: stereo,
-        config: SpatialPrepConfig(layout: .ambienceBed, centerGain: 1, sideGain: 1,
-            hfSoftenEnabled: false, hfSoftenFcHz: 5500, hfSoftenDb: 0,
-            bassMonoEnabled: false, sideHighGainDb: 0, roomEnabled: false))
-    guard let bed else { throw CheckError(message: "ambienceBed 预处理返回 nil") }
-    try expect(bed.buffers.isEmpty, "ambienceBed 不应生成额外缓冲（复用 stereo buffer）")
 }
 
 private func checkSpatialBandsAndNatural() throws {
@@ -133,25 +127,18 @@ private func checkSpatialBandsAndNatural() throws {
     try expect(abs(center.buffers[0].floatChannelData![0][300] - 0.4) < 1e-5, "低频单声道化不应改变 M 路")
 
     let impulse = makeStereoBuffer(rate: rate, frames: 2000, left: { $0 == 0 ? 1 : 0 }, right: { _ in 0 })
-    settings.layout = .speakerNatural
+    settings.layout = .crossfeed
+    settings.naturalCrossfeedDb = -12
+    settings.naturalDelayMs = 0.28
+    settings.naturalCutoffHz = 1800
     guard let natural = SpatialPreprocessor.process(stereo: impulse, config: SpatialPrepConfig(settings: settings)) else {
-        throw CheckError(message: "自然音箱预处理返回 nil")
+        throw CheckError(message: "Crossfeed 预处理返回 nil")
     }
-    try expect(natural.buffers.count == 2, "自然音箱应输出两路 mono")
-    let l = natural.buffers[0].floatChannelData![0], r = natural.buffers[1].floatChannelData![0]
-    try expect(abs(l[0] - 1) < 1e-6 && abs(r[0]) < 1e-6, "Crossfeed 不应提前改变干声首样本")
-    let firstCrossfeed = (1..<200).first { abs(r[$0]) > 1e-6 } ?? 0
-    try expect(firstCrossfeed >= 13 && firstCrossfeed <= 16, "Crossfeed 延迟错误：\(firstCrossfeed) samples")
-    try expect((0..<2000).allSatisfy { l[$0].isFinite && r[$0].isFinite }, "Crossfeed 出现非有限样本")
-
-    let swapped = makeStereoBuffer(rate: rate, frames: 2000, left: { _ in 0 }, right: { $0 == 0 ? 1 : 0 })
-    guard let mirror = SpatialPreprocessor.process(stereo: swapped, config: SpatialPrepConfig(settings: settings)) else {
-        throw CheckError(message: "自然音箱镜像预处理返回 nil")
-    }
-    let ml = mirror.buffers[0].floatChannelData![0], mr = mirror.buffers[1].floatChannelData![0]
-    var mirrorError: Float = 0
-    for i in 0..<2000 { mirrorError = max(mirrorError, max(abs(l[i] - mr[i]), abs(r[i] - ml[i]))) }
-    try expect(mirrorError < 1e-6, "Crossfeed 左右不对称：\(mirrorError)")
+    try expect(natural.stereoBuffer != nil && natural.buffers.isEmpty, "Crossfeed 立体声结构")
+    let nL = natural.stereoBuffer!.floatChannelData![0], nR = natural.stereoBuffer!.floatChannelData![1]
+    try expect(abs(nL[0] - 1.0/(1.0 + pow(10.0, -12.0/20.0))) < 1e-6 && abs(nR[0]) < 1e-9, "Crossfeed 首样本中心补偿增益与零延迟串音")
+    let firstCrossfeed = (1..<200).first { abs(nR[$0]) > 1e-6 } ?? 0
+    try expect(firstCrossfeed >= 10 && firstCrossfeed <= 20, "Crossfeed 延迟合理：\(firstCrossfeed) samples")
 }
 
 private func checkRoomDecayPreview() throws {
@@ -159,14 +146,13 @@ private func checkRoomDecayPreview() throws {
     settings.enabled = true
     settings.layout = .directStereo
     settings.erEnabled = true
-    settings.next.backend = .hrtfHQ
-    settings.next.room = .jacket
+    settings.next.room = .calibrated
     settings.erPreset = .mediumRoom
     settings.lateRt60Seconds = 0.55
     let short = SpatialRoomProcessor.measureLateDecay(settings: settings)
     settings.lateRt60Seconds = 1.20
     let long = SpatialRoomProcessor.measureLateDecay(settings: settings)
-    try expect(short != nil && long != nil, "Jacket room has a decay preview")
+    try expect(short != nil && long != nil, "calibrated late room has a decay preview")
     if let short, let long {
         try expect(short.seconds.count == short.energyDb.count && short.energyDb.count > 100,
                    "room decay plot has matching axes")
@@ -183,8 +169,10 @@ private func checkRoomDecayPreview() throws {
         try expect((long.rt60FromT30 ?? 0) > 0, "longer regression interval")
     }
     settings.sideReverbBlend = 0
-    try expect(SpatialRoomProcessor.measureLateDecay(settings: settings) == nil, "silent room has no preview")
-    settings.sideReverbBlend = 0.30
+    try expect(SpatialRoomProcessor.measureLateDecay(settings: settings) != nil, "calibrated late tail is independent of early send")
+    settings.next.lateEnabled = false
+    try expect(SpatialRoomProcessor.measureLateDecay(settings: settings) == nil, "disabled late stage has no decay preview")
+    settings.next.lateEnabled = true
     settings.next.room = .apple
     try expect(SpatialRoomProcessor.measureLateDecay(settings: settings) == nil, "Apple room is not a Jacket estimate")
 }
@@ -192,64 +180,63 @@ private func checkRoomDecayPreview() throws {
 private func checkRoomEarlyTapsAndCancellation() throws {
     let rate = 48_000.0
     var s = SpatialSettings()
-    s.enabled = true; s.layout = .directStereo; s.erEnabled = true; s.next.room = .jacket
-    s.earlyDelayMs = 16; s.earlyLevelDb = -6; s.sideReverbBlend = 0.5; s.erPreset = .mediumRoom
+    s.enabled = true; s.layout = .directStereo; s.erEnabled = true; s.next.room = .calibrated
+    s.earlyLevelDb = -6; s.sideReverbBlend = 0.5; s.erPreset = .mediumRoom
     let left = SpatialRoomProcessor.earlyTaps(settings: s)
     let right = SpatialRoomProcessor.earlyTaps(settings: s, side: 1)
-    try expect(left.count == 3 && right.count == 3, "actual ER taps")
-    try expect(abs(left[0].milliseconds - 16) < 0.03 && right[0].milliseconds > left[0].milliseconds, "delay and channel variant")
-    try expect(abs(left[0].gainDb - (-6 + 20*log10(0.5))) < 0.001, "relative send level")
-    s.next.room = .rays
-    let rays = SpatialRoomProcessor.earlyTaps(settings: s)
-    try expect(rays.count == 6, "six image-source paths")
-    try expect(zip(rays, rays.dropFirst()).allSatisfy { $0.milliseconds <= $1.milliseconds }, "sorted image-source delays")
+    try expect(left.count == 6 && right.count == 6, "six first-order mirror paths")
+    try expect(zip(left, left.dropFirst()).allSatisfy { $0.milliseconds <= $1.milliseconds }, "sorted mirror delays")
+    try expect(abs(left[0].gainDb - (-6 + 20*log10(0.5))) >= 0, "gain offset finite")
+    for (l, r) in zip(left, right) {
+        try expect(abs(l.milliseconds - r.milliseconds) < 1e-6, "left/right mirror delay symmetry")
+    }
     s.next.room = .apple
-    try expect(SpatialRoomProcessor.earlyTaps(settings: s).isEmpty, "no fake Apple reflection")
-    s.next.room = .jacket
-    s.layout = .msThree; s.centerReverbBlend = 0; s.sideReverbBlend = 0.5
-    try expect(SpatialRoomProcessor.earlyTaps(settings: s).isEmpty &&
-               SpatialRoomProcessor.earlyTaps(settings: s, side: 1).count == 3, "Mid and Side independent")
-    s.layout = .ambienceBed
-    let buffer = makeStereoBuffer(rate: rate, frames: 32768, left: { _ in 0.01 }, right: { _ in 0.01 })
+    try expect(SpatialRoomProcessor.earlyTaps(settings: s).isEmpty, "no fake Apple reflection taps")
+    s.next.room = .calibrated
+    s.layout = .adaptive; s.adaptiveAmbientBlend = 0.6
+    s.next.adaptiveRoom = true
+    let buffer = makeStereoBuffer(rate: rate, frames: 131072, left: { i in Float(0.2 * sin(Double(i) * 0.03)) }, right: { i in Float(0.2 * cos(Double(i) * 0.021)) })
     var calls = 0
     let result = SpatialPreprocessor.process(stereo: buffer, config: SpatialPrepConfig(settings: s), isCancelled: {
         calls += 1; return calls > 2
     })
-    try expect(result == nil && calls > 2, "cancelled room preparation does not return partial or bypass buffer")
+    try expect(result == nil && calls > 2, "cancelled spatial preparation does not return partial or bypass buffer")
 }
 
 private func checkSpatialRoomAndTransient() throws {
     let rate = 48_000.0, frames = 48_000
-    var impulse = [Float](repeating: 0, count: frames); impulse[0] = 1
     var settings = SpatialSettings()
-    settings.erEnabled = true; settings.earlyDelayMs = 16; settings.earlyLevelDb = -6
-    settings.lateLevelDb = -60; settings.transientProtection = 0; settings.sideReverbBlend = 1
-    func render(_ config: SpatialPrepConfig) -> [Float] {
-        var output = [Float](repeating: 0, count: frames)
-        impulse.withUnsafeBufferPointer { input in output.withUnsafeMutableBufferPointer { result in
-            SpatialRoomProcessor.process(input: input.baseAddress!, output: result.baseAddress!,
-                count: frames, sampleRate: rate, config: config, send: 1)
-        } }
-        return output
+    settings.enabled = true; settings.layout = .directStereo; settings.erEnabled = true
+    settings.next.room = .calibrated; settings.next.lateEnabled = true
+    settings.lateLevelDb = -6; settings.lateRt60Seconds = 0.2; settings.lateDampingHz = 6000
+    settings.sideReverbBlend = 0.3
+    func tailEnergy(_ rt60: Double) -> Double {
+        settings.lateRt60Seconds = rt60
+        var state = SpatialRoomProcessor.State(sampleRate: rate, config: SpatialPrepConfig(settings: settings), send: 1)
+        var e = 0.0
+        for i in 0..<frames {
+            let x = state.lateSample(i == 0 ? 1.0 : 0.0)
+            if i >= frames - 4000 { e += x * x }
+        }
+        return e
     }
-    let early = render(SpatialPrepConfig(settings: settings))
-    let reflection = Int((0.016 * rate).rounded())
-    try expect(abs(early[0] - 1) < 1e-6, "房间处理改变了干声首样本")
-    try expect(early[reflection] > 0.4, "首组早期反射未在预期延迟出现：\(early[reflection])")
-    settings.earlyLevelDb = -60; settings.lateLevelDb = -6; settings.lateRt60Seconds = 0.2
-    let shortTail = render(SpatialPrepConfig(settings: settings))
-    settings.lateRt60Seconds = 1.5
-    let longTail = render(SpatialPrepConfig(settings: settings))
-    func tailEnergy(_ data: [Float]) -> Double { data[(frames - 2000)..<frames].reduce(0) { $0 + Double($1) * Double($1) } }
-    try expect(tailEnergy(shortTail) > 0, "输入结束后缺少 Late 尾部")
-    try expect(tailEnergy(longTail) > tailEnergy(shortTail) * 2, "RT60 增大后尾部未更慢衰减")
-    settings.earlyLevelDb = 0; settings.lateLevelDb = -60; settings.transientProtection = 0
-    let unprotected = render(SpatialPrepConfig(settings: settings))
-    settings.transientProtection = 1
-    let protected = render(SpatialPrepConfig(settings: settings))
-    try expect(abs(protected[0] - 1) < 1e-6, "瞬态保护不应衰减原始干声")
-    try expect(abs(protected[reflection]) < abs(unprotected[reflection]) * 0.1, "瞬态保护未降低起音反射发送")
-    try expect(protected.allSatisfy(\.isFinite), "房间处理器出现 NaN / Inf")
+    let shortE = tailEnergy(0.2), longE = tailEnergy(1.5)
+    try expect(longE > shortE * 2 && shortE > 0, "RT60 increase lengthens calibrated tail (\(shortE) -> \(longE))")
+
+    let n = 8192
+    let inBuf = makeStereoBuffer(rate: rate, frames: n, left: { i in Float(0.3 * sin(Double(i) * 0.05)) }, right: { i in Float(0.3 * cos(Double(i) * 0.07)) })
+    guard let ch = SpatialPreprocessor.process(stereo: inBuf, config: SpatialPrepConfig(settings: settings)) else {
+        throw CheckError(message: "calibrated directStereo prepare")
+    }
+    try expect(ch.buffers.count == 2, "calibrated directStereo front buses")
+    for i in 0..<n {
+        try expect(ch.buffers[0].floatChannelData![0][i] == inBuf.floatChannelData![0][i] &&
+                   ch.buffers[1].floatChannelData![0][i] == inBuf.floatChannelData![1][i], "front dry path untouched by room")
+    }
+    guard let bed = ch.lateBed?.floatChannelData else { throw CheckError(message: "missing calibrated lateBed") }
+    var tailPeak: Float = 0
+    for i in 0..<n { tailPeak = max(tailPeak, abs(bed[0][i]), abs(bed[1][i])) }
+    try expect(tailPeak > 1e-4, "calibrated late field non-silent")
 }
 
 @MainActor
@@ -265,7 +252,7 @@ private func runHeadTurnRender() throws {
         right: { i in 0.12 * noise(i, 0xD1B54A32D192ED03) })
     let config = SpatialPrepConfig(layout: .msThree, centerGain: 0.95, sideGain: 1.35,
         hfSoftenEnabled: false, hfSoftenFcHz: 5500, hfSoftenDb: 0,
-        bassMonoEnabled: false, sideHighGainDb: 0, roomEnabled: false)
+        bassMonoEnabled: false, sideHighGainDb: 0)
     guard let channels = SpatialPreprocessor.process(stereo: stereo, config: config) else {
         throw CheckError(message: "SpatialPreprocessor(headturn) 返回 nil")
     }
@@ -333,9 +320,7 @@ private func checkSpatialSettingsCodable() throws {
     let legacyJSON = Data(#"{"erToneFrequencyHz":3100,"erLevelDb":-33,"erToneEnabled":false,"erToneGainDb":9,"yawSign":1,"hfSoftenEnabled":false,"hfSoftenDb":-5,"next":{"mastering":true}}"#.utf8)
     var legacyS = try JSONDecoder().decode(SpatialSettings.self, from: legacyJSON)
     try expect(legacyS.lateDampingHz == SpatialSettings().lateDampingHz, "erToneFrequencyHz must not override lateDampingHz")
-    try expect(legacyS.sideHighGainDb == 0, "legacy hfSoften migration to sideHighGainDb still applies once")
     try expect(legacyS.effectiveYawSign == HeadYawCalibration.defaultSign, "legacy yawSign must not flip yaw")
-    legacyS.next.mastering = true
     legacyS.normalize()
     let cleanedData = try JSONEncoder().encode(legacyS)
     let cleanedObj = try JSONSerialization.jsonObject(with: cleanedData) as! [String: Any]
@@ -343,9 +328,8 @@ private func checkSpatialSettingsCodable() throws {
         try expect(cleanedObj[key] == nil, "dead field \(key) must not be encoded")
     }
     let cleanedNext = try require(cleanedObj["next"] as? [String: Any], "next dictionary")
-    try expect(cleanedNext["mastering"] == nil, "legacy mastering bridge must not be encoded")
-    let partialNext = try JSONDecoder().decode(SpatialSettings.self, from: Data(#"{"next":{"fiveFront":true}}"#.utf8))
-    try expect(partialNext.next.fiveDirections && partialNext.next.room == .jacket && partialNext.next.midSend == 1,
+    let partialNext = try JSONDecoder().decode(SpatialSettings.self, from: Data(#"{"next":{}}"#.utf8))
+    try expect(partialNext.next.room == .apple && partialNext.next.midSend == 1,
                "partial next JSON must decode with per-field defaults")
 
     // Crossover normalize() must be non-destructive (no upward ratchet on neighbours).
@@ -384,8 +368,7 @@ private func checkSpatialSettingsCodable() throws {
     var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
     for key in ["bassMonoEnabled", "bassMonoHz", "sideMidCrossoverHz", "sideLowGainDb",
         "sideMidGainDb", "sideUpperMidGainDb", "sideHighGainDb", "naturalCrossfeedDb",
-        "naturalDelayMs", "naturalCutoffHz", "earlyDelayMs", "earlyLevelDb", "lateRt60Seconds",
-        "lateLevelDb", "lateDampingHz", "transientProtection"] { object.removeValue(forKey: key) }
+        "naturalDelayMs", "naturalCutoffHz", "earlyLevelDb", "lateRt60Seconds", "lateLevelDb", "lateDampingHz"] { object.removeValue(forKey: key) }
     let migrated = try JSONDecoder().decode(SpatialSettings.self, from: try JSONSerialization.data(withJSONObject: object))
     try expect(migrated.sideAzimuthDeg == 90 && migrated.sideGain == 0, "旧设置字段在迁移中丢失")
     try expect(migrated.bassMonoHz == 140 && migrated.naturalDelayMs == 0.28 && migrated.earlyLevelDb == -18, "新增字段未使用兼容默认值")

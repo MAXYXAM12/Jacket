@@ -82,7 +82,6 @@ enum SpatialGoalQuickApply {
             s.next.midSend = 0.72
             s.next.sideSend = 0.9
             s.primaryImagePreservation = 0.5
-            s.stabilizeCenter = true
             s.roomEnabledAcrossLayouts = false
             s.normalize()
             return s
@@ -98,7 +97,6 @@ enum SpatialGoalQuickApply {
             s.next.midSend = 0.7
             s.next.sideSend = 0.75
             s.primaryImagePreservation = 0.78
-            s.stabilizeCenter = true
             s.roomEnabledAcrossLayouts = false
             s.outputLimiter = false
             s.normalize()
@@ -119,7 +117,7 @@ enum SpatialGoalQuickApply {
             s.next.diffusionAmount = 0.85
             s.primaryImagePreservation = 0.32
             s.roomEnabledAcrossLayouts = true
-            s.next.room = .jacket
+            s.next.room = .apple
             s.erPreset = .mediumRoom
             s.sideReverbBlend = 0.32
             s.centerReverbBlend = 0.12
@@ -414,7 +412,18 @@ struct SoundHomeView: View, Equatable {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(reports.enumerated()), id: \.element.stageID) { index, report in
                     Button {
-                        navigator.open("spatial", anchor: "stage:\(report.stageID.rawValue)", tier: .advanced)
+                        switch report.stageID {
+                        case .binauralRender, .headTracking:
+                            navigator.open("binaural", anchor: "stage:\(report.stageID.rawValue)", tier: .advanced)
+                        case .upsampling:
+                            navigator.open("src")
+                        case .staticLevel, .spatialOutput:
+                            navigator.open("output", anchor: "section:levels")
+                        case .decode:
+                            navigator.open("spatial", anchor: "param:layout", tier: .simple)
+                        default:
+                            navigator.open("spatial", anchor: "stage:\(report.stageID.rawValue)", tier: .advanced)
+                        }
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
                             VStack(spacing: 2) {
@@ -429,11 +438,6 @@ struct SoundHomeView: View, Equatable {
                                 }
                             }
                             .frame(width: 10)
-                            Text(report.code)
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 26, alignment: .leading)
-                                .padding(.top, 1)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 8) {
                                     Text(report.title)
@@ -465,7 +469,7 @@ struct SoundHomeView: View, Equatable {
                     }
                     .buttonStyle(.plain)
                     .handCursor()
-                    .help("在空间调校中打开 \(report.code) \(report.title)")
+                    .help("打开 \(report.title) 对应设置")
                 }
             }
             .padding(.top, 2)

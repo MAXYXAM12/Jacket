@@ -941,9 +941,9 @@ public struct SpatialReferenceKernelBank: Sendable {
     public var leftSourceHRIR: [Int: (earL: [Double], earR: [Double])]
     /// Right-front source impulse responses for sideAzimuthDeg = key (0...90).
     public var rightSourceHRIR: [Int: (earL: [Double], earR: [Double])]
-    /// Clean `.ambienceBed` stereo response from input L channel to ears.
+    /// Clean stereo ambience-bed channel response from input L channel to ears.
     public var bedFromL: (earL: [Double], earR: [Double])
-    /// Clean `.ambienceBed` stereo response from input R channel to ears.
+    /// Clean stereo ambience-bed channel response from input R channel to ears.
     public var bedFromR: (earL: [Double], earR: [Double])
     public var hrirCheckSnrDb: Double
     public var bedCheckSnrDb: Double
@@ -1000,9 +1000,9 @@ public final class SpatialCorpusRenderEngine {
     }
 
     private static func cleanBedSettings() -> SpatialSettings {
-        var s = SpatialCalibration.cleanSettings(layout: .ambienceBed, backend: .hrtfHQ)
+        var s = SpatialCalibration.cleanSettings(layout: .directStereo, backend: .hrtfHQ)
         s.next.backend = .hrtfHQ
-        s.next.ambient = .bed
+        s.next.ambient = .points
         s.sideGain = 1.0
         s.centerGain = 1.0
         s.sideLowGainDb = 0; s.sideMidGainDb = 0; s.sideHighGainDb = 0; s.sideUpperMidGainDb = 0
@@ -1067,10 +1067,10 @@ public final class SpatialCorpusRenderEngine {
         var sL = [Float](repeating: 0, count: bedFrames)
         let zL = [Float](repeating: 0, count: bedFrames)
         sL[irStart] = 1.0
-        let bedOutL = try SpatialCalibration.render(front: [], stereo: (sL, zL), settings: bedSettings, frames: bedFrames, rate: rate, yawDeg: 0)
+        let bedOutL = try SpatialCalibration.render(front: [], stereo: (sL, zL), settings: bedSettings, frames: bedFrames, rate: rate, yawDeg: 0, stereoBed: true)
         var sR = [Float](repeating: 0, count: bedFrames)
         sR[irStart] = 1.0
-        let bedOutR = try SpatialCalibration.render(front: [], stereo: (zL, sR), settings: bedSettings, frames: bedFrames, rate: rate, yawDeg: 0)
+        let bedOutR = try SpatialCalibration.render(front: [], stereo: (zL, sR), settings: bedSettings, frames: bedFrames, rate: rate, yawDeg: 0, stereoBed: true)
         let bedWin = 4096
         let bedFromL = (earL: Array(bedOutL.left[irStart..<(irStart + bedWin)]), earR: Array(bedOutL.right[irStart..<(irStart + bedWin)]))
         let bedFromR = (earL: Array(bedOutR.left[irStart..<(irStart + bedWin)]), earR: Array(bedOutR.right[irStart..<(irStart + bedWin)]))
@@ -1104,7 +1104,7 @@ public final class SpatialCorpusRenderEngine {
         // Self-check 2: bed MIMO convolution vs direct stereo bed render.
         var nL = [Double](repeating: 0, count: stimLen), nR = [Double](repeating: 0, count: stimLen)
         for i in 0..<stimLen { nL[i] = testRng.gaussian() * 0.15; nR[i] = testRng.gaussian() * 0.15 }
-        let directBed = try SpatialCalibration.render(front: [], stereo: (nL.map { Float($0) }, nR.map { Float($0) }), settings: bedSettings, frames: testFrames, rate: rate, yawDeg: 0)
+        let directBed = try SpatialCalibration.render(front: [], stereo: (nL.map { Float($0) }, nR.map { Float($0) }), settings: bedSettings, frames: testFrames, rate: rate, yawDeg: 0, stereoBed: true)
         let bRefL = Array(directBed.left[0..<span])
         let bRefR = Array(directBed.right[0..<span])
         var bConvL = SpatialCorpusDSP.convPrefix(nL, bedFromL.earL, length: span)
@@ -1135,7 +1135,7 @@ public final class SpatialCorpusRenderEngine {
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: false)!
         var s = settingsIn
         s.trackingEnabled = false
-        if s.usesPhase { s.next.backend = .hrtfHQ }
+        s.next.backend = .hrtfHQ
         s.normalize()
 
         var engine: AVAudioEngine? = AVAudioEngine()
@@ -1197,7 +1197,7 @@ public final class SpatialCorpusRenderEngine {
         var s = candidate.settings
         s.trackingEnabled = false
         s.manualYawEnabled = false
-        if s.usesPhase || s.next.backend == .phase { s.next.backend = .hrtfHQ }
+        s.next.backend = .hrtfHQ
         s.outputLimiter = candidate.outputLimiter
         s.normalize()
         let rate = self.rate
@@ -1215,7 +1215,7 @@ public final class SpatialCorpusRenderEngine {
         let t0 = ProcessInfo.processInfo.systemUptime
         let c0 = SpatialCorpusDSP.cpuTimeSeconds()
         let cfg = SpatialPrepConfig(settings: s)
-        guard let ch = SpatialPreprocessor.process(stereo: inBuf, config: cfg, music: MusicGuidance(), tailFrames: tailFrames) else {
+        guard let ch = SpatialPreprocessor.process(stereo: inBuf, config: cfg, tailFrames: tailFrames) else {
             throw NSError(domain: "SpatialCorpus", code: 31, userInfo: [NSLocalizedDescriptionKey: "SpatialPreprocessor nil for \(candidate.id)"])
         }
         let prepSec = ProcessInfo.processInfo.systemUptime - t0
@@ -1578,7 +1578,7 @@ public final class SpatialCorpusEvaluator {
         var s = candidate.settings
         s.trackingEnabled = false
         s.manualYawEnabled = false
-        if s.usesPhase || s.next.backend == .phase { s.next.backend = .hrtfHQ }
+        s.next.backend = .hrtfHQ
         s.normalize()
 
         var rec = SpatialSceneEvalRecord(
@@ -2233,7 +2233,7 @@ public enum SpatialCorpusSelfTest {
             sa.modelVersion = mv; sa.primaryAmbientAlgorithm = .covarianceModel
             sa.adaptiveAmbientBlend = 0.5; sa.next.midSend = 0.6; sa.next.sideSend = 0.8
             sa.next.ambient = .points; sa.roomEnabledAcrossLayouts = false; sa.erEnabled = false
-            sa.next.understand = false; sa.trackingEnabled = false
+            sa.trackingEnabled = false
             sa.normalize()
             var sb = sa
             sb.adaptiveAmbientBlend = 1.0; sb.next.midSend = 0.3; sb.next.sideSend = 0.4
@@ -2304,7 +2304,6 @@ public enum SpatialCorpusSelfTest {
         var sAPES = baseS(SpatialModelVersion.priorAPES)
         sAPES.normalize()
         var sLCR = baseS(SpatialModelVersion.legacy)
-        sLCR.next.refine = true; sLCR.next.refinement = .nmf
         sLCR.next.independentCenter = true; sLCR.next.centerAllocation = 0.5
         sLCR.normalize()
         try check(sLCR.usesIndependentCenter, "LCR self-test config must activate independent center after normalize")
@@ -2334,7 +2333,7 @@ public enum SpatialCorpusSelfTest {
             try check(r.nonfiniteSamples == 0, "nonfinite output in \(r.candidateID)")
             try check(r.binauralSiSdrDb.isFinite && r.specShapeErrDb.isFinite && r.iaccDelta.isFinite, "non-finite metric in \(r.candidateID)")
         }
-        log.append("PASS corpus full-chain render, LCR NMF 3-bus pipeline, shard-count determinism")
+        log.append("PASS corpus full-chain render, LCR pure-DSP 3-bus pipeline, shard-count determinism")
 
         // 5. Catalog structural assertions: intended flags active, no .error linter conflicts.
         let catalogKeys = SpatialStageCatalog.stageKeys()
@@ -2346,41 +2345,27 @@ public enum SpatialCorpusSelfTest {
                 let errs = SpatialPresetLinter.check(c.settings, peakProtection: c.peakProtection, ceilingDb: c.ceilingDb).filter { $0.severity == .error }
                 try check(errs.isEmpty, "catalog candidate \(c.id) has linter error: \(errs.map { $0.title })")
                 if c.id.hasPrefix("front.lcr") {
-                    try check(c.settings.usesIndependentCenter && c.settings.next.nmfEnabled, "\(c.id) LCR must be active with NMF")
-                }
-                if c.id.hasPrefix("front.five") {
-                    try check(c.settings.usesFiveDirections, "\(c.id) fiveDirections must be active")
+                    try check(c.settings.usesIndependentCenter, "\(c.id) LCR must be active")
                 }
                 if key.hasPrefix("ambientRoute") && c.id.hasPrefix("route.") {
-                    let rawPart = c.id.dropFirst("route.".count)
-                    if !rawPart.contains("multiband.") {
-                        let raw = String(rawPart)
-                        if let route = AmbientRoute(rawValue: raw) {
-                            try check(c.settings.effectiveAmbient == route, "\(c.id) effectiveAmbient \(c.settings.effectiveAmbient) != \(route)")
-                        }
+                    if c.id == "route.diffuse.parametric" {
+                        try check(c.settings.effectiveAmbient == .diffuse && c.settings.experiments.parametricScene, "\(c.id) parametric diffuse expected")
                     } else {
-                        try check(c.settings.effectiveAmbient == .multiband, "\(c.id) multiband route expected")
+                        let raw = String(c.id.dropFirst("route.".count))
+                        if let route = AmbientRoute(rawValue: raw) {
+                            try check(c.settings.effectiveAmbient == route, "\(c.id) effectiveAmbient mismatch")
+                        }
                     }
                 }
-                if c.id == "room.rays" { try check(c.settings.usesRays, "room.rays must activate usesRays") }
                 if c.id.hasPrefix("room.calibrated") || c.id.hasPrefix("cal.") {
                     try check(c.settings.effectiveRoomEngine == .calibrated && c.settings.usesCalibratedRoom, "\(c.id) calibrated room must be active")
                     let cfg = SpatialPrepConfig(settings: c.settings)
-                    if c.id == "cal.add.fdn" || c.id == "cal.full" {
+                    if c.id == "cal.fdn" || c.id == "room.calibrated.fdn" {
                         try check(cfg.fdnEnabled, "\(c.id) config.fdnEnabled must be true")
                     }
-                    if c.id == "cal.full.noFDN" || c.id == "room.calibrated" {
+                    if c.id == "cal.base" || c.id == "room.calibrated" {
                         try check(!cfg.fdnEnabled, "\(c.id) config.fdnEnabled must be false")
                     }
-                }
-                if key.hasPrefix("refine:") {
-                    let idSuffix = c.id.split(separator: ".").last.map(String.init) ?? ""
-                    let expected: RefinementMode
-                    if idSuffix == "off" { expected = .off }
-                    else if idSuffix.hasPrefix("nmfCont") || idSuffix == "nmf" { expected = .nmf }
-                    else if idSuffix.hasPrefix("combined") { expected = .combined }
-                    else { expected = .wpe }
-                    try check(c.settings.next.refinement == expected, "\(c.id) refinement \(c.settings.next.refinement) != \(expected)")
                 }
             }
         }
@@ -2391,13 +2376,13 @@ public enum SpatialCorpusSelfTest {
         // Resolve quad/diffuse ids robustly from route stage regardless of Chinese raw strings:
         smokeCands = []
         let pickDefs: [(String, (SpatialStageCandidate) -> Bool)] = [
-            ("layout", { $0.id == "layout.msThree" }), ("layout", { $0.id == "layout.ambienceBed" }),
-            ("layout", { $0.id == "layout.crossfeed" }), ("layout", { $0.id == "layout.speakerNatural" }),
+            ("layout", { $0.id == "layout.msThree" }), ("layout", { $0.id == "layout.directStereo" }),
+            ("layout", { $0.id == "layout.crossfeed" }),
             ("ambientRoute:v1", { $0.settings.next.ambient == .quad }), ("ambientRoute:v1", { $0.settings.next.ambient == .diffuse }),
-            ("frontStructure:v1", { $0.id == "front.five" }), ("frontStructure:apes", { $0.id == "front.lcr50" }),
-            ("roomEngine", { $0.id == "room.jacket" }), ("roomEngine", { $0.id == "room.apple" }),
-            ("roomEngine", { $0.id == "room.rays" }), ("roomEngine", { $0.id == "room.calibrated.full" }),
-            ("refine:v1", { $0.settings.next.refinement == .combined }), ("refine:p2", { $0.settings.next.refinement == .wpe })
+            ("frontStructure:v1", { $0.id == "front.lcr35" }), ("frontStructure:apes", { $0.id == "front.lcr50" }),
+            ("roomEngine", { $0.id == "room.off" }), ("roomEngine", { $0.id == "room.apple" }),
+            ("roomEngine", { $0.id == "room.calibrated.fdn" }),
+            ("paModel", { $0.id == "p2" }), ("paModel", { $0.id == "apes" })
         ]
         for (key, pred) in pickDefs {
             guard let found = SpatialStageCatalog.stageCandidates(for: key, presetDir: nil).first(where: pred) else {
@@ -2413,7 +2398,7 @@ public enum SpatialCorpusSelfTest {
             try check(r.nonfiniteSamples == 0 && r.binauralSiSdrDb.isFinite && r.specShapeErrDb.isFinite, "smoke nonfinite/nonfinite metrics \(r.candidateID)")
             print("SMOKE_OK \(r.candidateID) domain=\(r.outputDomain) biSiSdr=\(String(format: "%.2f", r.binauralSiSdrDb)) specErr=\(String(format: "%.2f", r.specShapeErrDb)) prep=\(String(format: "%.2f", r.prepSeconds))s")
         }
-        log.append("PASS all-topology end-to-end smoke render (\(smokeCands.count) mechanisms incl quad/five/LCR/calibrated-FDN/WPE)")
+        log.append("PASS all-topology end-to-end smoke render (\(smokeCands.count) mechanisms incl quad/LCR/calibrated-FDN/P2)")
         return log
     }
 

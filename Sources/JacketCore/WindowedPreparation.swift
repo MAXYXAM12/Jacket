@@ -19,37 +19,24 @@ final class WindowedPreparation {
     private final class Window {
         let start: Int
         var left: [Float], right: [Float]
-        var center = [Float]()
         var good = false
         init(start:Int, count:Int) {
             self.start = start
             left = Array(repeating:0,count:count)
             right = left
         }
-        var externalPrior: [StereoCovariance]?
         func analyze(_ data: UnsafePointer<UnsafeMutablePointer<Float>>, rate:Double,
                      config:SpatialPrepConfig, cancelled: () -> Bool) {
             guard !cancelled() else { return }
             let n = left.count
             let a = data[0]+start, b = data[1]+start
             var l = [Float](repeating:0,count:n), r = l
-            if config.primaryAmbientAlgorithm == .covarianceModel && config.modelVersion == SpatialModelVersion.posteriorWiener {
-                guard let model = PosteriorPrimaryAmbientProcessor(sampleRate:rate,
-                    transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
-                    ambientLearning:config.primaryAmbientLearning, imagePreservation:config.primaryImagePreservation,
-                    statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter,
-                    stateSpacePrior:config.stateSpacePrior,
-                    externalAmbientPrior:externalPrior, priorBlend:config.crossWindowPriorBlend) else { return }
-                guard model.process(left:a,right:b,primaryLeft:&l,primaryRight:&r,
-                    ambientLeft:&left,ambientRight:&right,frameCount:n,parallel:false,
-                    isCancelled:cancelled), !cancelled() else { return }
-            } else if config.primaryAmbientAlgorithm == .covarianceModel && config.modelVersion == SpatialModelVersion.priorAPES {
+            if config.primaryAmbientAlgorithm == .covarianceModel && config.modelVersion == SpatialModelVersion.priorAPES {
                 guard let model = PriorGuidedAPESProcessor(sampleRate:rate,
                     transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
                     ambientLearning:config.primaryAmbientLearning, imagePreservation: config.primaryImagePreservation,
                     statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter,
-                    stateSpacePrior:config.stateSpacePrior,
-                    externalAmbientPrior:externalPrior, priorBlend:config.crossWindowPriorBlend) else { return }
+                    externalAmbientPrior:nil, priorBlend:0) else { return }
                 guard model.process(left:a,right:b,primaryLeft:&l,primaryRight:&r,
                     ambientLeft:&left,ambientRight:&right,frameCount:n,parallel:false,
                     isCancelled:cancelled), !cancelled() else { return }
@@ -58,8 +45,7 @@ final class WindowedPreparation {
                     transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
                     ambientLearning:config.primaryAmbientLearning,
                     statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter,
-                    externalAmbientPrior:externalPrior, priorBlend:config.crossWindowPriorBlend,
-                    stateSpacePrior:config.stateSpacePrior) else { return }
+                    externalAmbientPrior:nil, priorBlend:0) else { return }
                 guard model.process(left:a,right:b,primaryLeft:&l,primaryRight:&r,
                     ambientLeft:&left,ambientRight:&right,frameCount:n,parallel:false,
                     isCancelled:cancelled), !cancelled() else { return }
@@ -67,46 +53,27 @@ final class WindowedPreparation {
                 guard let model = ModelPrimaryAmbientProcessor(sampleRate:rate,
                     transientProtection:config.primaryTransientProtection, bassProtection:config.primaryBassProtection,
                     ambientLearning:config.primaryAmbientLearning, imagePreservation:config.primaryImagePreservation,
-                    focus:config.refine ? 0 : config.effectiveFocus, statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, multiResolution:config.multiResolution,covarianceStrength:config.covarianceStrength, confidenceProtection:config.confidenceProtection,
-                    externalAmbientPrior:externalPrior, priorBlend:config.crossWindowPriorBlend,
-                    stateSpacePrior:config.stateSpacePrior) else { return }
+                    statisticalShrinkage:config.primaryStatisticalShrinkage, stabilizeCenter:config.stabilizeCenter, confidenceProtection:config.confidenceProtection,
+                    externalAmbientPrior:nil, priorBlend:0) else { return }
                 guard model.process(left:a,right:b,primaryLeft:&l,primaryRight:&r,
                     ambientLeft:&left,ambientRight:&right,frameCount:n,parallel:false,
                     isCancelled:cancelled), !cancelled() else { return }
             }
-            if config.centerAllocation > 0 { center = .init(repeating:0,count:n) }
-            good = !config.refine || center.withUnsafeMutableBufferPointer { buf in
-                let candidatePtr = config.centerAllocation > 0 ? buf.baseAddress : nil
-                if config.refineContinuity {
-                    let prior = SpatialPriorBuilder.make(left:a, right:b, seedLeft:l, seedRight:r, frameCount:n, sampleRate:rate)
-                    return prior.withUnsafeBufferPointer { pp in
-                        jacketRefineWindowContinuous(a,b,&l,&r,&left,&right,Int32(n),rate,config.stabilizeCenter ? 1 : 0,
-                            config.effectiveFocus,config.primaryTransientProtection,
-                            config.refinement.usesNMF ? 1 : 0,config.refinement.usesWPE ? 1 : 0,config.protectSustains ? 1 : 0,
-                            candidatePtr, pp.baseAddress) != 0
-                    }
-                }
-                return jacketRefineWindowLCR(a,b,&l,&r,&left,&right,Int32(n),rate,config.stabilizeCenter ? 1 : 0,
-                    config.effectiveFocus,config.primaryTransientProtection,
-                    config.refinement.usesNMF ? 1 : 0,config.refinement.usesWPE ? 1 : 0,config.protectSustains ? 1 : 0,
-                    candidatePtr) != 0
-            }
+            good = true
         }
     }
     let output: SpatialChannels
     private let stereo, ambient: AVAudioPCMBuffer
     private let scene: SpatialScene.Mapper
     private let late: SpatialRoomProcessor.LateField?
-    private let frontRoom: SpatialRoomProcessor.FrontRoom?
     private let config: SpatialPrepConfig
     private let work: PreparationWork
     private let rate: Double
     private let diskBacked: Bool
     private let length, step, overlap, lanes, tailFrames: Int
-    private var panner: FrontPanner
     private var sender: ResidualRouting.Sender
     private var start = 0, sent = 0
-    private var frozenMusic: MusicGuidance?
+    private var centerState = ResidualRouting.CenterState()
     private let cancelled: @Sendable () -> Bool
     init(stereo:AVAudioPCMBuffer, config:SpatialPrepConfig, work:PreparationWork, tailFrames:Int = 0,
          diskBacked:Bool = false, cancelled:@escaping @Sendable () -> Bool) throws {
@@ -133,19 +100,8 @@ final class WindowedPreparation {
         self.rate = rate
         self.scene = scene
         late = .init(rate:rate,config:config)
-        frontRoom = .init(rate:rate,config:config)
         ambient = bed
-        panner = FrontPanner(rate:rate, parametricScene: config.parametricScene)
         var fronts = [l,r]
-        if config.fiveDirections {
-            for _ in 0..<3 {
-                guard let plane = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked) else {
-                    throw AudioPipelineError.trackTooLong
-                }
-                plane.frameLength = frames
-                fronts.append(plane)
-            }
-        }
         if config.centerAllocation > 0 {
             guard let c = PreparedPCMAllocator.make(mono,frames:frames,diskBacked:diskBacked) else {
                 throw AudioPipelineError.trackTooLong
@@ -195,19 +151,16 @@ final class WindowedPreparation {
             var group = [Window]()
             var done = false
             for _ in 0..<target {
-                let n = min(windowLength,limit-start)
+                guard start < limit else { break }
+                let n = min(windowLength, limit-start)
+                guard n > 0 else { break }
                 group.append(Window(start:start,count:n))
-                if final && start+n == limit { start = limit; done = true; break }
+                if start+n == limit { start = limit; done = true; break }
                 start += windowLength-overlap
             }
             work.startedSpatial = true
             let jobs = group
             DispatchQueue.concurrentPerform(iterations:jobs.count) { [self] i in
-                if config.refineContinuity && config.crossWindowPriorBlend > 0 {
-                    let w = jobs[i]
-                    w.externalPrior = CrossWindowAmbientPrior.rollingShapes(left: x[0], right: x[1],
-                        window: w.start..<(w.start + w.left.count), sampleRate: rate, isCancelled: cancelled)
-                }
                 jobs[i].analyze(x,rate:rate,config:config,cancelled:cancelled)
             }
             for window in jobs {
@@ -219,49 +172,18 @@ final class WindowedPreparation {
                         let w = Float(0.5 - 0.5*cos(Double.pi*Double(i)/Double(overlap)))
                         y[0][j] += w*(window.left[i]-y[0][j])
                         y[1][j] += w*(window.right[i]-y[1][j])
-                        if let center { center[j] += w*(window.center[i]-center[j]) }
                     } else {
                         y[0][j] = window.left[i]
                         y[1][j] = window.right[i]
-                        if let center { center[j] = window.center[i] }
                     }
                 }
-            }
-            // Freeze a single guidance timeline for the whole track unless
-            // nonBlockingMusicPrior blends guidance on a fixed media-time curve.
-            if config.understand && !config.nonBlockingMusicPrior && !done && !work.hasTimeline {
-                work.stage("并行分解与乐器活动分析")
-                continue
-            }
-            var blend: ((Double) -> Double)? = nil
-            var routeMusic = frozenMusic ?? .init()
-            if config.understand && config.nonBlockingMusicPrior {
-                if let cached = frozenMusic {
-                    routeMusic = cached
-                } else if work.hasTimeline {
-                    let music = work.waitForMusic(cancelled)
-                    frozenMusic = music
-                    routeMusic = music
-                }
-                let hasCurve = !routeMusic.vocal.isEmpty || !routeMusic.drum.isEmpty || !routeMusic.bass.isEmpty
-                if hasCurve {
-                    let t0 = work.nonBlockingBlendStart(markAt: Double(sent)/rate)
-                    blend = { t in MusicPriorBlender.weight(atMediaTime: t, blendStart: t0) }
-                } else {
-                    blend = { _ in 0 }
-                }
-            } else if frozenMusic == nil {
-                frozenMusic = config.understand ? work.waitForMusic(cancelled) : .init()
-                routeMusic = frozenMusic ?? .init()
             }
             let span = sent..<start
             guard !cancelled(),
                   ResidualRouting.route(x,l,r,y,amount:Float(config.adaptiveAmbientBlend),
-                    config:config,music:routeMusic,rate:rate,span:span,state:&sender,blendWeight:blend,cancelled:cancelled),
-                  frontRoom?.apply(l,r,span,cancelled:cancelled) != false,
+                    config:config,rate:rate,span:span,state:&sender,cancelled:cancelled),
                   late?.fill(l,r,output.lateBed,span,cancelled:cancelled) != false,
-                  ResidualRouting.allocate(l,r,center,span,config.centerAllocation,cancelled),
-                  panner.apply(output.buffers,span,cancelled:cancelled),
+                  ResidualRouting.allocate(l,r,center,span,config.centerAllocation,rate,&centerState,cancelled),
                   scene.fill(span,cancelled:cancelled), !cancelled() else { throw AudioPipelineError.cancelled }
             if diskBacked {
                 // Hint only for immutable file-backed pages behind the lead.
@@ -289,15 +211,13 @@ final class WindowedPreparation {
                 for b in output.buffers + [ambient] + output.routed { b.frameLength = AVAudioFrameCount(total) }
             }
             // Keep the last analysis window identical to playback. Only the
-            // causal room and routing filters see the zero excitation.
+            // causal late-field and routing filters see the zero excitation.
             if tailFrames > 0 {
                 for p in [l,r,y[0],y[1]] { (p + decoded).update(repeating:0,count:tailFrames) }
                 center?.advanced(by:decoded).update(repeating:0,count:tailFrames)
                 let span = decoded..<total
-                guard frontRoom?.apply(l,r,span,cancelled:cancelled) != false,
-                      late?.fill(l,r,output.lateBed,span,cancelled:cancelled) != false,
-                      ResidualRouting.allocate(l,r,center,span,config.centerAllocation,cancelled),
-                  panner.apply(output.buffers,span,cancelled:cancelled),
+                guard late?.fill(l,r,output.lateBed,span,cancelled:cancelled) != false,
+                      ResidualRouting.allocate(l,r,center,span,config.centerAllocation,rate,&centerState,cancelled),
                       scene.fill(span,cancelled:cancelled) else { throw AudioPipelineError.cancelled }
             }
         }

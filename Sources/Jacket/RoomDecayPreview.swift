@@ -30,7 +30,7 @@ struct RoomDecayPreview: View, Equatable {
         VStack(alignment: .leading, spacing: 5) {
             if let measurement, measuredKey == key {
                 RoomDecayCharts(measurement: measurement)
-                Text("T20/T30 均为外推 RT60。按当前草稿模拟 48 kHz 晚混响网络，未经过干声、早期反射、瞬态保护、HRTF 或硬件输出。曲目结束处的实际混响尾音可能被截断。")
+                Text("T20/T30 均为外推 RT60。按当前草稿模拟 48 kHz 分频镜像独立晚混响网络，未经过干声、早期反射、HRTF 或硬件输出。曲目结束处的实际混响尾音可能被截断。")
                     .font(.caption).foregroundStyle(.secondary)
             } else if !key.hasSend {
                 Text("房间发送量为零，没有晚混响可绘制。")
@@ -145,16 +145,16 @@ struct EarlyReflectionPreview: View, Equatable {
     @ViewState private var channel = 0
 
     var body: some View {
-        let hasCenter = settings.usesRays && (settings.usesIndependentCenter || settings.usesFiveDirections)
+        let hasCenter = settings.usesCalibratedRoom && settings.usesIndependentCenter
         let side = channel == 2 && !hasCenter ? 0 : channel
         let taps = SpatialRoomProcessor.earlyTaps(settings: settings, side: side)
         let end = max(5.0, (taps.map(\.milliseconds).max() ?? 0) * 1.16)
         let floor = min(-65, (taps.map(\.gainDb).min() ?? -65) - 5)
         VStack(alignment: .leading, spacing: 6) {
             Picker("反射声源", selection: Binding(get: { side }, set: { channel = $0 })) {
-                Text(settings.layout == .msThree && !settings.usesRays ? "Mid · 中置" : "左声源").tag(0)
+                Text("左声源").tag(0)
                 if hasCenter { Text("中置").tag(2) }
-                Text(settings.layout == .msThree && !settings.usesRays ? "Side · 两侧" : "右声源").tag(1)
+                Text("右声源").tag(1)
             }.pickerStyle(.segmented)
             if taps.isEmpty {
                 Text("该声源发送量为零，无早期反射。").font(.caption).foregroundStyle(.secondary)
@@ -168,11 +168,8 @@ struct EarlyReflectionPreview: View, Equatable {
                                             color: JacketTheme.accentWarm,
                                             xLabel: { String(format: "%.1fms", $0) }, yLabel: { String(format: "%.0f", $0) },
                                             stems: true))
-                if !settings.usesCalibratedRoom {
-                Text(settings.usesRays ? "0 ms 为直达声参考；仅绘制一次镜像反射的相对延迟和发送增益，不含 Apple 距离模型、HRTF 或预设混响。"
-                      : "0 ms 为干声参考；使用当前发送量、电平及延迟，未计入随信号变化的瞬态保护。")
+                Text("0 ms 为直达声参考；绘制一阶镜像反射的相对延迟与发送增益，不含 HRTF 与晚场。")
                     .font(.caption).foregroundStyle(.secondary)
-                }
             }
             if settings.usesCalibratedRoom { PathDetails(settings:settings,side:side) }
         }

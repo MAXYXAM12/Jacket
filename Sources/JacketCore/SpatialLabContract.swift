@@ -324,7 +324,7 @@ public struct SpatialOptimizationRequest: Codable, Equatable, Sendable {
         self.weights = (weights ?? .preset(for: goal)).normalized()
         self.budget = budget
         self.sampleRate = sampleRate
-        self.backend = backend == .phase ? .hrtfHQ : backend
+        self.backend = backend
         self.lockLayout = lockLayout
         self.allowedLayouts = allowedLayouts.isEmpty ? [.adaptive] : allowedLayouts
         self.baseSettings = baseSettings ?? SpatialSettings.firstLaunchDefaults
@@ -354,7 +354,7 @@ public struct SpatialLabJob: Codable, Sendable {
         self.candidates = candidates
         self.goal = goal
         self.sampleRate = sampleRate
-        self.backend = backend == .phase ? .hrtfHQ : backend
+        self.backend = backend
         self.allowAppleBinaural = allowAppleBinaural
         self.optimization = optimization
     }

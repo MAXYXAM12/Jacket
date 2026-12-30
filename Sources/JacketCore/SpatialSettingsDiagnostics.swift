@@ -51,7 +51,7 @@ public extension SpatialSettings {
     /// dry input (same formula as `SpatialRoomProcessor.earlyTaps` offset).
     var earlyNetSendDb: Double? {
         guard sideReverbBlend > 0 else { return nil }
-        return earlyLevelDb + DirectionalRoom.wetTrimDB(self) + 20 * log10(sideReverbBlend)
+        return earlyLevelDb + 20 * log10(sideReverbBlend)
     }
 
     /// Estimated extra FDN feedback buffer cost following the documented
@@ -84,26 +84,12 @@ public extension SpatialSettings {
         var stages = [effectivePAModelTitle]
         if !hasPA { return ["P/A 旁路（直接双音箱）"] }
         stages.append("有效 Mid \(String(format: "%.3f", effectiveAmbientMidSend)) / Side \(String(format: "%.3f", effectiveAmbientSideSend)) 发送")
-        if cfg.stateSpacePrior { stages.append("E7 先验平滑") }
-        if cfg.multiResolution { stages.append("多分辨率") }
-        if cfg.refine { stages.append("精修 " + cfg.refinement.label) }
-        if cfg.protectSustains { stages.append("持续音保护") }
-        if cfg.covarianceStrength > 0 { stages.append(String(format: "残余目标协方差 %.3f", cfg.covarianceStrength)) }
-        if cfg.directionalSendCovariance > 0 { stages.append(String(format: "发送级协方差 %.3f", cfg.directionalSendCovariance)) }
-        if cfg.understand { stages.append(AppleCapabilities.music ? "已请求乐器辅助" : "乐器辅助不可用，使用纯 DSP") }
         if primaryAmbientAlgorithm == .covarianceModel && modelVersion != effectiveModelVersion {
-            stages.append("已保存的离线模型当前不生效（需协方差模型 + 自适应 P/A + 非 PHASE）")
+            stages.append("已保存的离线模型当前不生效（需协方差模型 + 自适应 P/A）")
         }
         return stages
     }
 
-    /// S9 read-only clarity protection summary across pages.
-    var clarityProtectionSummary: String {
-        String(format: "分解主声瞬态保留 %.2f · 扩散瞬态保护 %.2f · 房间湿声瞬态抑制 %.2f · WPE 持续音保护 %@ · 晚场中低频避让 %@",
-               primaryTransientProtection, next.diffusionTransient, transientProtection,
-               next.sustainProtectionEnabled && next.refinement.usesWPE ? "开" : "关",
-               next.lateSendBudgetEnabled ? "开" : "关")
-    }
 }
 
 public enum AppleLimiterInfo {

@@ -136,7 +136,7 @@ public final class OnlinePrimaryAmbient {
                     let effective=min(Double(snapshots),max(1,(1+slowAlpha)/(1-slowAlpha)/3.2))
                     let confidence=filter.foregroundConfidence(effectiveSamples:effective,strength:config.primaryStatisticalShrinkage)
                     let q=mixture.allocateSpatially(filter:filter,input:SIMD4(x,y,u,v),keep:keep,
-                        confidence:confidence,hz:hz,attack:attack,focus:config.effectiveFocus,amount:config.covarianceStrength)
+                        confidence:confidence,hz:hz,attack:attack,focus:0,amount:0)
                     var candidate = SIMD4(q.0,q.1,q.2,q.3)
                     if config.confidenceProtection && hz > 90 && hz < 1050 {
                         // The lower bin is current; the upper bin is one hop old.

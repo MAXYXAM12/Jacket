@@ -157,13 +157,13 @@ public enum SpatialBenchSelfTest {
         var ext = SpatialSettings.adaptiveReference
         ext.next.backend = .hrtfHQ
         ext.selectPAModel(SpatialModelVersion.legacy)
-        ext.next.ambient = .multiband
+        ext.next.ambient = .quad
         ext.next.diffusionAmount = 0.85
         ext.next.ambientAngle = 125
         ext.setEffectiveAmbientSideSend(0.72)
         ext.setEffectiveAmbientMidSend(0.48)
         ext.roomEnabledAcrossLayouts = true
-        ext.next.room = .jacket
+        ext.next.room = .calibrated
         ext.erPreset = .mediumRoom
         ext.sideReverbBlend = 0.35
         ext.earlyLevelDb = -18

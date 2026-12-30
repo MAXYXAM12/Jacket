@@ -59,16 +59,16 @@ public enum SpatialMacroControls {
         case .width:
             if !s.enabled { return .init(key: key, value: v, isActive: false, inactiveReason: "空间音频总开关已关闭", affectsText: "开启空间音频后调节声场宽度与外化") }
             if !s.layout.hasPointSources && s.layout != .crossfeed {
-                return .init(key: key, value: v, isActive: false, inactiveReason: "当前为环境床布局，声场随听者姿态呈现", affectsText: "切换到双音箱、M/S 或自适应方案后可调宽度")
+                return .init(key: key, value: v, isActive: false, inactiveReason: "当前布局没有前方点声源", affectsText: "切换到双音箱、M/S 或自适应方案后可调宽度")
             }
             return .init(key: key, value: v, isActive: true, inactiveReason: nil, affectsText: s.layout == .adaptive ? "联动前方音箱角、侧后环境角与差异成分环境发送" : (s.layout == .msThree ? "联动音箱方位角与 Side 分频展宽" : "调整前方虚拟音箱夹角"))
         case .focus:
             if s.layout == .adaptive && s.hasModel && s.effectiveModelVersion == SpatialModelVersion.paramWiener {
-                let reason = s.canAdjustPAImage ? nil : "P2 基础掩膜固定；滑块仅在开启精修聚焦或分频发送去相关时改变输出"
-                return .init(key: key, value: v, isActive: s.canAdjustPAImage, inactiveReason: reason, affectsText: "P2 模式下联动精修聚焦、发送去相关与环境发送量")
+                let reason = s.canAdjustPAImage ? nil : "P2 基础掩膜固定，不读取声像保真或聚焦参数"
+                return .init(key: key, value: v, isActive: s.canAdjustPAImage, inactiveReason: reason, affectsText: "P2 模式下不调整基础声像掩膜")
             }
             if s.layout == .adaptive && s.hasPA {
-                return .init(key: key, value: v, isActive: true, inactiveReason: nil, affectsText: "联动声像保真、共同成分环境发送与中置稳定")
+                return .init(key: key, value: v, isActive: true, inactiveReason: nil, affectsText: "联动声像保真与 Mid/Side 环境发送")
             }
             if s.layout == .msThree {
                 return .init(key: key, value: v, isActive: true, inactiveReason: nil, affectsText: "联动 Mid 总电平与 Side 宽度能量")
@@ -85,10 +85,10 @@ public enum SpatialMacroControls {
             }
             return .init(key: key, value: v, isActive: true, inactiveReason: nil, affectsText: s.effectiveRoomEnabled ? "联动房间发送量与晚混响/Apple Reverb 电平" : "打开房间开关并设定安全湿声比例")
         case .bassTightness:
-            if !s.enabled || (s.layout != .msThree && s.layout != .adaptive) {
-                return .init(key: key, value: v, isActive: false, inactiveReason: "低频紧实度在 M/S 三路或自适应方案下可用", affectsText: "M/S 下控制低频单声道分界；自适应下控制低频保护")
+            if !s.enabled || s.layout != .msThree {
+                return .init(key: key, value: v, isActive: false, inactiveReason: "低频紧实度仅 M/S 三路布局可调（自适应分解保护已固定为合理默认值）", affectsText: "M/S 下控制低频单声道分界")
             }
-            return .init(key: key, value: v, isActive: true, inactiveReason: nil, affectsText: s.layout == .msThree ? "提高低频单声道分界频率，减少低频外飘" : "提高分解低频保护，减少低频被抽到环境")
+            return .init(key: key, value: v, isActive: s.layout == .msThree, inactiveReason: s.layout == .msThree ? nil : "自适应下分解保护已固定为合理默认值，无需单独调节", affectsText: "提高低频单声道分界频率，减少低频外飘")
         }
     }
 
@@ -123,10 +123,7 @@ public enum SpatialMacroControls {
             guard s.effectiveRoomEnabled else { return 0 }
             return clamp01(s.sideReverbBlend / 0.7 * 0.6 + max(0, min(1, (s.lateLevelDb + 38) / 30)) * 0.4)
         case .bassTightness:
-            if s.layout == .msThree {
-                return s.bassMonoEnabled ? clamp01((s.bassMonoHz - 40) / 260) : 0
-            }
-            return clamp01(s.primaryBassProtection)
+            return s.bassMonoEnabled ? clamp01((s.bassMonoHz - 40) / 260) : 0
         }
     }
 
@@ -160,7 +157,6 @@ public enum SpatialMacroControls {
                 if s.effectiveModelVersion == SpatialModelVersion.paramWiener {
                     s.setEffectiveAmbientSideSend(0.2 + 0.6 * (1 - v))
                     s.setEffectiveAmbientMidSend(min(1, 0.62 - 0.3 * v))
-                    if s.next.refinement != .off { s.directionalFocus = 0.5 * v }
                 } else {
                     s.primaryImagePreservation = min(0.95, 0.12 + 0.68 * v)
                     let sideTarget = 0.75 - 0.5 * v
@@ -212,7 +208,7 @@ public enum SpatialMacroControls {
                 s.sideReverbBlend = min(0.75, 0.12 + 0.58 * v)
                 s.centerReverbBlend = min(0.45, 0.04 + 0.2 * v)
                 s.next.lateEnabled = true
-                if s.effectiveRoomEngine == .jacket || s.usesCalibratedRoom {
+                if s.usesCalibratedRoom {
                     s.lateLevelDb = -34 + 18 * v
                     s.earlyLevelDb = -28 + 14 * v
                 } else {
@@ -224,10 +220,8 @@ public enum SpatialMacroControls {
             if s.layout == .msThree {
                 s.bassMonoEnabled = true
                 s.bassMonoHz = 40 + 260 * v
-            } else {
-                s.primaryBassProtection = v
+                s.normalize()
             }
-            s.normalize()
         }
     }
 

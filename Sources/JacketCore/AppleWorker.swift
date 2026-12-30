@@ -1,7 +1,7 @@
 import Foundation
 
-/// Core ML may terminate the process on an unsupported host. Never run its
-/// analysis on the player process. Failed or cancelled jobs own no audio nodes.
+/// Runs probe, calibration and parameter jobs in isolated helper processes.
+/// Failed or cancelled jobs own no audio nodes.
 public enum AppleWorker {
     private enum Failure: Error { case missing, failed(Int32), timeout }
 
@@ -100,56 +100,6 @@ public enum AppleWorker {
         return try Data(contentsOf:result)
     }
 
-    // Activity curves only. Never retain PCM, failure results or stale edits.
-    private struct CacheKey: Hashable {
-        let url: URL, date: Date, size: Int
-        init?(_ url: URL) {
-            guard let values = try? URL(fileURLWithPath:url.path).resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey]),
-                  let date = values.contentModificationDate, let size = values.fileSize else { return nil }
-            self.url = url.standardizedFileURL
-            self.date = date
-            self.size = size
-        }
-    }
-    private actor Session {
-        var cache = [(CacheKey,MusicGuidance)]()
-        func lookup(_ key: CacheKey) -> MusicGuidance? {
-            cache.first { $0.0 == key }?.1
-        }
-        func save(_ result: MusicGuidance, for key: CacheKey) {
-            cache.removeAll { $0.0.url == key.url }
-            cache.append((key,result))
-            if cache.count > 12 { cache.removeFirst() }
-        }
-        var unavailable = false
-        func disable() { unavailable = true }
-    }
-    private static let session = Session()
-
-    public static func guidance(_ url: URL, persistToDisk: Bool = false,
-                                diskCache: MusicPriorDiskCache = MusicPriorDiskCache()) async -> MusicGuidance {
-        if let reason = AppleCapabilities.musicUnavailableReason { return .init(status:reason + "，沿用纯 DSP") }
-        let key = CacheKey(url)
-        if let key, let hit = await session.lookup(key) {
-            return MusicGuidance(vocal:hit.vocal,drum:hit.drum,bass:hit.bass,status:hit.status+" · 已缓存")
-        }
-        if persistToDisk, let hit = diskCache.load(for: url) {
-            if let key { await session.save(hit, for: key) }
-            return MusicGuidance(vocal:hit.vocal,drum:hit.drum,bass:hit.bass,status:hit.status+" · 磁盘缓存")
-        }
-        guard await !session.unavailable else { return .init(status:"本次会话已暂停 Apple 分析，沿用纯 DSP") }
-        do {
-            let data = try await run(["music",url.path])
-            let result = try JSONDecoder().decode(MusicGuidance.self,from:data)
-            if persistToDisk, !Task.isCancelled { diskCache.store(result, for: url) }
-            if let key, !Task.isCancelled, !result.vocal.isEmpty || !result.drum.isEmpty || !result.bass.isEmpty,
-               key == CacheKey(url) { await session.save(result,for:key) }
-            return result
-        } catch {
-            if case Failure.failed = error { await session.disable() }
-            return .init(status:"Apple 分析未完成，已回退纯 DSP（\(error)）")
-        }
-    }
     public static func measureRoom(_ settings:SpatialSettings,side:Int) async -> String {
         do {
             let payload = try JSONEncoder().encode(settings).base64EncodedString()

@@ -48,10 +48,6 @@ import Foundation
     let custom = directory.appendingPathComponent("reference.wav")
     let rendered = try await SpatialWAVExport.write(source:source,to:custom,settings:.init(spatial:s,reference:reference))
     try expect(rendered.usedCustomRenderer && rendered.samplePeak > 0,"custom renderer used once")
-    s.next.backend = .phase
-    let phase = SpatialExportSettings(spatial:s,reference:reference)
-    try expect(!phase.summary.contains("BRIR") && phase.summary.contains("PHASE"), "PHASE owns binaural rendering")
-    s.next.backend = .hrtfHQ
     // Overload a synthetic HRIR/BRIR output, not the source file, to check
     // that limiting happens after convolution and never changes the backend.
     let elevated = try ReferenceBinauralDataset.read(Data(#"{"format":"jacket-stereo-brir-1","sampleRate":48000,"license":"synthetic","leftSpeakerToLeft":[8,0],"leftSpeakerToRight":[4,0],"rightSpeakerToLeft":[4,0],"rightSpeakerToRight":[8,0]}"#.utf8))
@@ -166,13 +162,7 @@ import Foundation
     try expect(cancelledAsExpected && dataAfterCancel == preserved && !items.contains(where:{$0.hasPrefix(".Jacket-export-")}),
                "cancel preserves existing file and removes staging")
 
-    s.layout = .directStereo; s.next.backend = .phase
-    let forbidden = directory.appendingPathComponent("phase.wav")
-    var rejected = false
-    do { _ = try await SpatialWAVExport.write(source:source,to:forbidden,settings:.init(spatial:s)) }
-    catch { rejected = true }
-    try expect(rejected && !FileManager.default.fileExists(atPath:forbidden.path),"PHASE export rejects rather than substitutes")
-    print("PASS spatial WAV: fixed-pose Crossfeed, frame counts, cancellation and PHASE guard")
+    print("PASS spatial WAV: fixed-pose Crossfeed, frame counts and cancellation")
 }
 
 @MainActor private func check151(_ directory:URL) async throws {
@@ -216,18 +206,18 @@ import Foundation
     let url = try makeTestFile(rate:rate,seconds:5.138)
     defer { try? FileManager.default.removeItem(at:url) }
     var s = SpatialSettings.adaptiveReference
-    s.enabled = true; s.streamingAnalysis = true; s.next.understand = false
+    s.enabled = true; s.streamingAnalysis = true
     s.next.backend = .hrtfHQ; s.trackingEnabled = false; s.outputLimiter = false
     s.next.adaptiveRoom = true; s.erEnabled = true; s.next.room = .calibrated
-    s.next.lateEnabled = true; s.next.jointRoomBudget = true
+    s.next.lateEnabled = true
     s.earlyLevelDb = -2; s.lateLevelDb = -5; s.sideReverbBlend = 0.7
-    s.next.independentCenter = true; s.next.fiveDirections = true
-    s.next.confidenceProtectionEnabled = true; s.next.multiResolution = true
-    try expect(s.usesFiveDirections && !s.usesIndependentCenter && DirectionalRoom.wetTrimDB(s) < 0,"five-way topology / wet budget")
+    s.next.independentCenter = true
+    s.next.confidenceProtectionEnabled = true
+    try expect(s.usesIndependentCenter && SpatialPrepConfig(settings: s).separateTail, "LCR three-bus topology / calibrated tail")
     let audit = try SpatialAudit.run(s)
     try expect(audit.foldError < 1e-6 && audit.fiveDirectionEnergy.allSatisfy { $0 > 0 },"five-way fold")
     let plan = SpatialExportSettings(spatial:s)
-    let work = PreparationWork(expectsMusic:false,prefix:{ _,_ in })
+    let work = PreparationWork(prefix:{ _,_ in })
     let ref = try AudioPipeline.prepare(url:url,targetSampleRate:rate,peakProtection:false,ceilingDb:-1,
         spatial:.init(settings:s),work:work)
     let out = try await SpatialWAVExport.prepare(url,settings:plan)
@@ -236,13 +226,13 @@ import Foundation
         guard let c = a.spatial else { return [] }
         return c.buffers + c.routed + [c.stereoBuffer,c.lateBed].compactMap { $0 }
     }
-    try expect(ref.spatial?.buffers.count == 5 && buses(ref).count == buses(out).count && out.buffer.frameLength > n,"streaming topology")
+    try expect(ref.spatial?.buffers.count == 3 && buses(ref).count == buses(out).count && out.buffer.frameLength > n,"streaming topology")
     for (a,b) in zip(buses(ref),buses(out)) {
         for c in 0..<Int(a.format.channelCount) {
             try expect(memcmp(a.floatChannelData![c],b.floatChannelData![c],n*4)==0,"windowed program null")
         }
     }
-    print("PASS windowed 5-way PCM, fold",audit.foldError,"wet trim",DirectionalRoom.wetTrimDB(s))
+    print("PASS windowed LCR PCM, fold",audit.foldError)
     guard AppleCapabilities.spatialMixer else { return }
     let path = directory.appendingPathComponent("five.wav")
     _ = try await SpatialWAVExport.write(source:url,to:path,settings:plan)

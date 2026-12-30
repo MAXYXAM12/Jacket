@@ -9,7 +9,7 @@ public enum RoomProbe {
         guard AppleCapabilities.spatialMixer else { return "系统未提供 Spatial Mixer，无法测量双耳输出。" }
         var s=settings
         s.normalize()
-        guard s.usesCalibratedRoom, (0..<(s.usesFiveDirections ? 5 : s.usesIndependentCenter ? 3 : 2)).contains(side) else { throw Failure.invalid }
+        guard s.usesCalibratedRoom, (0..<(s.usesIndependentCenter ? 3 : 2)).contains(side) else { throw Failure.invalid }
         s.trackingEnabled=false; s.manualYawEnabled=false; s.outputLimiter=false
         let rate=48000.0
         let format=AudioPipeline.makeOutputFormat(targetSampleRate:rate)
@@ -26,7 +26,7 @@ public enum RoomProbe {
             var q=s
             if !wet { q.sideReverbBlend=0 }
             let input=try make(format)
-            let fronts=try (0..<(q.usesFiveDirections ? 5 : q.usesIndependentCenter ? 3 : 2)).map { _ in try make(mono) }
+            let fronts=try (0..<(q.usesIndependentCenter ? 3 : 2)).map { _ in try make(mono) }
             fronts[side].floatChannelData![0][start]=0.125
             let bed=try make(format)
             let mapper=SpatialScene.Mapper(bed,config:.init(settings:q))

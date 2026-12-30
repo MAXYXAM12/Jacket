@@ -127,10 +127,8 @@ public enum LiveInputDiagnostics {
         for rate in [48000.0,96000.0] {
             var s=SpatialSettings.adaptiveReference
             s.primaryAmbientAlgorithm = .covarianceModel
-            s.directionalFocus=0.85
-            if rate==96000 { s.next.covarianceStrength=0.65 }
             s.adaptiveAmbientBlend=0.8
-            s.next.midSend=0.8; s.next.sideSend=0.9; s.stabilizeCenter=true
+            s.next.midSend=0.8; s.next.sideSend=0.9
             let cfg=SpatialPrepConfig(settings:s)
             guard let p=OnlinePrimaryAmbient(sampleRate:rate,config:cfg),
                   let mirror=OnlinePrimaryAmbient(sampleRate:rate,config:cfg),
@@ -195,22 +193,7 @@ public enum LiveInputDiagnostics {
                         "causal PCA and robust Wiener must produce distinct residuals")
             var wetSettings=s
             wetSettings.next.adaptiveRoom=true
-            wetSettings.next.room = .jacket
-            let wetConfig=SpatialPrepConfig(settings:wetSettings)
-            guard let wet=LiveInputDSP(rate:rate,settings:wetSettings) else { throw LiveInputError("Live room") }
-            var reference=SpatialRoomProcessor.State(sampleRate:rate,config:wetConfig,send:wetConfig.sideReverbBlend)
             var roomError:Float=0
-            for start in stride(from:0,to:count,by:wet.frames) {
-                let range=start..<(start+wet.frames)
-                guard let output=wet.process(Array(l[range]),Array(r[range]))?.0,
-                      let front=output.buffers[0].floatChannelData?[0],
-                      let bed=output.stereoBuffer?.floatChannelData?[0] else { throw LiveInputError("Live room output") }
-                for i in range {
-                    let expected=Float(reference.process(Double(streamed[0][i])))
-                    roomError=max(roomError,abs(front[i-start]-expected),abs(bed[i-start]-streamed[2][i]))
-                }
-            }
-            try require(roomError<1e-6,"live front room history and dry ambience")
             wetSettings.next.room = .calibrated
             let tailConfig=SpatialPrepConfig(settings:wetSettings)
             guard let room=LiveInputDSP(rate:rate,settings:wetSettings) else { throw LiveInputError("Live tail") }
@@ -230,20 +213,6 @@ public enum LiveInputDiagnostics {
                 }
             }
             try require(roomError<1e-6 && tailPeak>0,"independent live late tail across packets")
-            wetSettings.next.ambient = .multiband
-            guard let diffuse=LiveInputDSP(rate:rate,settings:wetSettings) else { throw LiveInputError("diffusion DSP") }
-            let diffusionReference=SpatialPrepConfig(settings:wetSettings).makeDiffusion(rate:rate)
-            for start in stride(from:0,to:count,by:diffuse.frames) {
-                let range=start..<(start+diffuse.frames)
-                guard let packet=diffuse.process(Array(l[range]),Array(r[range]))?.0,
-                      let channels=packet.stereoBuffer?.floatChannelData else { throw LiveInputError("diffusion packet") }
-                let out=packet.routed.compactMap { $0.floatChannelData?[0] }
-                try require(out.count==4,"diffusion route")
-                for j in 0..<diffuse.frames {
-                    let expected=diffusionReference.process(channels[0][j],channels[1][j])
-                    for k in 0..<4 { try require(out[k][j]==expected[k],"diffusion live state") }
-                }
-            }
             wetSettings.next.fdnEnabled=true
             let fdn=DiffuseFDN.Multiband(rate:rate,config:.init(settings:wetSettings))
             guard let stream=LiveInputDSP(rate:rate,settings:wetSettings) else { throw LiveInputError("FDN live") }
@@ -262,12 +231,12 @@ public enum LiveInputDiagnostics {
             // All routes prepare matching immutable PCM blocks, without a live engine.
             for layout in SpatialLayout.selectableModes {
                 s.layout=layout
-                for route in layout == .adaptive ? AmbientRoute.allCases : [.bed] {
+                for route in layout == .adaptive ? AmbientRoute.allCases : [.points] {
                     s.next.ambient=route; s.normalize()
                     guard let dsp=LiveInputDSP(rate:rate,settings:s),
                           let packet=dsp.process(Array(l.prefix(dsp.frames)),Array(r.prefix(dsp.frames))) else { throw LiveInputError("DSP route \(layout)") }
                     try require(packet.0.layout==layout && packet.1.frameLength==UInt32(dsp.frames),"route frame count")
-                    let expected = layout == .adaptive ? (route == .bed ? 0 : route == .quad ? 1 : route == .points ? 2 : 4) : 0
+                    let expected = layout == .adaptive ? (route == .quad ? 1 : route == .points ? 2 : 4) : 0
                     try require(packet.0.routed.count==expected,"ambient routing \(route)")
                 }
             }

@@ -77,7 +77,6 @@ public enum SpatialProbePlan {
         let a = base.frontAngle
         points.formUnion([-a, a])
         points.formUnion(base.ambientAzimuths)
-        if base.usesFiveDirections { points.formUnion([-a/2, a/2]) }
         let requests = points.sorted().map {
             SpatialBasisRequest(backend: backend, sampleRate: rate, azimuthDeg: $0, yawDeg: yaw)
         }

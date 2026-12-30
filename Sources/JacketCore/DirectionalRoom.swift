@@ -7,7 +7,7 @@ import simd
 /// the same listener-centred sphere, including when elevation is nonzero.
 public enum DirectionalRoom {
     public static func paths(_ s:SpatialSettings, side:Int) -> [ImageSourceRoom.Reflection] {
-        guard (0...4).contains(side), side <= 2 || s.usesFiveDirections else { return [] }
+        guard (0...2).contains(side) else { return [] }
         let scale = s.erPreset.roomScale
         let r = s.speakerRadiusMeters * s.sideDistanceFactor
         let theta = side == 2 ? 0 : s.sideAzimuthDeg * .pi / (side >= 3 ? 360 : 180)
@@ -19,7 +19,6 @@ public enum DirectionalRoom {
             (0.65,0.4,-3.2),(0.65,0.4,-3.2),(0.40,-1,-7),
             (0.48,0,-5),(0.55,0.5,-4),(0.52,0,-5.5)]
         var paths = [[0],[1],[2],[3],[4],[5]]
-        if s.next.extraReflections { paths += [[0,5],[1,5]] }
         var result = [ImageSourceRoom.Reflection]()
         for walls in paths {
             var image = p
@@ -41,13 +40,6 @@ public enum DirectionalRoom {
             let cosine = max(-1.0,min(1.0,simd_dot(emission,-p/direct)))
             let pattern = 0.76 + 0.24*cosine
             var delay = (length-direct)/343.0
-            // Optional deterministic timing diversity. No level randomisation.
-            // Mirror pairs use the same offsets with opposite signs. A centre
-            // source always retains equal arrival times for both lateral rays.
-            if s.next.staggeredReflections && side != 2 && walls[0] < 2 {
-                let sign = walls[0] == 0 ? -1.0 : 1.0
-                delay += sign * min(delay*0.08, walls.count == 1 ? 0.00023 : 0.00037)
-            }
             var path = ImageSourceRoom.Reflection(direction:direction,lengthMeters:length,
                 relativeDelaySeconds:delay,gain:coefficient*direct/length*pattern)
             path.surface = labels.joined(separator:" · ")
@@ -59,20 +51,8 @@ public enum DirectionalRoom {
         return result
     }
 
-    /// Midband, incoherent path estimate at the sends, before HRTF and
-    /// feedback. Keep the stronger source within a -9 dB wet power budget.
-    public static func wetTrimDB(_ s:SpatialSettings) -> Double {
-        guard s.usesCalibratedRoom, s.next.jointRoomBudget else { return 0 }
-        let er = s.sideReverbBlend * pow(10,s.earlyLevelDb/20)
-        let lr = s.next.lateEnabled ? pow(10,s.lateLevelDb/20) : 0
-        let count = s.usesFiveDirections ? 5 : s.usesIndependentCenter ? 3 : 2
-        let worst = (0..<count).map { side in
-            paths(s,side:side).reduce(0.0) { $0 + $1.gain * $1.gain }
-        }.max() ?? 0
-        return min(0,-9 - 10*log10(max(1e-15,worst*er*er+lr*lr)))
-    }
     public static func earlySend(_ s:SpatialSettings) -> Double {
-        s.sideReverbBlend * pow(10,(s.earlyLevelDb + wetTrimDB(s))/20)
+        s.sideReverbBlend * pow(10, s.earlyLevelDb / 20)
     }
     public static func directRadius(_ s:SpatialSettings) -> Double {
         hypot(s.speakerRadiusMeters*s.sideDistanceFactor,s.sideElevationMeters)

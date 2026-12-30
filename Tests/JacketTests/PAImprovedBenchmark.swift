@@ -284,17 +284,8 @@ private func baselineRunners() -> [(String, PAModelRunner)] {
         guard let p = ModelPrimaryAmbientProcessor(sampleRate: fs,
             transientProtection: cfg.primaryTransientProtection, bassProtection: cfg.primaryBassProtection,
             ambientLearning: cfg.primaryAmbientLearning, imagePreservation: cfg.primaryImagePreservation,
-            focus: cfg.refine ? 0 : cfg.effectiveFocus, statisticalShrinkage: cfg.primaryStatisticalShrinkage,
-            stabilizeCenter: cfg.stabilizeCenter, multiResolution: cfg.multiResolution,
-            covarianceStrength: cfg.covarianceStrength, confidenceProtection: cfg.confidenceProtection,
-            stateSpacePrior: cfg.stateSpacePrior) else { return false }
-        return p.process(left: l, right: r, primaryLeft: pl, primaryRight: pr, ambientLeft: al, ambientRight: ar, frameCount: n)
-    }
-    let e4: PAModelRunner = { l, r, pl, pr, al, ar, n in
-        guard let p = PosteriorPrimaryAmbientProcessor(sampleRate: fs,
-            transientProtection: cfg.primaryTransientProtection, bassProtection: cfg.primaryBassProtection,
-            ambientLearning: cfg.primaryAmbientLearning, imagePreservation: cfg.primaryImagePreservation,
-            statisticalShrinkage: cfg.primaryStatisticalShrinkage, stabilizeCenter: cfg.stabilizeCenter) else { return false }
+            statisticalShrinkage: cfg.primaryStatisticalShrinkage, stabilizeCenter: cfg.stabilizeCenter,
+            confidenceProtection: cfg.confidenceProtection) else { return false }
         return p.process(left: l, right: r, primaryLeft: pl, primaryRight: pr, ambientLeft: al, ambientRight: ar, frameCount: n)
     }
     let e5: PAModelRunner = { l, r, pl, pr, al, ar, n in
@@ -316,7 +307,6 @@ private func baselineRunners() -> [(String, PAModelRunner)] {
         ("经典PCA", classic),
         ("稳健Wiener", robust),
         ("协方差v1(默认)", v1),
-        ("后验E4", e4),
         ("先验APES E5", e5)
     ]
 }

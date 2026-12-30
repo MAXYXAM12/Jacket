@@ -51,10 +51,6 @@ public struct FullTrackAuditRecord: Codable, Sendable {
     public var truePeakDbTP: Double
     public var nonfiniteSamples: Int
     public var safetyPassed: Bool
-    public var musicGuidanceVocalCount: Int? = nil
-    public var musicGuidanceDrumCount: Int? = nil
-    public var musicGuidanceBassCount: Int? = nil
-    public var musicGuidanceStatus: String? = nil
 }
 
 public enum SpatialFullTrackAudit {
@@ -77,7 +73,7 @@ public enum SpatialFullTrackAudit {
         var s = sIn
         s.trackingEnabled = false
         s.manualYawEnabled = false
-        if s.usesPhase || s.next.backend == .phase { s.next.backend = .hrtfHQ }
+        
         s.normalize()
 
         if s.layout == .crossfeed || s.enabled == false {
@@ -164,17 +160,10 @@ public enum SpatialFullTrackAudit {
                 var s = cand.settings
                 s.trackingEnabled = false
                 s.manualYawEnabled = false
-                if s.usesPhase || s.next.backend == .phase { s.next.backend = .hrtfHQ }
+                
                 s.normalize()
                 let cfg = SpatialPrepConfig(settings: s)
-                let wantsMusic = cfg.understand && AppleCapabilities.music
-                let work = PreparationWork(expectsMusic: wantsMusic, stage: { _ in })
-                var guidanceTimeline: MusicGuidance? = nil
-                if wantsMusic {
-                    let music = await AppleWorker.guidance(url, persistToDisk: true)
-                    work.supply(music)
-                    guidanceTimeline = music
-                }
+                let work = PreparationWork(stage: { _ in })
                 work.offlineWindows = job.offlineWindows
                 let t0 = ProcessInfo.processInfo.systemUptime
                 let prepared = try AudioPipeline.prepare(
@@ -248,12 +237,6 @@ public enum SpatialFullTrackAudit {
                     tpL.append(res.l); tpR.append(res.r)
                     rec.truePeakDbTP = SpatialCorpusDSP.finite(20 * log10(max(tpL.finishedPeak(), tpR.finishedPeak(), 1e-12)), -120)
                     rec.safetyPassed = res.nonfinite == 0 && rec.monoFoldDb > -18.0 && cLUFS.isFinite
-                    if let gt = guidanceTimeline {
-                        rec.musicGuidanceVocalCount = gt.vocal.count
-                        rec.musicGuidanceDrumCount = gt.drum.count
-                        rec.musicGuidanceBassCount = gt.bass.count
-                        rec.musicGuidanceStatus = gt.status
-                    }
                     outRecords.append(rec)
                     done += 1
                     if done % 2 == 0 || done == totalSteps { progress?(done, totalSteps, "\(label) · \(cand.id) w\(wIdx)") }

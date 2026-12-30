@@ -2,77 +2,97 @@ import AVFoundation
 import Foundation
 import JacketCore
 
-// These are the actual covariance model, routing and room. Fold at the
-// pre-HRTF boundary, where the allocation has a well-defined inverse.
 func checkIndependentCenter() throws {
-    func preset(_ name: String) throws -> SpatialSettings {
-        let url = URL(fileURLWithPath:"Experiments/013b/Presets/" + name + ".json")
-        return try ListeningPreset.imported(Data(contentsOf:url),existing:[]).spatial
-    }
-    let base = try preset("H0")
-    try expect(!base.usesIndependentCenter,"legacy stereo path")
-    let candidates: [(String,Double,Bool)] = [
-        ("H1",0.35,false),("H2",0.65,false),("H3",0,true),("H4",0.65,true)]
-    for (tag,amount,protection) in candidates {
-        let s = try preset(tag)
-        let config = SpatialPrepConfig(settings:s)
-        try expect(config.centerAllocation == amount && config.protectSustains == protection,tag)
-        let copy = try JSONDecoder().decode(SpatialSettings.self,from:JSONEncoder().encode(s))
-        try expect(copy == s,"centre preset round trip")
-    }
-    var s = try preset("H2")
-    try expect(s.change(from:base) == .audio,"new front layout invalidates audio")
-    let active = s
+    var base = SpatialSettings.adaptiveReference
+    base.enabled = true
+    base.layout = .adaptive
+    base.primaryAmbientAlgorithm = .covarianceModel
+    base.modelVersion = SpatialModelVersion.legacy
+    base.adaptiveAmbientBlend = 0.6
+    base.next.independentCenter = false
+    base.next.centerAllocation = 0.5
+    try expect(!base.usesIndependentCenter, "pair baseline has no independent center")
+
+    var active = base
+    active.chooseFront(.center)
+    try expect(active.usesIndependentCenter && active.next.independentCenter &&
+               abs(active.next.centerAllocation - 0.5) < 1e-12, "chooseFront center activates pure DSP LCR")
+
+    let copy = try JSONDecoder().decode(SpatialSettings.self, from: JSONEncoder().encode(active))
+    try expect(copy == active, "LCR settings round trip")
+
+    var s = active
     s.next.centerAllocation = 0
-    try expect(SpatialPrepConfig(settings:s) == SpatialPrepConfig(settings:base),"zero must bypass")
-    s = active
-    s.next.backend = .phase
-    try expect(!s.usesIndependentCenter,"PHASE fallback")
-    s = active
-    s.next.refinement = .wpe
-    try expect(!s.usesIndependentCenter,"no EM fallback")
-    s = active
-    s.adaptiveAmbientBlend = 0
-    try expect(!s.usesIndependentCenter,"no P/A fallback")
-    let paths = SpatialScene.reflections(active,side:2)
-    try expect(paths.count == 6 && paths.allSatisfy { $0.relativeDelaySeconds >= 0 },"centre rays")
-    for rate in [44100.0,48000.0,88200.0,96000.0] {
-        let n = Int(rate * 0.48) + 17
-        let fmt = try require(AVAudioFormat(standardFormatWithSampleRate:rate,channels:2),"format")
-        let x = try require(AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:AVAudioFrameCount(n)),"buffer")
-        x.frameLength = AVAudioFrameCount(n)
-        for i in 0..<n {
-            let t = Double(i)*2*Double.pi/rate
-            let mid = 0.18*sin(480*t)
-            x.floatChannelData![0][i] = Float(mid + 0.07*sin(860*t))
-            x.floatChannelData![1][i] = Float(mid + 0.07*sin(1230*t))
-        }
-        func prepare(_ q: SpatialSettings) throws -> SpatialChannels {
-            try require(SpatialPreprocessor.process(stereo:x,config:.init(settings:q)),"process")
-        }
-        for room in [RoomEngine.rays, .jacket] {
-            var on = active
-            on.next.room = room
-            var off = on
-            off.next.independentCenter = false
-            let a = try prepare(off)
-            let b = try prepare(on)
-            try expect(a.buffers.count == 2 && b.buffers.count == 3,"front arity")
-            let center = b.buffers[2].floatChannelData![0]
-            var peak: Float = 0
-            for ch in 0...1 {
-                let left = a.buffers[ch].floatChannelData![0]
-                let side = b.buffers[ch].floatChannelData![0]
-                let dryBed = a.stereoBuffer!.floatChannelData![ch]
-                let bed = b.stereoBuffer!.floatChannelData![ch]
-                for i in 0..<n {
-                    peak = max(peak,abs(center[i]))
-                    try expect(abs(side[i] + center[i]*0.70710678 - left[i]) < 2e-6,"LR fold")
-                    try expect(abs(dryBed[i]-bed[i]) < 2e-6,"ambient invariant")
-                }
-            }
-            try expect(peak > 0.01,"centre inactive")
-        }
+    try expect(!s.usesIndependentCenter && s.frontLayout == .pair, "zero allocation disables LCR")
+    s.chooseFront(.center)
+    try expect(s.usesIndependentCenter && abs(s.next.centerAllocation - 0.35) < 1e-12, "chooseFront recovers zero allocation at 0.35")
+
+    var classicS = active
+    classicS.primaryAmbientAlgorithm = .classic
+    try expect(!classicS.usesIndependentCenter, "non-covariance model disables LCR")
+
+    // Pure DSP fold, ambience invariance, coherent-center selectivity and streaming continuity.
+    let rate = 48_000.0, n = Int(rate * 0.8)
+    let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    func runPair(_ l: [Float], _ r: [Float], lcr: Bool, streaming: Bool = false) throws -> SpatialChannels {
+        let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
+        b.frameLength = AVAudioFrameCount(n)
+        l.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: n) }
+        r.withUnsafeBufferPointer { b.floatChannelData![1].update(from: $0.baseAddress!, count: n) }
+        var q = active
+        q.roomEnabledAcrossLayouts = false
+        q.erEnabled = false
+        q.next.adaptiveRoom = false
+        q.next.independentCenter = lcr
+        q.streamingAnalysis = streaming
+        return try require(SpatialPreprocessor.process(stereo: b, config: SpatialPrepConfig(settings: q)), "process")
     }
-    print("PASS  centre fallback, geometry, crossover, stereo fold, unchanged bed")
+    let xL = (0..<n).map { i in Float(0.18 * sin(Double(i) * 2 * .pi * 480 / rate)) }
+    let xR = (0..<n).map { i in Float(0.18 * sin(Double(i) * 2 * .pi * 480 / rate) + 0.06 * sin(Double(i) * 2 * .pi * 1230 / rate)) }
+    do {
+        let off = try runPair(xL, xR, lcr: false)
+        let on = try runPair(xL, xR, lcr: true)
+        try expect(off.buffers.count == 2 && on.buffers.count == 3, "front bus arity")
+        let sideL = on.buffers[0].floatChannelData![0], sideR = on.buffers[1].floatChannelData![0]
+        let c = on.buffers[2].floatChannelData![0]
+        let dryL = off.stereoBuffer!.floatChannelData![0], bedL = on.stereoBuffer!.floatChannelData![0]
+        var peak: Float = 0, foldErr: Float = 0, bedDiff: Float = 0, rFoldErr: Float = 0
+        for i in 0..<n {
+            peak = max(peak, abs(c[i]))
+            foldErr = max(foldErr, abs(sideL[i] + c[i] - off.buffers[0].floatChannelData![0][i]))
+            rFoldErr = max(rFoldErr, abs(sideR[i] + c[i] - off.buffers[1].floatChannelData![0][i]))
+            bedDiff = max(bedDiff, abs(bedL[i] - dryL[i]))
+        }
+        try expect(peak > 0.01, "center bus active peak=\(peak)")
+        try expect(foldErr < 2e-6 && rFoldErr < 2e-6, "pure DSP fold closure L'+C==L, R'+C==R maxErr=\(max(foldErr, rFoldErr))")
+        try expect(bedDiff < 1e-6, "ambient bed unchanged")
+    }
+
+    let sideOnlyL = (0..<n).map { i in Float(0.2 * sin(Double(i) * 0.03)) }
+    let sideOnlyR = sideOnlyL.map { -$0 }
+    let sideOut = try runPair(sideOnlyL, sideOnlyR, lcr: true)
+    let sideCenter = sideOut.buffers[2].floatChannelData![0]
+    var sidePeak: Float = 0
+    for i in 4096..<n { sidePeak = max(sidePeak, abs(sideCenter[i])) }
+    try expect(sidePeak < 1e-3, "pure anti-phase side leaks into center: \(sidePeak)")
+
+    // Streaming LCR preparation must complete without crash and keep centre prefix immutable.
+    let url = try makeTestFile(rate: rate, seconds: 12.0)
+    defer { try? FileManager.default.removeItem(at: url) }
+    var qs = active
+    qs.streamingAnalysis = true
+    qs.next.independentCenter = true
+    qs.next.centerAllocation = 0.5
+    qs.roomEnabledAcrossLayouts = false
+    let work = PreparationWork(prefix: { audio, end in
+        guard let buf = audio.spatial?.buffers.last, let d = buf.floatChannelData else { return }
+        precondition(end > 0 && end < audio.buffer.frameLength)
+        _ = d[0]
+    })
+    let plan = PlaybackPlan(qs, peakProtection: false)
+    try expect(plan.canAppend, "LCR streaming plan can append")
+    let prepared = try AudioPipeline.prepare(url: url, targetSampleRate: rate, peakProtection: false, ceilingDb: -1,
+                                             spatial: plan.spatial, converter: .jacket, work: work)
+    try expect(prepared.spatial?.buffers.count == 3, "streaming LCR produced 3 front buses")
+    print("PASS  Coherent pure-DSP L/C/R fold closure, anti-phase rejection, fallback gates and streaming LCR")
 }

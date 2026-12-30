@@ -5,19 +5,17 @@ import Foundation
 /// presets keep their exact v0.15.4 processing chain.
 public enum SpatialModelVersion {
     public static let legacy = "spatial-stack-v1"
-    public static let posteriorWiener = "pa-posterior-v2" // E4: 5-class posterior Wiener
     public static let priorAPES = "pa-ase-prior-v1"       // E5: prior-guided analytic APES hybrid
     public static let paramWiener = "pa-param-wiener-v1"  // P2: parametric Wiener with ambient share compensation (experimental)
 
     /// Available for new configurations. Retired engines remain decodable for old presets.
     public static let selectable = [legacy, paramWiener, priorAPES]
-    public static let known = [legacy, posteriorWiener, priorAPES, paramWiener]
+    public static let known = selectable
 
     public static func isKnown(_ value: String) -> Bool { known.contains(value) }
 
     public static func title(_ value: String) -> String {
         switch value {
-        case posteriorWiener: return "统一空间后验 v2（5 类后验 Wiener · 实验）"
         case priorAPES: return "方向先验 · APES（实验）"
         case paramWiener: return "环境分离 · Wiener P2（实验）"
         default: return "均衡 · 协方差 v1（默认）"
@@ -29,47 +27,27 @@ public enum SpatialModelVersion {
 /// Codable container so adding research switches never churns top-level
 /// `SpatialSettings` coding or breaks partial preset decoding.
 public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
-    /// E3: spatial posterior NMF init, cross-window B(f) prior smoothing and
-    /// dictionary label alignment, harmonic-prior WPE modulation.
-    public var refineContinuity = false
-    /// Weight of the shared smoothed ambient prior blended with the per-window
-    /// estimate when `refineContinuity` is enabled (0 = fully local, 1 = fully shared).
-    public var crossWindowPriorBlend = 0.65
-    /// B3: start with neutral DSP prior and blend Music Understanding on a
-    /// fixed media-time axis instead of freezing first-prefix publication.
-    public var nonBlockingMusicPrior = false
-    /// B3: persist Music Understanding timelines to an on-disk cache directory.
-    public var persistMusicPrior = false
     /// E6: calibration-driven constant-power panner & target-coherence ambient map.
     public var parametricScene = false
     /// E7: state-space subband filter/smoother prior feeding covariance analysis.
-    public var stateSpacePrior = false
     /// 4.7: soft yaw compression past comfort zone instead of hard angle clamp.
     public var softYawLimit = false
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case refineContinuity, crossWindowPriorBlend, nonBlockingMusicPrior, persistMusicPrior
-        case parametricScene, stateSpacePrior, softYawLimit
+        case parametricScene, softYawLimit
     }
 
     public init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        refineContinuity = try c.decodeIfPresent(Bool.self, forKey: .refineContinuity) ?? false
-        crossWindowPriorBlend = try c.decodeIfPresent(Double.self, forKey: .crossWindowPriorBlend) ?? 0.65
-        nonBlockingMusicPrior = try c.decodeIfPresent(Bool.self, forKey: .nonBlockingMusicPrior) ?? false
-        persistMusicPrior = try c.decodeIfPresent(Bool.self, forKey: .persistMusicPrior) ?? false
         parametricScene = try c.decodeIfPresent(Bool.self, forKey: .parametricScene) ?? false
-        stateSpacePrior = try c.decodeIfPresent(Bool.self, forKey: .stateSpacePrior) ?? false
         softYawLimit = try c.decodeIfPresent(Bool.self, forKey: .softYawLimit) ?? false
         normalize()
     }
 
     public mutating func normalize() {
-        if !crossWindowPriorBlend.isFinite { crossWindowPriorBlend = 0.65 }
-        crossWindowPriorBlend = min(1, max(0, crossWindowPriorBlend))
     }
 }
 

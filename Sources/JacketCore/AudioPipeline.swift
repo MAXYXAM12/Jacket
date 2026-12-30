@@ -148,7 +148,6 @@ public enum AudioPipeline {
         spatial: SpatialPrepConfig? = nil,
         appleMastering: Bool = false,
         converter: SRCMode? = nil,
-        music: MusicGuidance = .init(),
         work: PreparationWork? = nil,
         spatialExportTailSeconds: Double = 0,
         isCancelled: @escaping @Sendable () -> Bool = { false }
@@ -298,17 +297,8 @@ public enum AudioPipeline {
         } else if let spatial {
             work?.stage("空间预处理 · " + spatial.layout.title)
             work?.startedSpatial = true
-            let prefix: ((SpatialChannels, Int) -> Void)?
-            if let callback = work?.prefix, !peakProtection, spatial.refine {
-                let measured = analysis
-                prefix = { channels, end in
-                    callback(PreparedAudio(buffer:buffer,analysis:measured,sourceSampleRate:sourceRate,
-                        filterInfo:kernel?.info,preparationMs:Date().timeIntervalSince(startedAt)*1000,
-                        truncatedFrames:rendered.truncatedFrames,spatial:channels,trace:trace(false,channels:nil)), end)
-                }
-            } else { prefix = nil }
-            spatialChannels = SpatialPreprocessor.process(stereo:buffer,config:spatial,music:music,
-                work:work,onPrefix:prefix,tailFrames:tailFrames,isCancelled:isCancelled)
+            spatialChannels = SpatialPreprocessor.process(stereo:buffer,config:spatial,
+                work:work,onPrefix:nil,tailFrames:tailFrames,isCancelled:isCancelled)
             if isCancelled() { throw AudioPipelineError.cancelled }
             guard let spatialChannels else { throw AudioPipelineError.conversionFailed("空间预处理失败") }
         }

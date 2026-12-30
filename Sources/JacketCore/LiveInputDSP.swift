@@ -42,10 +42,8 @@ final class LiveInputDSP: @unchecked Sendable {
     let config: SpatialPrepConfig
     let bypass: Bool
     private var late: SpatialRoomProcessor.LateField?
-    private var frontRoom: SpatialRoomProcessor.FrontRoom?
     private var online: OnlinePrimaryAmbient?
     private var simple: StreamingSpatialProcessor?
-    private var diffusion: AdaptiveDiffusion?
     private var diffusers: [SpatialScene.Mapper.Diffuser] = []
     let stereoFormat: AVAudioFormat, monoFormat: AVAudioFormat
     var algorithmDelay: Int { online?.delayFrames ?? 0 }
@@ -62,8 +60,6 @@ final class LiveInputDSP: @unchecked Sendable {
         if !bypass && layout == .adaptive {
             guard let p=OnlinePrimaryAmbient(sampleRate:rate,config:config) else { return nil }
             online=p
-            frontRoom = .init(rate:rate,config:config)
-            if config.ambient == .multiband { diffusion=config.makeDiffusion(rate:rate) }
             if config.ambient == .diffuse {
                 for (i,delay) in [0.0037,0.0037,0.0078,0.0078].enumerated() {
                     diffusers.append(.init(history:[Float](repeating:0,count:max(1,Int((rate*delay).rounded()))),gain:i<2 ? 0.53 : -0.47))
@@ -133,11 +129,9 @@ final class LiveInputDSP: @unchecked Sendable {
             guard channels.count==4, let a=buffer([channels[0]],format:monoFormat),
                   let b=buffer([channels[1]],format:monoFormat),
                   let bed=buffer([channels[2],channels[3]],format:stereoFormat) else { return nil }
-            guard let left=a.floatChannelData?[0],let right=b.floatChannelData?[0],
-                  frontRoom?.apply(left,right,0..<frames) != false else { return nil }
+            guard a.floatChannelData != nil,b.floatChannelData != nil else { return nil }
             let routed:[AVAudioPCMBuffer]
             switch config.ambient {
-            case .bed: routed=[]
             case .points:
                 guard let left=PCMWindow.view(bed,channel:0),let right=PCMWindow.view(bed,channel:1) else { return nil }
                 routed=[left,right]
@@ -145,18 +139,6 @@ final class LiveInputDSP: @unchecked Sendable {
                 let data=[channels[2].map{$0*0.5},channels[3].map{$0*0.5},
                           channels[2].map{$0*0.8660254},channels[3].map{$0*0.8660254}]
                 guard let q=buffer(data,format:SpatialScene.quadFormat(rate)) else { return nil }; routed=[q]
-            case .multiband:
-                guard let diffusion else { return nil }
-                let out=(0..<4).compactMap { _ in acquire(monoFormat) }
-                guard out.count==4 else { return nil }
-                for b in out { b.frameLength=AVAudioFrameCount(frames) }
-                let ptr=out.compactMap { $0.floatChannelData?[0] }
-                guard ptr.count==4 else { return nil }
-                for j in 0..<frames {
-                    let y=diffusion.process(channels[2][j],channels[3][j])
-                    ptr[0][j]=y[0]; ptr[1][j]=y[1]; ptr[2][j]=y[2]; ptr[3][j]=y[3]
-                }
-                routed=out
             case .diffuse:
                 var out:[AVAudioPCMBuffer]=[]
                 for i in diffusers.indices {
@@ -168,7 +150,7 @@ final class LiveInputDSP: @unchecked Sendable {
             }
             return (.init(layout:layout,buffers:[a,b],monoFormat:monoFormat,stereoBuffer:bed,routed:routed,lateBed:tail),original)
         }
-        if layout == .crossfeed || layout == .ambienceBed {
+        if layout == .crossfeed {
             guard let stereo=buffer(channels,format:stereoFormat) else { return nil }
             return (.init(layout:layout,buffers:[],monoFormat:nil,stereoBuffer:stereo),original)
         }

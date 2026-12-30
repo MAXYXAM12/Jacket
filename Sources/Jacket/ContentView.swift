@@ -551,7 +551,6 @@ private struct OutputStatusView: View {
         switch spatial.layout {
         case .adaptive: return "自适应 P/A"
         case .crossfeed: return "Crossfeed"
-        case .stereoMonitor, .speakerNatural: return "虚拟双音箱"
         default: return spatial.layout.title
         }
     }

@@ -25,12 +25,12 @@ public enum SpatialSettingsPanel: String, Identifiable, CaseIterable, Sendable {
     private var keywords: String {
         switch self {
         case .overview: return "起播 分块 Crossfeed 快捷 独听"
-        case .analysis: return "PA APES Wiener NMF WPE 乐器辅助 Music Understanding 主声保护 方向聚焦"
+        case .analysis: return "PA APES Wiener 主声保护 方向聚焦 置信保护"
         case .bands: return "MS 频段"
         case .scene: return "几何 距离 中置 声源方位 双音箱"
         case .ambient: return "扩散 环境发送 Mid Side 去相关"
         case .room: return "早反射 晚混响 FDN RT60 镜像"
-        case .renderer: return "HRTF PHASE HRIR BRIR HpTF 限幅"
+        case .renderer: return "HRTF HRIR BRIR HpTF 限幅"
         case .pose: return "追踪 校准 yaw 摄像头"
         }
     }

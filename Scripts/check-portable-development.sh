@@ -16,7 +16,6 @@ check() {
 check OutputRouteTransition OutputRouteChecks
 check SignalProbe SignalProbeChecks
 check LibraryPresence LibraryPresenceChecks
-check LateSendBudget LateSendBudgetChecks
 check BoundedPrefetchQueue BoundedPrefetchChecks
 check PrivatePCMStorage PrivatePCMStorageChecks
 check PoseFreshness PoseFreshnessChecks

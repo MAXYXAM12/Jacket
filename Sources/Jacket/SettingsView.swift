@@ -469,7 +469,7 @@ struct SettingsView: View {
     private var liveInputBanner: some View {
         SettingsCallout(
             tone: .info,
-            text: "实时输入在启动时读取一次空间快照：强制关闭 NMF/WPE 精修、独立中置/五方向、乐器辅助、多分辨率与 PHASE（回退 HRTF HQ）；P/A 统一使用因果在线 v1 公式，仅做 ±3000 ppm 时钟伺服 ASRC，不做整曲升频/峰值余量。运行中修改参数需重启输入生效。"
+            text: "实时输入在启动时读取一次空间快照：独立中置与自定义 HRIR 不参与实时输入，P/A 统一使用因果在线公式；仅做 ±3000 ppm 时钟伺服 ASRC，不做整曲升频/峰值余量。运行中修改参数需重启输入生效。"
         )
         .padding(.horizontal, 20)
         .padding(.top, 14)
