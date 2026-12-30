@@ -2,7 +2,7 @@ name: macOS checks
 
 on:
   push:
-    branches: [main, 'fix/**', 'integration/**', 'kimi', 'kimi/**']
+    branches: [main]
     paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', 'Scripts/clean-hfs-finderinfo.py', '.github/workflows/publish.yml', 'Experiments/**', 'Resources/Presets/**']
   pull_request:
     paths: ['Sources/**', 'Tests/**', 'Package.swift', 'Resources/Info.plist', '.github/workflows/macos-checks.yml', 'Scripts/package.sh', 'Scripts/clean-hfs-finderinfo.py', '.github/workflows/publish.yml', 'Experiments/**', 'Resources/Presets/**']

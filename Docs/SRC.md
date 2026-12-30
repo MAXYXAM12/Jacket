@@ -65,7 +65,7 @@ bin="$(swift build -c release -debug-info-format none --show-bin-path)"
 "$bin/JacketChecks" --dsp-only
 "$bin/JacketChecks" --apple-src
 "$bin/JacketChecks" --library-clock
-"$bin/Jacket" --album-fixture /tmp/Jacket-grid-$$.png
+"$bin/Jacket" --album-fixture $PWD/Jacket-grid-$$.png
 ```
 
 The sweep verifies 1,708 combinations of rate, passband, rejection, phase, design method and supported factor. The CSV uses synthetic impulses and steps measured at the Float32 playback boundary. T60 is measured separately before and after each peak at 0.1% of its magnitude. Image levels cover only the input band up to 20 kHz. The app validates the Float64 kernel over its specified bands and checks transition gain before rendering. Numbers near the Float32 precision limit cannot establish an audible ranking.
@@ -241,7 +241,7 @@ C 相对 A 的分频带双耳电平差（C − A，负数为 C 更暗）与群�
 
 若 DAC 要收 2× 信号而 HRTF 在源率跑，单引擎 `AVAudioEnvironmentNode` 输出源率格式会被 Core Audio 默认格式/采样率转换器转换（不是 Jacket FIR），要保持 Jacket FIR 就得引入独立源率子引擎或自定义实时 SRC 处理节点。C 离线全链（含 HRTF）比 A 快 **53–59%**（12 s 如 EXT-1 655.4 → 266.5 ms、FID-2 264.4 → 119.7 ms），**唯一可考虑的场景是固定头位、离线导出双耳文件且只追求导出速度并能接受 16 kHz 以上变暗**，不适合作为通用实时或高保真方案。
 
-### 6. B1 落地的工程条件与 Build 94 决定
+### 6. B1 落地的工程条件与当前结论
 
 若将来要把 B1 落到产品管线，必须满足以下条件（否则会吃掉性能收益或破坏正确性）：
 

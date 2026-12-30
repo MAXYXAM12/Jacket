@@ -446,6 +446,7 @@ func checkSpatialLabCore() throws {
         if upper.hasPrefix("OUT") {
             outCount += 1
             try sblExpect(!validated.spatial.usesIndependentCenter && validated.spatial.trackingEnabled && !validated.spatial.manualYawEnabled, "\(fileName) extreme externalization keeps LCR off and world-locked tracking on")
+            try sblExpect(validated.spatial.next.room.rawValue == "Apple Reverb", "\(fileName) OUT uses dense Apple factory reverb to avoid sparse FDN discrete echo repeats")
         }
         if upper.hasPrefix("CTR") {
             ctrCount += 1
