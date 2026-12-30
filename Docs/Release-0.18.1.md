@@ -1,8 +1,21 @@
-# Jacket 0.18.1（Build 96，`kimi` 分支）
+# Jacket 0.18.1（Build 97，`kimi` 分支）
 
-> **当前最新交付版本：Build 96 —— 请先阅读下方「Build 96 增补说明」「Build 95 增补说明」与「Build 94 增补说明」**。下文主体保留 Build 93 的里程碑记录，与当前版本不一致之处已在顶部增补和各节口径注记中说明。
+> **当前最新交付版本：Build 97 —— 请先阅读下方「Build 97 增补说明」「Build 96 增补说明」「Build 95 增补说明」与「Build 94 增补说明」**。下文主体保留 Build 93 的里程碑记录，与当前版本不一致之处已在顶部增补和各节口径注记中说明。
 
-## Build 96 增补说明（当前最新交付口径，版本 `0.18.1 (96)`）
+## Build 97 增补说明（当前最新交付口径，版本 `0.18.1 (97)`）
+
+- **版本与边界**：`CFBundleShortVersionString = 0.18.1`，`CFBundleVersion = 97`；只推 `kimi`、不发 GitHub Release、不推 `main`、不打 tag，推送后取消触发的远端 CI。
+- **内置精选扩为 8 个（原 6 个 JSON 零改动）**：
+  - 新增 `CIN-1 · 极端沉浸影院`（影音沉浸徽标）：Wiener P2（收缩 0.22）+ `.diffuse` E6（±65°/±128° 四点位、扩散度 0.95）+ Mid 0.42/Side 1.00 发送 + L/C/R 0.26 对白锚定；8 向 FDN 中厅晚场（`mediumHall` 1.75、FDN 设计低频 RT60 1.26 s、3.4 kHz 阻尼、晚场 −13 dB）；默认开分块流式渐进起播与 0.98× 头追。留出集外部化维度分 **92.8**（EXT-1 为 71.1）、`wrapAroundFraction` **0.710**、人声偏角 **+0.25°**、频谱误差 **1.39 dB**，低频 125 Hz RT60 实测 **1.26 s**。
+  - 新增 `OUT-1 · 低频极限外化`（极限外化徽标）：Wiener P2（收缩 0.22）+ `.points` ±115° + 前角 ±58°、Mid 0.45/Side 1.00，关 L/C/R；8 向 FDN（`mediumRoom`、设计 RT60 0.70 s、1.5 kHz 阻尼、晚场 −9 dB）+ 距离滚降比（半径 2.2 m/参考 1.0 m/滚降 1.7）突出低频房间场；1.0× 世界锁定头追。留出集外部化维度分 **98.1**、`wrap` **0.925**，单声道低频晚场 IACC **0.867**（对照 0.998）、晚/直达 **+2.0 dB**，音乐 LF 量感均值 **−0.05 dB**、单声道折叠最低 **−1.1 dB**；代价是耳谱误差约 **2.46 dB** 与原始输出响度较低（需调大音量）。
+  - 选参仅在 Dev 池（122 组外化 + 100 组影院去重候选，共 222 组）上进行；冻结后在完全不相交的 19 首留出曲目（6 曲风层、随机头位）与留出集人声上一次性验证，48k 与真实重采样 2× 96k 下 8 个预设安全门全过。
+- **长片流媒体验证**：`CIN-1` `PlaybackPlan` `streaming=true`/`canAppend=true`，60 秒曲库片段 2× 96k 下首块 **0.53 s** 就绪（整曲 2.54 s），分块与整曲最终双耳渲染 SNR **42.32 dB**、0 非有限样本；如实说明渐进分块总 CPU 墙钟更高（该样本 6.27 s vs 2.54 s）。
+- **PHASE 自动旁路 Hog（修复实测串音到扬声器问题）**：实测证明 PHASE `PHASEEngine` 无输出设备选择 API、只绑定系统默认输出，而 macOS 对设备取 Hog 后 ~150 ms 内把系统默认切到非独占设备（Jacket AUHAL 因显式设 `CurrentDevice` 不受影响，故 HRTF HQ 正常）。Build 97 起 PHASE 模式自动旁路/释放 Hog、保留用户偏好，进入 PHASE 时条件等待系统默认与设备标称率稳定后再排程，离开 PHASE 自动重取 Hog。BlackHole 产品链路实测：PHASE 初始播放与 HRTF HQ ↔ PHASE 热切换全程扬声器 `self=0`（不串扬声器）、Hog owner 按后端正确切换、输出精确 1000.00 Hz。
+- **非 Hog 自动同步 MIDI/设备采样率**：本地播放曲目/目标率改变且允许切钟时，即使 Hog 关闭也写入 `kAudioDevicePropertyNominalSampleRate`（仅设备支持速率）。BlackHole 实测在 `hogOwner = -1` 下自动从 48k 切到 **88.2k → 96k → 44.1k**，测试音全程 **1000.00 Hz** 不变调。
+- **Hog 暂停 1.5 秒自动释放与恢复**：新增默认开启的 `hogPauseAutoReleaseEnabled`（「输出与电平」页开关）与 `hogStatusSummary` 状态显示，延迟常量 1.5 s（`UpsamplingDevicePolicy.hogPauseReleaseDelaySeconds`）。BlackHole 实测：暂停 0.9 s 仍独占、2.1 s 释放（owner `-1`）；释放期间模拟第三方把时钟改为 48 kHz 后，恢复播放自动重新独占、时钟锁回 **88.2 kHz**、输出 **1000.00 Hz** 正常；快速暂停 0.4 s 恢复不释放、开关关闭不释放、`stop()` 正常释放。
+- **参数目录**：保持 **81 键** 不变；`Resources/Presets/README.md`（随包 App 与 DMG `精选预设/预设说明.md`）已扩为 8 个完整说明与实测表。
+
+## Build 96 增补说明（历史口径，版本 `0.18.1 (96)`）
 
 - **版本号**：`CFBundleShortVersionString = 0.18.1`，`CFBundleVersion = 96`。发布边界不变：只推 `kimi` 分支并在本地构建 DMG，不发 GitHub Release、不推 `main`、不打 tag；push 后取消触发的远端 CI。
 - **6 个内置预设全部配套 Jacket 2×**：EXT-1/2（原本已 2×）、FID-1/2、CTR-1/2 统一为 `upsampling = true`、`factor = 2`、`converter = "jacket"`，后端均为 `HRTF HQ`（实测 HRTF HQ 在 2× 下 16/18/19/20 kHz 多保留 +0.64/+1.60/+2.29/+3.06 dB）。应用 2×/4× 预设时自动把本设备「优先固定 96k」置为 `false`，避免劫持预设倍率。

@@ -35,6 +35,48 @@ public enum UpsamplingDevicePolicy {
         return base.compatibleWithConversion(inputRate: sourceRate, outputRate: targetRate)
     }
 
+    /// Pause this long before Hog auto-release yields the device to other apps.
+    public static let hogPauseReleaseDelaySeconds: Double = 1.5
+
+    public static func effectiveHogEnabled(userHogEnabled: Bool, isPhaseBackend: Bool) -> Bool {
+        userHogEnabled && !isPhaseBackend
+    }
+
+    /// Nominal rate to write to a device without Hog. Only returns a rate when
+    /// the caller opted in, clock changes are allowed, the rate actually changes
+    /// by more than 1 Hz, and the device reports support for that exact rate.
+    public static func nonHogNominalRateTarget(
+        requestedRate: Double,
+        currentRate: Double,
+        allowRateChange: Bool,
+        syncWithoutHog: Bool,
+        isSupported: (Double) -> Bool
+    ) -> Double? {
+        guard syncWithoutHog, allowRateChange,
+              requestedRate.isFinite, requestedRate > 0, currentRate.isFinite,
+              abs(currentRate - requestedRate) > 1 else { return nil }
+        guard isSupported(requestedRate) else { return nil }
+        return requestedRate
+    }
+
+    public static func shouldReleaseHogOnPause(
+        userHogEnabled: Bool,
+        pauseAutoReleaseEnabled: Bool,
+        isPhaseBackend: Bool,
+        isPlaying: Bool,
+        isLoading: Bool,
+        hasPreparedTrack: Bool,
+        hogOwnedBySelf: Bool,
+        alreadyReleased: Bool,
+        pausedDuration: Double,
+        delaySeconds: Double = hogPauseReleaseDelaySeconds
+    ) -> Bool {
+        userHogEnabled && pauseAutoReleaseEnabled && !isPhaseBackend
+            && !isPlaying && !isLoading && hasPreparedTrack
+            && hogOwnedBySelf && !alreadyReleased
+            && pausedDuration.isFinite && pausedDuration >= delaySeconds
+    }
+
     public static func isBuiltInLikeDevice(
         name: String,
         uid: String,

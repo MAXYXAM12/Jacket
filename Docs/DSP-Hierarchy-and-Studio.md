@@ -1,6 +1,6 @@
 # Jacket DSP 逻辑层级与设置中心说明
 
-适用版本：Jacket 0.18.1（Build 96，`kimi` 分支，未发布 GitHub Release 的本地验证版；Build 96 新增按源时钟家族独立滤波 `filter44k`/`filter48k`、6 个内置预设统一配套 Jacket 2×、按内置/外置设备与空间开关区分的采样率策略 `UpsamplingDevicePolicy`；Build 93 首次建立 80 键与纯 HRTF HQ 目录，Build 94 重新加入 PHASE 实验后端与 `next.backend` 变为 81 键，Build 95 将两款外部化预设默认头动追踪开启并设灵敏度 2.0、内置预设扩为 6 个（新增 `CTR-1`/`CTR-2` 中心结像稳定预设）并加入「中心结像稳定」评测目标）。本文说明当前真实的 DSP 层级、参数目录、`SpatialPrepConfig` 语义与设置页信息架构。0.18.1 起 UI 彻底不再显示 L 编号；内部诊断 `inspect` 仍按 11 级建模用于探针与测试报告。
+适用版本：Jacket 0.18.1（Build 97，`kimi` 分支，未发布 GitHub Release 的本地验证版；Build 97 新增 `CIN-1`/`OUT-1` 两款极端预设（内置扩为 8 个，目录仍 81 键）、PHASE 自动旁路 Hog 独占、非 Hog 自动同步设备标称采样率、Hog 暂停 1.5 秒自动释放与播放重独占；Build 96 新增按源时钟家族独立滤波 `filter44k`/`filter48k`、6 个内置预设统一配套 Jacket 2×、按内置/外置设备与空间开关区分的采样率策略 `UpsamplingDevicePolicy`；Build 93 首次建立 80 键与纯 HRTF HQ 目录，Build 94 重新加入 PHASE 实验后端与 `next.backend` 变为 81 键，Build 95 将两款外部化预设默认头动追踪开启并设灵敏度 2.0、内置预设扩为 6 个（新增 `CTR-1`/`CTR-2` 中心结像稳定预设）并加入「中心结像稳定」评测目标）。本文说明当前真实的 DSP 层级、参数目录、`SpatialPrepConfig` 语义与设置页信息架构。0.18.1 起 UI 彻底不再显示 L 编号；内部诊断 `inspect` 仍按 11 级建模用于探针与测试报告。
 
 ## 1. 当前处理链的关键规则
 
@@ -127,6 +127,12 @@ P/A 分解与保护（仅 adaptive 且 blend > 0：协方差 v1 / Wiener P2 / AP
 - **为什么回退选 Kaiser 18k/120dB（本机真实重采样实测）**：严格线性相位；0–18 kHz 最大偏差实测 **0.0000 dB**（17.5k、18k 均 +0.000 dB，18 kHz 以内完美）；Jacket 原生口径（真实插值脉冲主瓣 ±0.5 ms 外等长窗）前/后振铃能量比为 **−48.9 / −48.8 dB**（44.1k 源，优于 19k/120 的 −41.6/−41.1 dB、19k/140 的 −40.1/−39.6 dB 与 18k/150 的 −45.4/−45.7 dB）和 **−70.9 dB**（48k 源，优于 19k/140 的 −54.4 dB），远好于 Apple Mastering 的 −28.1 dB；同时抽头更少、群延迟更低（44.1k→192k 为 93 taps / 1.04 ms vs 19k/120 的 123 taps / 1.38 ms；48k→192k 为 69 taps / 0.71 ms），阻带仍有约 126 dB 抑制。代价恰为允许的 18 kHz 以上边缘让位：44.1k 源 19k −0.25 dB、20k −5.7 dB；48k 源 19k 仅 −0.04 dB、20k −0.99 dB。
 - **Hog 锁钟事实**：未开 Hog 独占时 DAC 物理时钟保持当前值（例如 External Headphones 实测为 44.1 kHz），Jacket 内部目标率即便升到 192 kHz，引擎输出端仍会经 Core Audio 转回 DAC 当前时钟；只有开 Hog 且允许切钟（播放中）时 DAC 才真正锁到目标采样率。
 
+### Hog 与输出时钟策略（Build 97 更新）
+
+- **PHASE 自动旁路 Hog**：`isHogBypassedForPhase = spatialSettings.enabled && !previewingExport && spatialSettings.usesPhase`。`AudioPlayer.configureOutputDevice` 传 `hogEnabled: hogModeEnabled && !isHogBypassedForPhase`，非 Hog 分支同时 `releaseHog` 释放本进程已持有的独占；PHASE 引擎只读系统默认设备，因此进入 PHASE 时轮询等待「系统默认输出 == 所选设备」且「设备标称率 == 目标率」连续稳定后才排程（令牌 `phaseBackendTransitionToken` 防重入，`loadCurrent`/`stop` 递增令牌取消过期任务），避免释放 Hog 的异步默认切换导致 PHASE 串到扬声器或尾回调早触发；离开 PHASE 立即恢复用户 Hog 偏好并重排。
+- **非 Hog 标称率同步**：`OutputDeviceManager.configure` 新增默认关闭参数 `syncNominalRateWithoutHog`（WebAudioBridge 与既有测试默认 `false` 不变）。`AudioPlayer.configureOutputDevice` 传 `true`，由纯函数 `UpsamplingDevicePolicy.nonHogNominalRateTarget` 决定（要求 `allowRateChange`、速率差 >1 Hz、`supports` 设备支持），写 `kAudioDevicePropertyNominalSampleRate` 并复用与 Hog 分支相同的 800 ms 异步时钟稳定等待；正在非独占播放中改偏好不改钟。
+- **Hog 暂停自动释放状态机**：利用现有 0.1 s `tick()` 调 `updateHogPauseRelease()`（无额外定时器/Task 竞态），暂停时长达到 `UpsamplingDevicePolicy.hogPauseReleaseDelaySeconds`（1.5 s）且满足纯函数 `shouldReleaseHogOnPause` 全部条件才 `releaseIfOwned` 并置 `@Published hogReleasedOnPause = true`；恢复统一收口在 `togglePlay` 与 `schedule(autoplay:)` 前的保护函数：释放过时先 `engine.stop()` 强制非复用图重建，重取 Hog 并锁回 `playbackSampleRate`（带 settle）后再排 PCM，避免暂停期第三方改钟导致跑调或静默图。
+
 ### 升频位置（Build 94 实测结论摘要）
 
 Build 94 **保持现状方案 A（先 SRC 到目标率 → 在目标率跑 `SpatialPreprocessor` → 在目标率跑 HRTF HQ）不改管线**。本地整曲播放（`AudioPipeline.prepare` 的 `renderPass` → `SpatialPreprocessor.process`，`AudioPipeline.swift:290-301`）与离线 WAV 导出（`SpatialWAVExport`）都是这个顺序；只有 Hog 独占且允许切钟时才改 DAC 物理时钟，否则由引擎/Core Audio 做输出端 SRC；实时外部输入不做整曲 FIR 升频，只跑 ±3000 ppm ASRC。
@@ -250,7 +256,7 @@ PHASE 后端不使用上述两个 Jacket 房间引擎的输出路径，而是把
 | 分组 | 页面（导航 ID） | 作用 | 兼容的旧导航 ID |
 | --- | --- | --- | --- |
 | 聆听 | 声音主页 `home` | 4 张一键听感目标卡、5 个宏观旋钮、无编号实时链路透视、静态健康提示 | — |
-| 聆听 | 参数预设 `presets` | 6 个内置精选预设（2 EXT + 2 FID + 2 CTR，按外部化/保真/中心结像分组徽标）、载入草稿、导出 JSON 与我的预设库 | `presets` |
+| 聆听 | 参数预设 `presets` | 8 个内置精选预设（2 EXT + 2 FID + 2 CTR + 1 CIN 影音沉浸 + 1 OUT 极限外化，分类徽标颜色区分，全部统一 2× 与分家族滤波）、载入草稿、导出 JSON 与我的预设库 | `presets` |
 | 空间与测量 | 空间调校 `spatial` | `SpatialStudioScope.spatialMain`：4 个分段菜单 + 简洁/进阶/专家 | `advanced` |
 | 空间与测量 | 双耳与头动 `binaural` | `SpatialStudioScope.binauralHead`：2 个分段菜单 + 简洁/进阶/专家 | — |
 | 空间与测量 | 探针与评测 `lab` | 体检与对比、统筹寻优、方向与标定、链路检查 | `probe` |

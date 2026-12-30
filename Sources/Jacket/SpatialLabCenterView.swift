@@ -729,7 +729,7 @@ private struct LabCheckupView: View, Equatable {
                                     Text(item.preset.name).font(.system(size: 12))
                                     Text(item.category)
                                         .font(.system(size: 9.5))
-                                        .foregroundStyle(item.category == "外部化" ? Color.blue : (item.category == "保真" ? Color.purple : Color.secondary))
+                                        .foregroundStyle(item.category == "外部化" ? Color.blue : (item.category == "保真" ? Color.purple : (item.category == "中心结像" ? Color.teal : (item.category == "影音沉浸" ? Color.orange : (item.category == "极限外化" ? Color.indigo : Color.secondary)))))
                                 }
                             }
                             .toggleStyle(.checkbox)

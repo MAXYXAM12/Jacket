@@ -192,7 +192,8 @@ public enum OutputDeviceManager {
         hogEnabled: Bool,
         requestedSampleRate: Double,
         deviceID requestedDeviceID: AudioDeviceID? = nil,
-        allowSampleRateChange: Bool = true
+        allowSampleRateChange: Bool = true,
+        syncNominalRateWithoutHog: Bool = false
     ) -> OutputConfigurationResult {
         let deviceID = requestedDeviceID ?? defaultOutputDeviceID()
         guard deviceID != 0 else {
@@ -206,6 +207,17 @@ public enum OutputDeviceManager {
             var message: String?
             if let error = releaseHog(deviceID) {
                 message = error
+            }
+            if let target = UpsamplingDevicePolicy.nonHogNominalRateTarget(
+                requestedRate: requestedSampleRate,
+                currentRate: nominalSampleRate(deviceID),
+                allowRateChange: allowSampleRateChange,
+                syncWithoutHog: syncNominalRateWithoutHog,
+                isSupported: { supports(nominalSampleRate: $0, deviceID: deviceID) }
+            ) {
+                if let error = setNominalRateAndSettle(deviceID, rate: target), message == nil {
+                    message = error
+                }
             }
             return OutputConfigurationResult(info: info(for: deviceID), message: message)
         }
@@ -221,16 +233,8 @@ public enum OutputDeviceManager {
             // to 96 kHz) makes playback run at the wrong speed, i.e. the pitch
             // shifts.
             if abs(nominalSampleRate(deviceID) - requestedSampleRate) > 1 {
-                if let error = setNominalSampleRate(deviceID, rate: requestedSampleRate) {
+                if let error = setNominalRateAndSettle(deviceID, rate: requestedSampleRate) {
                     messages.append(error)
-                }
-                // The re-clock is asynchronous on the built-in jack (measured
-                // 0–370 ms). Starting AUHAL before it settles makes the output
-                // unit keep the old stream format, which changes the pitch.
-                var waited = 0
-                while waited < 800, abs(nominalSampleRate(deviceID) - requestedSampleRate) > 1 {
-                    Thread.sleep(forTimeInterval: 0.01)
-                    waited += 10
                 }
             }
             let clockRate = nominalSampleRate(deviceID)
@@ -269,7 +273,7 @@ public enum OutputDeviceManager {
         return releaseHog(resolvedID)
     }
 
-    private static func defaultOutputDeviceID() -> AudioDeviceID {
+    public static func defaultOutputDeviceID() -> AudioDeviceID {
         var deviceID = AudioDeviceID(0)
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -537,6 +541,20 @@ public enum OutputDeviceManager {
             return false
         }
         return ranges.contains { rate >= $0.mMinimum - 0.5 && rate <= $0.mMaximum + 0.5 }
+    }
+
+    private static func setNominalRateAndSettle(_ deviceID: AudioDeviceID, rate: Double) -> String? {
+        if let error = setNominalSampleRate(deviceID, rate: rate) {
+            return error
+        }
+        // Re-clocking is asynchronous on the built-in jack (measured 0–370 ms).
+        // Starting AUHAL before it settles keeps the old stream format and shifts pitch.
+        var waited = 0
+        while waited < 800, abs(nominalSampleRate(deviceID) - rate) > 1 {
+            Thread.sleep(forTimeInterval: 0.01)
+            waited += 10
+        }
+        return nil
     }
 
     private static func setNominalSampleRate(_ deviceID: AudioDeviceID, rate: Double) -> String? {

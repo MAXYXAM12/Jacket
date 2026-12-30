@@ -1,9 +1,90 @@
 # Build 94 增补报告：PHASE 修正版回归、升频位置与 Float64/Float32 精度调查
 
-> **版本与口径**：当前最新交付为 `0.18.1 (96)`（Build 96 新增分源家族滤波、6 预设统一配套 2× 与设备感知升频策略，见下方 Build 96 增补；Build 94/95 章节保留当时里程碑记录） · 分支 `kimi` · 本机实测与构建日期 2026-12-30。
+> **版本与口径**：当前最新交付为 `0.18.1 (97)`（Build 97 新增 2 款极端预设使内置达 8 个、PHASE 自动旁路 Hog、非 Hog 采样率同步与 Hog 暂停自动释放，见下方 Build 97 增补；Build 96/95/94 章节保留当时里程碑记录） · 分支 `kimi` · 本机实测与构建日期 2026-12-30。
 > **重要历史口径提示**：本文件下方紧跟的第 1–N 节及后续章节为 **Build 91（0.17.1）、Build 92（0.18.0）与 Build 93（0.18.1）** 各历史节点的里程碑记录原文。其中关于「PHASE 彻底删除、不再加回」「参数目录 80 键」「参数目录 103 键 / 6 预设」等描述仅对应当时的构建状态；**当前交付版本的一切结论以本 Build 94 增补章节为准**。下文引用的本机实测原始数据均来自本机独立实验记录与本机 CoreAudio 实测日志，曲目仅以留出集 ID 或曲风层描述标识。commit SHA 与最终 DMG SHA256 记录在随交付提供的本地工作报告与 `.dmg.sha256` 文件中；本报告统一以 git `kimi` 分支最新提交和随附 `.dmg.sha256` 为准。
 
-## Build 96 增补报告：分源家族滤波、6 预设统一配套 2×、设备感知采样率策略与非整数倍升频调查
+## Build 97 增补报告：两款极端预设（CIN-1/OUT-1）与 Hog/PHASE/非独占采样率三项输出策略改进
+
+
+## Build 97 新增两款极端预设：`CIN-1`（极端沉浸影院）与 `OUT-1`（低频极限外化）
+
+两款预设都在原有 6 个基础上新增，原 6 个 JSON 文件参数零改动。参数目录仍为 81 键（全部使用现有参数组合，无新增目录键），均为 canonical `exported()` JSON。
+
+### 选参纪律与候选规模
+
+- **开发集与留出集完全隔离**：候选筛选只从曲库 manifest 的 **Dev 集（108 首）** 抽样片段。低频外化累计评测 **122 组**去重空间配置（跨 4 轮，每轮在 10 个固定的「曲目片段 × 头位 yaw（−32°…+30°）」场景上配对比较）；影院方向累计评测 **100 组**去重空间配置（在 10 个 OST/Live/摇滚/人声/电子开发集片段上配对比较）。
+- **留出集一次性验证**：参数写入文件并规范化后，才在**完全不重叠的 `heldoutIDs` 19 首留出曲目片段**（覆盖 6 个曲风层，各自配不同头位 yaw）与**留出集人声 `HOLD-062` 中置通道**上一次性测试，未按留出结果回头改参。脚本核验调参曲目与留出曲目 ID 交集为 **0**。8 个预设（新 2 + 原 6）在 **48 kHz 原生率**与 **96 kHz 2× 率**（先用 Halfband 把输入真实重采样到 96k 再跑 96k 全链 P/A 与房间渲染）下分别测量。
+- **自建低频测量口径的原因**：产品 Lab 的 `spectrumErrorDb` 网格从 250 Hz 起、晚场 IACC 限 500 Hz–4 kHz；而普通音乐在 35–80 Hz 窄带的 `max|IACC|`（允许时差对齐后取峰）对所有预设几乎都等于 1——因为真实外部点源本身就是双耳相干的，高 IACC 不等于在脑内。因此本测试额外对候选输入 **30–250 Hz 带限纯单声道噪声（L=R）**，提取全链双耳脉冲响应（含 FDN `lateBed` 与房间镜面），测直达窗（0–6 ms）与晚场窗（60–300 ms）IACC、晚场/直达能量比及 15 个全周角 HRTF 基准的 NNLS 方向投影（±25° 头位平均）；音乐指标同时报告零滞后相关 `rho0`、低频增益平衡与单声道折叠保护。
+
+### 留出集实测对照（各率为同一组 19 首留出场景均值；8 个预设在两种速率下 Lab `gate` 全部通过）
+
+| 预设 | 采样率 | 外部化维度子分 | `wrapAroundFraction` | 耳谱误差 dB ↓ | 梳状 dB ↓ | mean Si-SDR dB | 单声道低频晚场 IACC ↓ | 单声道低频晚/直达 dB | 音乐 80–160 Hz `rho0` | 音乐 160–300 Hz `rho0` | LF 量感均值 / 最低 dB | LF 单声道折叠最低 dB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `OUT-1` | 48 kHz | **97.5** | 0.926 | 2.44 | 1.59 | 11.9 | 0.869 | +0.8 | 0.934 | 0.739 | -0.04 / -1.7 | -1.1 |
+| `OUT-1` | 96 kHz | **98.1** | 0.925 | 2.46 | 1.65 | 12.3 | 0.867 | +2.0 | 0.934 | 0.739 | -0.05 / -1.8 | -1.1 |
+| `EXT-1` | 48 kHz | **70.6** | 0.304 | 1.16 | 0.94 | 10.2 | 0.999 | -2.5 | 0.969 | 0.861 | +0.30 / -0.6 | -0.7 |
+| `EXT-1` | 96 kHz | **71.1** | 0.319 | 1.17 | 0.94 | 10.5 | 0.998 | -2.7 | 0.969 | 0.861 | +0.30 / -0.6 | -0.7 |
+| `EXT-2` | 48 kHz | **69.9** | 0.299 | 1.24 | 0.88 | 12.0 | 0.999 | -2.5 | 0.970 | 0.869 | +0.30 / -0.7 | -0.7 |
+| `EXT-2` | 96 kHz | **70.6** | 0.319 | 1.25 | 0.86 | 12.5 | 0.998 | -2.7 | 0.970 | 0.869 | +0.30 / -0.7 | -0.7 |
+| `CIN-1` | 48 kHz | **92.4** | 0.705 | 1.38 | 1.57 | 11.9 | 0.966 | -1.5 | 0.964 | 0.856 | +0.36 / -1.1 | -1.0 |
+| `CIN-1` | 96 kHz | **92.8** | 0.710 | 1.39 | 1.60 | 12.3 | 0.947 | -1.3 | 0.964 | 0.856 | +0.36 / -1.1 | -1.0 |
+| `CTR-2` | 48 kHz | **70.8** | 0.255 | 1.21 | 0.89 | 10.7 | 0.999 | -2.4 | 0.967 | 0.852 | +0.22 / -0.8 | -0.7 |
+| `CTR-2` | 96 kHz | **71.2** | 0.270 | 1.22 | 0.85 | 11.0 | 0.998 | -2.6 | 0.967 | 0.852 | +0.22 / -0.8 | -0.7 |
+
+
+### 影院与中心结像补充实测（留出集）
+
+- **`CIN-1` 对白与环绕**：留出集人声（`HOLD-062` 中置对白刺激）静态偏角仅 **+0.25°（96k）/ +0.30°（48k）**（对比 EXT-1 +0.76°/+0.74°、CTR-2 +0.73°/+0.71°）；音乐相关 IR 的中频侧后（|az|≥60°）能量占比 **0.60（96k）/ 0.55（48k）**，后方（|az|≥100°）占比 **0.30（96k）/ 0.24（48k）**。纯 FDN 晚场实测 125 Hz 带 T20 RT60 **1.26 s**、宽带 T20 **0.81 s**（`lateDampingHz = 3400` 让 3.4 kHz 以上高段快衰减，低频房间铺开而高频人声尾音收得快）。耳谱误差 **1.38–1.39 dB**，明显低于强外化点源方案常见的 2 dB 左右。
+- **为什么不用「总混音 ILD 漂移」给 CIN/OUT 的排名做单一裁决**：`CenterLockProbe` 的角度表由单一点源 HRTF ILD 标定，适用于追踪单一中置声源；当环境去相关场强提高后，左右耳总能量趋于相等（ILD→0），点源查表会把扩散场读出虚假的偏角/漂移。实测同一组追踪链参数下，纯人声刺激测得的动态漂移在各 CIN 候选间变化很小（约 11.8–12.6° RMS），而总混音读数随环绕扩散比例从 ~11° 变到 ~16°。因此 CIN 选型以「留出音乐 IR 方向分布 + 对白频谱/直混比 + 人声刺激偏角」为主，点源 ILD 口径如实并列为参考。
+- **`OUT-1` 低频外推与物理边界（诚实说明）**：单声道 30–250 Hz 激励下晚场 IACC 从各对照预设的 **0.998–0.999 降到 0.867（2×）/ 0.869（48k）**，晚场/直达能量比从 −2.5~−2.7 dB 提升到 **+2.0 dB（96k）/ +0.8 dB（48k）**；19 首留出音乐上 80–160 Hz 零滞后相关从 0.967–0.973 降到 **0.934**、160–300 Hz 从 0.852–0.889 降到 **0.739**，同时低频量感均值只 **−0.05 dB**（19 个场景最差 −1.8 dB），LF 单声道折叠最低 **−1.1 dB**（比不相关立体声自然折叠 −3 dB 还高，无反相抵消）。官方 `externalization` 维度子分 **98.1（96k）/ 97.5（48k）**，`wrapAroundFraction` **0.925/0.926**（约 EXT-1 的 3 倍）。
+  - **代价**：这是刻意「极端」预设——耳谱误差升至 **2.44–2.46 dB**（EXT-1 为 1.16 dB，低染色不如 EXT/FID），距离滚降压低干声直达使**原始输出电平比参考低约 5 dB**（等响需开大音量约 5 dB；同时数字余量更大，契合本预设假定后级 Core Audio 有充足衰减的前提）。注意 `externalization` 目标加权总分（0.51–0.54）因权重同时惩罚音色与静态锁定而低于其外部化子分，属预期定位差异。
+  - **物理极限**：Jacket `adaptive` P/A 的 `bassProtection` 与 STFT 频率分辨率使**纯 35–60 Hz 单声道次低频**仍主要保留在前方主声总线；改善最显著的频段是 **80–300 Hz 低频段与 30–250 Hz 房间扩散尾场**。头戴耳机在 <60 Hz 本身缺乏生理 ITD/ILD 方向线索，个人 HRIR、耳机密封与世界锁定头追开关都会影响实际「头外感」。建议实听后微调：若觉得低频太散可略降 `lateLevelDb` 或距离滚降；若喜欢 EXT 的夸张转头牵引可把灵敏度从 1.0 改到 2.0。
+
+### 长片流媒体路径实测（`CIN-1`）
+
+在 60 秒真实曲库混合片段上、2× 目标 96 kHz 下走产品 `AudioPipeline.prepare`：
+
+- `PlaybackPlan` 返回 `streaming = true`、`canAppend = true`（可分块渐进起播）。分块流式**首块前缀 0.53 s 就绪**（整曲准备完成需 **2.54 s**），共回调 6 次渐进前缀；流式完成与整曲准备的最终双耳图渲染对比 **SNR = 42.32 dB**、0 非有限样本、输出帧数完全一致（重叠块重算只带来窗口边界微差）。
+- 代价是分块流式**整段总计算耗时更高**（本机该 60 秒片段总墙钟 6.27 s vs 整曲 2.54 s，约 2.5× 计算量换取 0.53 s 即时起播和长曲分块/磁盘缓冲能力），适合电影/剧集等长内容；分块窗口导出 WAV 时帧数上限从 6400 万帧提高到 5.2 亿帧（96 kHz 下约 90 分钟）。
+
+
+
+### Hog / PHASE / 非独占采样率三项功能的实现与 BlackHole 端到端实测
+
+#### 1. PHASE + Hog 根因与修复
+
+- **现象与根因（实测链）**：用 Objective-C runtime 导出 `PHASEEngine` 全部方法，确认公开 API **没有任何输出设备选择属性**；`PhaseTransport` 用 `PHASEEngine(updateMode: .automatic)`，内部输出单元走系统默认输出。而纯 CoreAudio 最小实验测得：对某设备写入 `kAudioDevicePropertyHogMode = 自身 PID` 后，macOS **~150 ms 内把系统默认输出切到非独占设备（本机 MacBook Pro Speakers）**，且 Hog 期间调用 `setDefault` 即使返回 `noErr` 默认也不变，释放 Hog 后才恢复。HRTF HQ 因 `lockEngineToSelectedDevice` 直接对 AUHAL 设 `kAudioOutputUnitProperty_CurrentDevice` 而不受影响；PHASE 在 Hog 下却通过「系统默认 = 扬声器」把声音开到了扬声器上（实测产品路径中 `MacBook Pro Speakers` 出现本进程 `DeviceIsRunning = 1`，而 HRTF HQ 同条件为 0）。
+- **修复设计**（Build 97）：
+  - 纯函数 `UpsamplingDevicePolicy.effectiveHogEnabled(userHogEnabled:isPhaseBackend:)`：PHASE 活跃时有效 Hog 恒为 `false`，但 `hogModeEnabled` 用户偏好原样保存；`isHogBypassedForPhase` 公开只读属性供 UI 与链路验证显示「自动旁路（偏好保留）」而不误报链路失败。
+  - 进入 PHASE 时立即释放本进程持有的 Hog，并在延迟任务中**条件轮询**（每 50 ms，最多 30 次）直到系统默认输出 == 所选设备且设备标称率 == 目标率连续两轮稳定后才排程；用 `phaseBackendTransitionToken` 防重入（`applySpatialSettingsChange`/`loadCurrent`/`stop` 递增），不在延迟窗口内清空 `isPlaying` 意图。排程前再次 `setDefaultOutputDeviceIfNeeded` 对齐系统默认。离开 PHASE 时立即恢复 Hog 偏好并重排已准备 PCM（或 `.audio` 走整曲重载）。UI 在 Hog 开关下给出橙色旁路说明和实时 `hogStatusSummary`。
+
+#### 2. 非 Hog 自动同步设备/MIDI 标称采样率
+
+- `OutputDeviceManager.configure` 新增默认参数 `syncNominalRateWithoutHog: Bool = false`（不改 WebAudioBridge 与旧测试行为）。`!hogEnabled` 分支仍先 `releaseHog`，再按纯函数 `UpsamplingDevicePolicy.nonHogNominalRateTarget`（`syncWithoutHog && allowRateChange`、速率差 >1 Hz、设备 `supports`）写入 `kAudioDevicePropertyNominalSampleRate`，并复用抽取出的 `setNominalRateAndSettle`（与 Hog 分支完全相同的 800 ms 异步时钟稳定等待）。`AudioPlayer.configureOutputDevice` 传 `syncNominalRateWithoutHog: true` 且 `allowRateChange` 在非独占正在播放时禁止强行改钟。
+
+#### 3. Hog 暂停自动释放（默认 1.5 s）与播放重独占
+
+- 开关 `hogPauseAutoReleaseEnabled`（UserDefaults `output.hogPauseAutoRelease`，默认 `true`）与延迟常量 `UpsamplingDevicePolicy.hogPauseReleaseDelaySeconds = 1.5`。状态机在现有 0.1 s `tick()` 中执行，无额外线程/Task；纯判定 `shouldReleaseHogOnPause` 检查用户 Hog 偏好、自动释放开关、非 PHASE、非播放、非加载、已有准备曲目、当前由本进程持有 Hog 且未释放、暂停时长 ≥ 1.5 s 才释放并置 `@Published hogReleasedOnPause = true`。
+- 恢复保护在 `togglePlay` 播放分支（`resetPausedEngineForHogReacquireIfNeeded`）和 `schedule(autoplay:)`（`restoreHogBeforeScheduleIfNeeded`）双处收口：一旦处于暂停释放态、或 Hog 未持有、或设备时钟与 `playbackSampleRate` 偏差 >1 Hz，先停引擎强制非复用图，重新 `OutputDeviceManager.configure(hogEnabled: true, allowSampleRateChange: true)` 重取独占并锁回时钟，再排 PCM 播放。`hogModeEnabled` 手动关闭或关闭 `hogPauseAutoReleaseEnabled` 也会按预期释放/补独占。
+
+#### 4. BlackHole 虚拟声卡端到端实测（产品 `AudioPlayer` + Process Tap 抓 PCM，完全不碰用户耳机与正在运行的实例）
+
+- **场景 A（PHASE 与 Hog，测试音 1000 Hz，44.1k 源 2× 目标 88.2k）**：
+  - PHASE 直接起播且用户 `hogModeEnabled = true`：实测 `isHogBypassedForPhase = true`、`bhHog = -1`（未持 Hog）、`hogPref = 1`（偏好保留）、BlackHole 标称率 `88200`、系统默认输出 ID == BlackHole、播放中 `isPlaying = true`，抓 PCM RMS −16.72 dB、精确 **1000.00 Hz**，同时扬声器 `self = 0`。
+  - PHASE → HRTF HQ 热切换：`bhHog` 变为本测试进程 PID（自动恢复 Hog 独占）、播放中、精确 1000.00 Hz。
+  - HRTF HQ（Hog 独占中）→ PHASE 热切换：`bhHog` 回到 `-1`（自动释放），`isPlaying = true`，抓 PCM −16.72 dB、精确 **1000.00 Hz**，BlackHole 在跑、**扬声器 `self = 0`**（无串音）。切换前的条件稳定轮询也通过了未开 Hog 对照场景（未开 Hog 热切换 5 次采样 `currentTime` 以 0.50 s 步进平滑前进）。
+- **场景 B（非 Hog 采样率自动同步）**：关闭 Hog、开启 2× 升频，顺序播放 44.1k 源（2×）→ 48k 源（2×）→ 关闭升频播 44.1k 源，BlackHole 标称率自动变为 **88200 → 96000 → 44100 Hz**，全程 `hogOwner = -1`，抓 PCM 均为 **1000.00 Hz**（−16.32 dB，不变调）。
+- **场景 C（Hog 暂停自动释放）**：播放中独占正常（owner = 测试 PID、88.2 kHz）；暂停 **0.2 s / 0.9 s** 仍独占（`releasedFlag = 0`），暂停 **2.1 s** 释放（owner `-1`、`releasedFlag = 1`，状态文案「暂停已临时释放独占」）。随后模拟第三方把设备时钟写为 **48000 Hz** 再恢复播放：自动重新独占（owner == 测试 PID）、时钟恢复 **88200 Hz**、抓 PCM **1000.00 Hz**（不变调）；快速暂停 0.4 s 即恢复则**不释放**、过 1.8 s 仍持有；关闭 `hogPauseAutoReleaseEnabled` 后暂停 2 s **保持独占**；`stop()` 后释放（owner `-1`）。每轮测试后 Python `finally` 自动恢复 BlackHole 48 kHz、释放 Hog 并恢复原系统默认输出，全部断言脚本 PASS。
+
+### Build 97 门禁与交付验证结果
+
+- `zsh Scripts/package.sh --dmg` 一次通过（`PACKAGE_EXIT=0`）：脚本内 **24 项打包门禁全 PASS**（日志 `FAIL` 计数为 0），其中 `--spatial-lab-core` 内置预设门禁已更新为 **8 个文件**（EXT 2 + FID 2 + CTR 2 + CIN 1 + OUT 1），新增断言全部 8 个预设 `HRTF HQ` + 2× + 双家族滤波字段非空、**lint 零 warning 且零 error**、CIN 默认近 1 倍头追 + `streamingAnalysis` + LCR 开启、OUT 关 LCR + 世界锁定头追；同时包含新增 Hog/采样率纯策略断言（`UpsamplingDevicePolicy` 的 PHASE 旁路、非 Hog 标称率目标与暂停释放条件）。挂载 DMG 严格验签 `codesign --verify --deep --strict` 通过，`--canonicalize-presets` 报告 `PASS canonical portable presets: 8`，`Presets.zip` 含 8 个 JSON + README 且完整性测试无错误。
+- 打包后在最终二进制上另跑 **5 项 CI 套件**（`--render-14`、`--directional-room`、`--lcr`、`--adaptive-dsp`、`--stream-tests`）、`--phase-e2e` 与 `Scripts/check-portable-development.sh`：**全部 PASS**；参数目录 **81 键** 与 `parameterControl` **81 个 case** 双向差集为空。
+- **外层 DMG 独立核验**：SHA-256 为 `9bddc33090a5edfa11cf4f8b93f3ae74b6c379383886381864aefe754e6d6cc6`（10,474,560 字节），`shasum -a 256 -c` 输出 `OK`；独立只读挂载核对 `0.18.1 (97)`、`codesign --verify --deep --strict` 通过、`Jacket` 与 `JacketAnalyzer` 均链接 `PHASE.framework` 且均不链接 `MusicUnderstanding.framework`；App `Presets/` 与 DMG `精选预设/` 共 **16 份 JSON** 全部符合 `HRTF HQ`、2× 升频与 `filter44k`/`filter48k`（120/140 dB）且 `CIN-1`/`OUT-1` 各自关键不变量成立，`README.md` 与 `预设说明.md` 均为 `0.18.1 (97)` 与「8 个」。
+- **隔离 Bundle ID GUI 验证**（`app.jacket.audio.verify97`，测试后清理偏好）：窗口缩放自检 `pass = true`、`windowResizableStyleMask = true`、`studioBodyEvalsDuringStorm = 0`；`参数预设` 页快照目视确认 8 张卡片与新增橙色/靛色分类徽标、`CIN-1`/`OUT-1` 完整文案与参数行无截断；`输出与电平` 页设备卡快照确认新 Hog 状态文案与「Hog 暂停 1.5 秒自动释放独占」开关及说明排版正常；普通启动 6 秒冒烟正常并仅终止自起进程。
+- **BlackHole 三项端到端集成断言**：`phaseBypass`、`nonHogRate`、`hogPause` 三组场景（共 20+ 条 Python 断言）全部 PASS（具体数值见上节实测）。
+
+## Build 96 增补报告（历史口径）：分源家族滤波、6 预设统一配套 2×、设备感知采样率策略与非整数倍升频调查
 
 > 当前交付版本 `0.18.1 (96)`，分支 `kimi`；不发 GitHub Release、不推 `main`、不打 tag。下方 Build 95 / Build 94 章节保留历史原文，其中 CTR / FID「关闭升频 `upsampling = false`」仅为 Build 95 当时状态，**Build 96 起 6 个内置预设已全部改为 `upsampling = true, factor = 2, converter = jacket`**。
 

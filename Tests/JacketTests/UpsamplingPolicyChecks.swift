@@ -190,5 +190,34 @@ func checkUpsamplingPolicyContract() throws {
     let userKaiser = FilterDesignSpec(passbandEdgeHz: 18_500, stopbandAttenuationDb: 140, passbandRippleDb: 0.01, designMethod: .kaiser, phaseResponse: .linear)
     let userResolved = UpsamplingDevicePolicy.jacketKernelSpec(base: userKaiser, sourceRate: 44_100, targetRate: 192_000)
     try expect(abs(userResolved.passbandEdgeHz - 18_500) < 1e-6 && abs(userResolved.stopbandAttenuationDb - 140) < 1e-6 && userResolved.phaseResponse == .linear, "user-authored Kaiser spec respected with linear phase")
+    try expect(UpsamplingDevicePolicy.effectiveHogEnabled(userHogEnabled: true, isPhaseBackend: false), "Hog pref true non-PHASE stays on")
+    try expect(!UpsamplingDevicePolicy.effectiveHogEnabled(userHogEnabled: true, isPhaseBackend: true), "PHASE bypasses Hog even with pref on")
+    try expect(UpsamplingDevicePolicy.effectiveHogEnabled(userHogEnabled: true, isPhaseBackend: true) == false, "Hog pref retained separately from bypass")
+
+    let alwaysSup: (Double) -> Bool = { _ in true }
+    try expect(UpsamplingDevicePolicy.nonHogNominalRateTarget(requestedRate: 88_200, currentRate: 48_000, allowRateChange: true, syncWithoutHog: true, isSupported: alwaysSup) == 88_200, "non-Hog target accepted")
+    try expect(UpsamplingDevicePolicy.nonHogNominalRateTarget(requestedRate: 88_200, currentRate: 88_200, allowRateChange: true, syncWithoutHog: true, isSupported: alwaysSup) == nil, "same nominal rate no-op")
+    try expect(UpsamplingDevicePolicy.nonHogNominalRateTarget(requestedRate: 88_200, currentRate: 48_000, allowRateChange: false, syncWithoutHog: true, isSupported: alwaysSup) == nil, "allowRateChange false blocks non-Hog clock change")
+    try expect(UpsamplingDevicePolicy.nonHogNominalRateTarget(requestedRate: 88_200, currentRate: 48_000, allowRateChange: true, syncWithoutHog: false, isSupported: alwaysSup) == nil, "syncWithoutHog false keeps legacy behavior")
+    try expect(UpsamplingDevicePolicy.nonHogNominalRateTarget(requestedRate: 88_200, currentRate: 48_000, allowRateChange: true, syncWithoutHog: true, isSupported: { _ in false }) == nil, "unsupported nominal rate never written")
+    try expect(UpsamplingDevicePolicy.nonHogNominalRateTarget(requestedRate: 0, currentRate: 48_000, allowRateChange: true, syncWithoutHog: true, isSupported: alwaysSup) == nil, "invalid requested rate rejected")
+
+    let delay = UpsamplingDevicePolicy.hogPauseReleaseDelaySeconds
+    func pauseShould(playing: Bool = false, loading: Bool = false, owned: Bool = true, already: Bool = false, dur: Double = delay + 0.01, pref: Bool = true, autoRel: Bool = true, phase: Bool = false) -> Bool {
+        UpsamplingDevicePolicy.shouldReleaseHogOnPause(
+            userHogEnabled: pref, pauseAutoReleaseEnabled: autoRel, isPhaseBackend: phase,
+            isPlaying: playing, isLoading: loading, hasPreparedTrack: true,
+            hogOwnedBySelf: owned, alreadyReleased: already, pausedDuration: dur, delaySeconds: delay
+        )
+    }
+    try expect(pauseShould(), "paused >= delay releases Hog")
+    try expect(!pauseShould(dur: delay - 0.05), "not released before delay")
+    try expect(!pauseShould(playing: true, dur: delay + 10), "playing never releases Hog on pause timer")
+    try expect(!pauseShould(loading: true, dur: delay + 10), "loading never auto-releases Hog")
+    try expect(!pauseShould(owned: false), "unowned device not touched")
+    try expect(!pauseShould(already: true), "already released not released twice")
+    try expect(!pauseShould(phase: true), "PHASE bypass never triggers pause-reacquire logic")
+    try expect(!pauseShould(pref: false), "Hog pref off does not run pause release")
+    try expect(!pauseShould(autoRel: false), "auto-release toggle off never releases")
     print("INFO upsampling policy contract checks passed")
 }

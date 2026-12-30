@@ -404,8 +404,8 @@ func checkSpatialLabCore() throws {
     let presetFiles = ((try? FileManager.default.contentsOfDirectory(atPath: presetDir.path)) ?? [])
         .filter { $0.lowercased().hasSuffix(".json") && !$0.hasPrefix(".") }
         .sorted()
-    try sblExpect(presetFiles.count == 6, "Resources/Presets must contain exactly 6 curated preset JSON files (2 EXT + 2 FID + 2 CTR), got \(presetFiles.count)")
-    var extCount = 0, fidCount = 0, ctrCount = 0
+    try sblExpect(presetFiles.count == 8, "Resources/Presets must contain exactly 8 curated preset JSON files (2 EXT + 2 FID + 2 CTR + 1 CIN + 1 OUT), got \(presetFiles.count)")
+    var extCount = 0, fidCount = 0, ctrCount = 0, cinCount = 0, outCount = 0
     var seenNames = Set<String>()
     for fileName in presetFiles {
         let fileURL = presetDir.appendingPathComponent(fileName)
@@ -430,12 +430,23 @@ func checkSpatialLabCore() throws {
         try sblExpect(!text.contains("cameraYawOverride") && !text.contains("motionYawOverride") && !text.contains("roomPreference") && !text.contains("\"understand\"") && !text.contains("nonBlockingMusicPrior") && !text.contains("persistMusicPrior") && !text.contains("\"refine\"") && !text.contains("\"refinement\"") && !text.contains("\"nmfEnabled\"") && !text.contains("\"wpeEnabled\"") && !text.contains("protectSustains") && !text.contains("refineContinuity") && !text.contains("crossWindowPriorBlend"), "\(fileName) must be canonical portable JSON")
         let lint = SpatialPresetLinter.check(validated.spatial, peakProtection: validated.peakProtection, normalization: validated.normalization, ceilingDb: validated.ceilingDB)
         try sblExpect(!lint.contains(where: { $0.severity == .error }), "\(fileName) has error-level static config conflict")
+        try sblExpect(!lint.contains(where: { $0.severity == .warning }), "\(fileName) has warning-level static config conflict: \(lint.filter { $0.severity == .warning }.map { $0.id })")
         let upper = validated.name.uppercased()
         if upper.hasPrefix("EXT") {
             extCount += 1
             try sblExpect(validated.spatial.trackingEnabled && !validated.spatial.manualYawEnabled && abs(validated.spatial.sensitivity - 2.0) < 1e-9, "\(fileName) must default head tracking on with sensitivity 2.0 and manual yaw off")
         }
         if upper.hasPrefix("FID") { fidCount += 1 }
+        if upper.hasPrefix("CIN") {
+            cinCount += 1
+            try sblExpect(validated.spatial.trackingEnabled && !validated.spatial.manualYawEnabled && validated.spatial.sensitivity <= 1.05, "\(fileName) cinema preset should default to near-unity head-locked tracking")
+            try sblExpect(validated.spatial.streamingAnalysis, "\(fileName) cinema preset should enable windowed streaming for long-form AV")
+            try sblExpect(validated.spatial.usesIndependentCenter, "\(fileName) cinema preset anchors dialogue with coherent L/C/R independent center")
+        }
+        if upper.hasPrefix("OUT") {
+            outCount += 1
+            try sblExpect(!validated.spatial.usesIndependentCenter && validated.spatial.trackingEnabled && !validated.spatial.manualYawEnabled, "\(fileName) extreme externalization keeps LCR off and world-locked tracking on")
+        }
         if upper.hasPrefix("CTR") {
             ctrCount += 1
             try sblExpect(validated.spatial.usesIndependentCenter, "\(fileName) must activate coherent L/C/R independent center")
@@ -443,8 +454,8 @@ func checkSpatialLabCore() throws {
             try sblExpect(validated.spatial.sensitivity <= 1.05, "\(fileName) center-lock preset must keep near-unity tracking sensitivity")
         }
     }
-    try sblExpect(extCount == 2 && fidCount == 2 && ctrCount == 2, "need 2 externalization, 2 fidelity and 2 center-lock presets, got ext=\(extCount) fid=\(fidCount) ctr=\(ctrCount)")
-    print("PASS Bundled preset JSON gate — \(presetFiles.count) presets (EXT \(extCount), FID \(fidCount), CTR \(ctrCount)) import/export round-trip, canonical keys and safety invariants OK")
+    try sblExpect(extCount == 2 && fidCount == 2 && ctrCount == 2 && cinCount == 1 && outCount == 1, "need 2 EXT, 2 FID, 2 CTR, 1 CIN and 1 OUT presets, got ext=\(extCount) fid=\(fidCount) ctr=\(ctrCount) cin=\(cinCount) out=\(outCount)")
+    print("PASS Bundled preset JSON gate — \(presetFiles.count) presets (EXT \(extCount), FID \(fidCount), CTR \(ctrCount), CIN \(cinCount), OUT \(outCount)) import/export round-trip, canonical keys and safety invariants OK")
 
     let elapsed = ProcessInfo.processInfo.systemUptime - t0
     print("PASS SpatialLab core — hierarchy/catalog/macros/search/genes/linter/scorecard/Gram/NNLS/P-A closure & SRC 实测选型全部通过（基因样本断言 \(totalGeneChecks) 项，耗时 \(String(format: "%.2f", elapsed)) s）")

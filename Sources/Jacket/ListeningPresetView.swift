@@ -363,6 +363,8 @@ struct ListeningPresetView: View, Equatable {
         case "外部化": return .blue
         case "保真": return .purple
         case "中心结像": return .teal
+        case "影音沉浸": return .orange
+        case "极限外化": return .indigo
         default: return .teal
         }
     }

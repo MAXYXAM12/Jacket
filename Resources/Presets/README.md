@@ -1,10 +1,10 @@
-# Jacket 0.18.1 内置精选预设（6 个）
+# Jacket 0.18.1 内置精选预设（8 个）
 
-本目录包含 6 个精选 `.json` 预设（2 外部化 `EXT` + 2 保真 `FID` + 2 中心结像稳定 `CTR`）。App 内「参数预设」页可一键应用、载入空间草稿或导出，DMG 根目录 `精选预设/` 内附相同文件。源码目录只放预设 JSON 与本说明。
+本目录包含 8 个精选 `.json` 预设（2 外部化 `EXT` + 2 保真 `FID` + 2 中心结像稳定 `CTR` + 1 极端沉浸影院 `CIN` + 1 低频极限外化 `OUT`）。App 内「参数预设」页可一键应用、载入空间草稿或导出，DMG 根目录 `精选预设/` 内附相同文件。源码目录只放预设 JSON 与本说明。
 
-适用版本：`0.18.1 (96)`。六个预设均为便携 canonical JSON，采用 `adaptive`（自适应空间增强 / P/A）布局、`HRTF HQ` 双耳后端与纯线性电平输出，不含已删除的 Music Understanding 乐器引导、NMF/WPE 精修或旧多分辨率/E7/E4 键。应用预设时保留你的本机头动偏航校准；本机偏航方向校准字段（`yawOverride(for:)` 对应项）属于活着的校准功能，预设本身不带个人校准值。
+适用版本：`0.18.1 (97)`。八个预设均为便携 canonical JSON，采用 `adaptive`（自适应空间增强 / P/A）布局、`HRTF HQ` 双耳后端与纯线性电平输出，不含已删除的 Music Understanding 乐器引导、NMF/WPE 精修或旧多分辨率/E7/E4 键。应用预设时保留你的本机头动偏航校准；本机偏航方向校准字段（`yawOverride(for:)` 对应项）属于活着的校准功能，预设本身不带个人校准值。
 
-## 6 个预设最新配置总表
+## 8 个预设最新配置总表
 
 | 预设文件 | 方向 | 分解算法模型 | 环境路由与有效发送 | 前方配置 | 房间真实参数 | 升频与峰值/限幅策略 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -14,6 +14,8 @@
 | `FID-2.json`（FID-2 · v1 置信保真） | 保真 | 协方差 v1（`primaryAmbientAlgorithm = covarianceModel`、`modelVersion = spatial-stack-v1`）+ 主声置信保护（`next.protectConfidence = true`） | 四向扩散 `.diffuse` + 参数声源映射（`experiments.parametricScene = true`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.12`、`next.sideSend = 0.3`（极低发送） | 自适应前角 `sideAzimuthDeg = 30°`（±30°） | **干房关闭**：`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`、`centerReverbBlend = 0` | 配套 Jacket 2× 升频（同 EXT 的分家族 Halfband 规格，`upsampling = true`、`factor = 2`）；关闭整曲峰值余量、响度归一与后级限幅 |
 | `CTR-1.json`（CTR-1 · 人声钉心） | 中心结像稳定 | 协方差 v1（`modelVersion = spatial-stack-v1`）+ **纯 DSP 相干中置 L/C/R**（`next.lcrEnabled = true`、`lcrAmount = 0.22`） | 四声道环境床 `.quad`（`next.ambient = 四声道环境床`），保守环境发送 `midSend = 0.08`、`sideSend = 0.35`；`adaptiveAmbientBlend = 1` | 前方张角 `sideAzimuthDeg = 30°`、`speakerRadiusMeters = 1.8` | **干房关闭**（`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`） | 配套 Jacket 2× 升频（分家族 Halfband 规格，`upsampling = true`、`factor = 2`）；纯线性（`peakProtection/normalization/outputLimiter = false`） |
 | `CTR-2.json`（CTR-2 · 稳心宽场） | 中心结像稳定（偏宽场） | 协方差 v1 + **纯 DSP 相干中置 L/C/R**（`lcrEnabled = true`、`lcrAmount = 0.26`） | 四声道环境床 `.quad` + **高侧向发送补偿宽度**（`sideSend = 1.0`、`midSend = 0.15`） | 前方张角 `sideAzimuthDeg = 28°`、`speakerRadiusMeters = 1.5` | **轻 Apple 房间开启**（`Apple Reverb`、`smallRoom`、`sideReverbBlend = 0.12`、`lateLevelDb = -26`、`noTail` 缺省即晚混响开启、`adaptiveRoom = true`） | 配套 Jacket 2× 升频（分家族 Halfband 规格，`upsampling = true`、`factor = 2`）；纯线性（`peakProtection/normalization/outputLimiter = false`） |
+| `CIN-1.json`（CIN-1 · 极端沉浸影院） | 极端沉浸环绕（影音场景） | Wiener P2（`covarianceModel` + `pa-param-wiener-v1`，`primaryStatisticalShrinkage = 0.22`） | 四向扩散 `.diffuse`（`四向扩散`）+ E6 参数映射（`parametricScene = true`），E6 点位 ±65° 与 ±128°、扩散度 `spreadAmount = 0.95`；`midSend = 0.42`、`sideSend = 1`（有效 Mid 0.42 / Side 1.00） | `sideAzimuthDeg = 46°`（±46°）+ **L/C/R 相干中置开**（`lcrEnabled = true`、`lcrAmount = 0.26`）；`distanceRolloffFactor = 0.6`（参考半径 1.2 m） | **分频镜像 + Jacket 晚混响 8 向 FDN 开**：`next.room = "分频镜像 + Jacket 晚混响"`、`directionalTail = true`、`mediumHall`（比例 1.75）、`lateRt60Seconds = 0.72`（FDN 低频设计 RT60 1.26 s，实测 125 Hz 带 T20 1.26 s）、`lateDampingHz = 3400`、`lateLevelDb = -13`、`sideReverbBlend = 0.12`（弱早期镜面）、`earlyLevelDb = -20`；`adaptiveRoom/erEnabled = true` | 配套 Jacket 2× 升频与分家族 `filter44k`/`filter48k`（同 EXT）；纯线性；`streamingAnalysis = true`、`progressiveStart = true`（长片渐进起播） |
+| `OUT-1.json`（OUT-1 · 低频极限外化） | 极限外部化（含低频外推） | Wiener P2（`covarianceModel` + `pa-param-wiener-v1`，`primaryStatisticalShrinkage = 0.22`） | 独立侧后声源 `.points`（`独立侧后方声源`），`ambientAngle = 115°`（±115° 两点）；`midSend = 0.45`、`sideSend = 1`（有效 Mid 0.45 / Side 1.00） | `sideAzimuthDeg = 58°`（±58° 宽前角）；**未开 L/C/R**（避免低频拉回正中）；距离滚降突出房间场：`speakerRadiusMeters = 2.2`、`distanceReferenceMeters = 1.0`、`distanceRolloffFactor = 1.7` | **分频镜像 + Jacket 晚混响 8 向 FDN 开**：`mediumRoom`（比例 1.0）、`lateRt60Seconds = 0.7`（FDN 低频设计 RT60 0.70 s，实测 125 Hz 带 T20 约 0.70 s）、`lateDampingHz = 1500`、`lateLevelDb = -9`、`sideReverbBlend = 0.12`、`earlyLevelDb = -20`；`adaptiveRoom/erEnabled = true` | 配套 Jacket 2× 升频与分家族 `filter44k`/`filter48k`；纯线性；`streamingAnalysis = false`（与 EXT 一致的整曲准备） |
 
 头动与灵敏度默认策略：
 - 两款外部化预设 `EXT-1` / `EXT-2` **默认开启头动追踪**（`trackingEnabled = true`、`manualYawEnabled = false`），来源 `visionCamera`（摄像头 Vision 人脸），**灵敏度 `sensitivity = 2.0`**（`smoothing = 0.2`）——强调大幅度转头的空间牵引感，相应代价是固定点世界锁定误差较大。
@@ -21,7 +23,7 @@
 - 两款保真预设 `FID-1` / `FID-2` 保持 `trackingEnabled = false`（固定正前保干声结像）。
 - 首次开启摄像头追踪若系统请求权限请允许；也可在「双耳与头动 → 头动追踪」把来源切为耳机传感器或关闭追踪。
 
-其它共同默认项：6 个预设 `spatial.enabled = true`、`layout = .adaptive`、`primaryStatisticalShrinkage = 0.3`、`maxYawDeg = 60`、`smoothing = 0.2`。环境路由只使用当前保留的 `.quad` 与 `.diffuse`（不再使用已删除的 `.bed`、`.multiband`）；房间引擎只使用保留的 `Apple Reverb`（FID 虽存字符串但关房间）。
+其它共同默认项：8 个预设 `spatial.enabled = true`、`layout = .adaptive`、`adaptiveAmbientBlend = 1`、后端 `HRTF HQ`、`upsampling = true`（Jacket `factor = 2`）与分家族 Halfband 滤波、`peakProtection/normalization/outputLimiter = false`。`primaryStatisticalShrinkage`、`maxYawDeg`、`smoothing` 按各预设方向设定（原 6 个多为 0.3 / 60° / 0.2，CIN-1 与 OUT-1 分别为 0.22 / 60° / 0.85 与 0.22 / 75° / 0.85）；环境路由使用当前保留的 `.quad`、`.diffuse` 与 `.points`；房间引擎为保留的 `Apple Reverb`（EXT 与 CTR-2 轻房间）与 `分频镜像 + Jacket 晚混响`（CIN-1 与 OUT-1 使用其 8 向 FDN 晚场，其余保持干房）。
 
 ## 房间策略：为什么 EXT 开轻 Apple 房间、FID 保持干房
 
@@ -63,14 +65,14 @@ EXT-1 / EXT-2 开启的是轻量 **Apple Reverb**（`AVAudioEnvironmentNode.reve
 
 ## 电平、真峰值与 Core Audio 后级数字衰减
 
-六个预设统一采用**纯线性输出**（`peakProtection = false`、`normalization = false`、`spatial.outputLimiter = false`），原因和边界如下：
+八个预设统一采用**纯线性输出**（`peakProtection = false`、`normalization = false`、`spatial.outputLimiter = false`），原因和边界如下：
 
 - **依赖 Jacket 之后充足的 Core Audio 数字衰减**：预设假定 Jacket 输出的信号进入你的 Core Audio 后级（系统音量、DAC 数字增益或外部衰减链）时已有充足数字衰减余量，因此不在 Jacket 内部做整曲峰值余量扫描或后级限幅，避免额外增益级或压缩改变瞬态与相干性。
 - **真峰值仅作展示、不作安全门**：设置界面与诊断里显示的真峰值（dBTP）读数只是观测参考，本版本不把它当作触发自动保护或判定预设“安全”的门禁条件；预设表中的「安全率 100%」是历史评测中对应的样本阈值统计口径，不表示播放链路自动限幅保护开启。
 - **何时手动打开保护**：如果你把 Jacket 直接推到没有后级数字衰减的全音量 DAC/功放，或听到削波风险，请到「设置 → 输出与电平」手动打开「整曲峰值余量」（会扫描整曲并可能静态整体衰减）或「双耳后级限幅」（`outputLimiter` 开关就在该页「数字电平与响度管理」卡内）。`ceilingDB` 存储值为 `-1` dB，但 `peakProtection = false` 时不生效。
 
 
-## Build 96：6 预设统一配套 2× 升频与分家族 Halfband 实测依据
+## Build 96 原 6 预设统一配套 2× 升频与分家族 Halfband 实测依据（Build 97 新增两款亦沿用同一规格）
 
 ### 为什么 6 个预设（含 FID 与 CTR）现在都配套 2×
 
@@ -112,6 +114,48 @@ EXT-1 / EXT-2 开启的是轻量 **Apple Reverb**（`AVAudioEnvironmentNode.reve
   - **用户自己选的非半带规格（Kaiser 等）参数完全保留不改**（非 2× 下 `compatibleWithConversion` 确保线性相位），不强行覆盖用户自填参数。
 - **为什么回退选 Kaiser 18k/120dB（本机真实重采样实测）**：严格线性相位；0–18 kHz 最大偏差实测 **0.0000 dB**（17.5k、18k 均 +0.000 dB，18 kHz 以内完美）；Jacket 原生口径（真实插值脉冲主瓣 ±0.5 ms 外等长窗）前/后振铃能量比为 **−48.9 / −48.8 dB**（44.1k 源，优于 19k/120 的 −41.6/−41.1 dB、19k/140 的 −40.1/−39.6 dB 与 18k/150 的 −45.4/−45.7 dB）和 **−70.9 dB**（48k 源，优于 19k/140 的 −54.4 dB），远好于 Apple Mastering 的 −28.1 dB；同时抽头更少、群延迟更低（44.1k→192k 为 93 taps / 1.04 ms vs 19k/120 的 123 taps / 1.38 ms；48k→192k 为 69 taps / 0.71 ms），阻带仍有约 126 dB 抑制。代价恰为允许的 18 kHz 以上边缘让位：44.1k 源 19k −0.25 dB、20k −5.7 dB；48k 源 19k 仅 −0.04 dB、20k −0.99 dB。
 - **Hog 锁钟事实**：未开 Hog 独占时 DAC 物理时钟保持当前值（例如 External Headphones 实测为 44.1 kHz），Jacket 内部目标率即便升到 192 kHz，引擎输出端仍会经 Core Audio 转回 DAC 当前时钟；只有开 Hog 且允许切钟（播放中）时 DAC 才真正锁到目标采样率。
+
+
+## Build 97 新增两款极端预设：`CIN-1`（极端沉浸影院）与 `OUT-1`（低频极限外化）
+
+两款预设都在原有 6 个基础上新增，原 6 个 JSON 文件参数零改动。参数目录仍为 81 键（全部使用现有参数组合，无新增目录键），均为 canonical `exported()` JSON。
+
+### 选参纪律与候选规模
+
+- **开发集与留出集完全隔离**：候选筛选只从曲库 manifest 的 **Dev 集（108 首）** 抽样片段。低频外化累计评测 **122 组**去重空间配置（跨 4 轮，每轮在 10 个固定的「曲目片段 × 头位 yaw（−32°…+30°）」场景上配对比较）；影院方向累计评测 **100 组**去重空间配置（在 10 个 OST/Live/摇滚/人声/电子开发集片段上配对比较）。
+- **留出集一次性验证**：参数写入文件并规范化后，才在**完全不重叠的 `heldoutIDs` 19 首留出曲目片段**（覆盖 6 个曲风层，各自配不同头位 yaw）与**留出集人声 `HOLD-062` 中置通道**上一次性测试，未按留出结果回头改参。脚本核验调参曲目与留出曲目 ID 交集为 **0**。8 个预设（新 2 + 原 6）在 **48 kHz 原生率**与 **96 kHz 2× 率**（先用 Halfband 把输入真实重采样到 96k 再跑 96k 全链 P/A 与房间渲染）下分别测量。
+- **自建低频测量口径的原因**：产品 Lab 的 `spectrumErrorDb` 网格从 250 Hz 起、晚场 IACC 限 500 Hz–4 kHz；而普通音乐在 35–80 Hz 窄带的 `max|IACC|`（允许时差对齐后取峰）对所有预设几乎都等于 1——因为真实外部点源本身就是双耳相干的，高 IACC 不等于在脑内。因此本测试额外对候选输入 **30–250 Hz 带限纯单声道噪声（L=R）**，提取全链双耳脉冲响应（含 FDN `lateBed` 与房间镜面），测直达窗（0–6 ms）与晚场窗（60–300 ms）IACC、晚场/直达能量比及 15 个全周角 HRTF 基准的 NNLS 方向投影（±25° 头位平均）；音乐指标同时报告零滞后相关 `rho0`、低频增益平衡与单声道折叠保护。
+
+### 留出集实测对照（各率为同一组 19 首留出场景均值；8 个预设在两种速率下 Lab `gate` 全部通过）
+
+| 预设 | 采样率 | 外部化维度子分 | `wrapAroundFraction` | 耳谱误差 dB ↓ | 梳状 dB ↓ | mean Si-SDR dB | 单声道低频晚场 IACC ↓ | 单声道低频晚/直达 dB | 音乐 80–160 Hz `rho0` | 音乐 160–300 Hz `rho0` | LF 量感均值 / 最低 dB | LF 单声道折叠最低 dB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `OUT-1` | 48 kHz | **97.5** | 0.926 | 2.44 | 1.59 | 11.9 | 0.869 | +0.8 | 0.934 | 0.739 | -0.04 / -1.7 | -1.1 |
+| `OUT-1` | 96 kHz | **98.1** | 0.925 | 2.46 | 1.65 | 12.3 | 0.867 | +2.0 | 0.934 | 0.739 | -0.05 / -1.8 | -1.1 |
+| `EXT-1` | 48 kHz | **70.6** | 0.304 | 1.16 | 0.94 | 10.2 | 0.999 | -2.5 | 0.969 | 0.861 | +0.30 / -0.6 | -0.7 |
+| `EXT-1` | 96 kHz | **71.1** | 0.319 | 1.17 | 0.94 | 10.5 | 0.998 | -2.7 | 0.969 | 0.861 | +0.30 / -0.6 | -0.7 |
+| `EXT-2` | 48 kHz | **69.9** | 0.299 | 1.24 | 0.88 | 12.0 | 0.999 | -2.5 | 0.970 | 0.869 | +0.30 / -0.7 | -0.7 |
+| `EXT-2` | 96 kHz | **70.6** | 0.319 | 1.25 | 0.86 | 12.5 | 0.998 | -2.7 | 0.970 | 0.869 | +0.30 / -0.7 | -0.7 |
+| `CIN-1` | 48 kHz | **92.4** | 0.705 | 1.38 | 1.57 | 11.9 | 0.966 | -1.5 | 0.964 | 0.856 | +0.36 / -1.1 | -1.0 |
+| `CIN-1` | 96 kHz | **92.8** | 0.710 | 1.39 | 1.60 | 12.3 | 0.947 | -1.3 | 0.964 | 0.856 | +0.36 / -1.1 | -1.0 |
+| `CTR-2` | 48 kHz | **70.8** | 0.255 | 1.21 | 0.89 | 10.7 | 0.999 | -2.4 | 0.967 | 0.852 | +0.22 / -0.8 | -0.7 |
+| `CTR-2` | 96 kHz | **71.2** | 0.270 | 1.22 | 0.85 | 11.0 | 0.998 | -2.6 | 0.967 | 0.852 | +0.22 / -0.8 | -0.7 |
+
+
+### 影院与中心结像补充实测（留出集）
+
+- **`CIN-1` 对白与环绕**：留出集人声（`HOLD-062` 中置对白刺激）静态偏角仅 **+0.25°（96k）/ +0.30°（48k）**（对比 EXT-1 +0.76°/+0.74°、CTR-2 +0.73°/+0.71°）；音乐相关 IR 的中频侧后（|az|≥60°）能量占比 **0.60（96k）/ 0.55（48k）**，后方（|az|≥100°）占比 **0.30（96k）/ 0.24（48k）**。纯 FDN 晚场实测 125 Hz 带 T20 RT60 **1.26 s**、宽带 T20 **0.81 s**（`lateDampingHz = 3400` 让 3.4 kHz 以上高段快衰减，低频房间铺开而高频人声尾音收得快）。耳谱误差 **1.38–1.39 dB**，明显低于强外化点源方案常见的 2 dB 左右。
+- **为什么不用「总混音 ILD 漂移」给 CIN/OUT 的排名做单一裁决**：`CenterLockProbe` 的角度表由单一点源 HRTF ILD 标定，适用于追踪单一中置声源；当环境去相关场强提高后，左右耳总能量趋于相等（ILD→0），点源查表会把扩散场读出虚假的偏角/漂移。实测同一组追踪链参数下，纯人声刺激测得的动态漂移在各 CIN 候选间变化很小（约 11.8–12.6° RMS），而总混音读数随环绕扩散比例从 ~11° 变到 ~16°。因此 CIN 选型以「留出音乐 IR 方向分布 + 对白频谱/直混比 + 人声刺激偏角」为主，点源 ILD 口径如实并列为参考。
+- **`OUT-1` 低频外推与物理边界（诚实说明）**：单声道 30–250 Hz 激励下晚场 IACC 从各对照预设的 **0.998–0.999 降到 0.867（2×）/ 0.869（48k）**，晚场/直达能量比从 −2.5~−2.7 dB 提升到 **+2.0 dB（96k）/ +0.8 dB（48k）**；19 首留出音乐上 80–160 Hz 零滞后相关从 0.967–0.973 降到 **0.934**、160–300 Hz 从 0.852–0.889 降到 **0.739**，同时低频量感均值只 **−0.05 dB**（19 个场景最差 −1.8 dB），LF 单声道折叠最低 **−1.1 dB**（比不相关立体声自然折叠 −3 dB 还高，无反相抵消）。官方 `externalization` 维度子分 **98.1（96k）/ 97.5（48k）**，`wrapAroundFraction` **0.925/0.926**（约 EXT-1 的 3 倍）。
+  - **代价**：这是刻意「极端」预设——耳谱误差升至 **2.44–2.46 dB**（EXT-1 为 1.16 dB，低染色不如 EXT/FID），距离滚降压低干声直达使**原始输出电平比参考低约 5 dB**（等响需开大音量约 5 dB；同时数字余量更大，契合本预设假定后级 Core Audio 有充足衰减的前提）。注意 `externalization` 目标加权总分（0.51–0.54）因权重同时惩罚音色与静态锁定而低于其外部化子分，属预期定位差异。
+  - **物理极限**：Jacket `adaptive` P/A 的 `bassProtection` 与 STFT 频率分辨率使**纯 35–60 Hz 单声道次低频**仍主要保留在前方主声总线；改善最显著的频段是 **80–300 Hz 低频段与 30–250 Hz 房间扩散尾场**。头戴耳机在 <60 Hz 本身缺乏生理 ITD/ILD 方向线索，个人 HRIR、耳机密封与世界锁定头追开关都会影响实际「头外感」。建议实听后微调：若觉得低频太散可略降 `lateLevelDb` 或距离滚降；若喜欢 EXT 的夸张转头牵引可把灵敏度从 1.0 改到 2.0。
+
+### 长片流媒体路径实测（`CIN-1`）
+
+在 60 秒真实曲库混合片段上、2× 目标 96 kHz 下走产品 `AudioPipeline.prepare`：
+
+- `PlaybackPlan` 返回 `streaming = true`、`canAppend = true`（可分块渐进起播）。分块流式**首块前缀 0.53 s 就绪**（整曲准备完成需 **2.54 s**），共回调 6 次渐进前缀；流式完成与整曲准备的最终双耳图渲染对比 **SNR = 42.32 dB**、0 非有限样本、输出帧数完全一致（重叠块重算只带来窗口边界微差）。
+- 代价是分块流式**整段总计算耗时更高**（本机该 60 秒片段总墙钟 6.27 s vs 整曲 2.54 s，约 2.5× 计算量换取 0.53 s 即时起播和长曲分块/磁盘缓冲能力），适合电影/剧集等长内容；分块窗口导出 WAV 时帧数上限从 6400 万帧提高到 5.2 亿帧（96 kHz 下约 90 分钟）。
 
 ## 使用提示
 

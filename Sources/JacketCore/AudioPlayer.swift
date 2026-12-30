@@ -161,8 +161,40 @@ public final class AudioPlayer: ObservableObject {
     @Published public var hogModeEnabled: Bool {
         didSet {
             UserDefaults.standard.set(hogModeEnabled, forKey: "output.hogMode")
+            if !hogModeEnabled { hogReleasedOnPause = false }
             configureOutputDevice(requestedSampleRate: playbackSampleRate)
         }
+    }
+
+    @Published public var hogPauseAutoReleaseEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(hogPauseAutoReleaseEnabled, forKey: "output.hogPauseAutoRelease")
+            if !hogPauseAutoReleaseEnabled {
+                hogPausedSinceUptime = nil
+                if hogReleasedOnPause, !isPlaying { configureOutputDevice(requestedSampleRate: playbackSampleRate, changeSampleRate: true) }
+            }
+        }
+    }
+
+    @Published public private(set) var hogReleasedOnPause: Bool = false
+    private var hogPausedSinceUptime: Double?
+    private var phaseBackendTransitionToken = 0
+    /// Internal test hook only; nil in normal use.
+    var hogPauseReleaseDelayOverride: Double? = nil
+
+    /// PHASE renders through its own default-device output engine, so Hog on
+    /// the selected endpoint must never be held (macOS moves system default
+    /// away from a Hogged device). User's Hog preference stays stored.
+    public var isHogBypassedForPhase: Bool {
+        spatialSettings.enabled && !previewingExport && spatialSettings.usesPhase
+    }
+
+    public var hogStatusSummary: String {
+        if isHogBypassedForPhase { return "PHASE 已自动旁路独占（偏好已保留）" }
+        if hogReleasedOnPause { return "暂停已临时释放独占" }
+        if hogModeEnabled && outputDevice.isHogOwnedByThisProcess { return "Hog 独占中（owner 为 Jacket）" }
+        if hogModeEnabled { return "Hog 偏好开启（当前未持有独占）" }
+        return "非独占（播放时自动同步设备采样率）"
     }
 
     @Published private var fixed96ByDevice = UserDefaults.standard.dictionary(forKey: "dsp.fixed96ByDevice") as? [String: Bool] ?? [:]
@@ -566,6 +598,9 @@ public final class AudioPlayer: ObservableObject {
         hogModeEnabled = UserDefaults.standard.object(forKey: "output.hogMode") == nil
             ? true
             : UserDefaults.standard.bool(forKey: "output.hogMode")
+        hogPauseAutoReleaseEnabled = UserDefaults.standard.object(forKey: "output.hogPauseAutoRelease") == nil
+            ? true
+            : UserDefaults.standard.bool(forKey: "output.hogPauseAutoRelease")
         upsamplingEnabled = {
             if let saved = UserDefaults.standard.object(forKey: "dsp.upsampling") as? Bool {
                 return saved
@@ -687,6 +722,7 @@ public final class AudioPlayer: ObservableObject {
             pauseTransport()
             isPlaying = false
         } else {
+            resetPausedEngineForHogReacquireIfNeeded()
             guard prepareOutputForPlayback(requestedSampleRate: playbackSampleRate) else { return }
             do {
                 if let audio = prepared, !engine.isRunning || currentTime >= duration - 0.05 {
@@ -796,7 +832,10 @@ public final class AudioPlayer: ObservableObject {
     }
 
     public func stop() {
+        phaseBackendTransitionToken += 1
         if liveInput.busy { liveInput.stop() }
+        hogPausedSinceUptime = nil
+        hogReleasedOnPause = false
         activePrepare?.cancel()
         activePrepare = nil
         streamingGate = nil
@@ -989,10 +1028,12 @@ public final class AudioPlayer: ObservableObject {
         items.append(OutputVerificationItem(
             id: "hog",
             label: "Hog Mode 独占",
-            detail: info.isHogOwnedByThisProcess
-                ? "Jacket 持有设备独占 owner=\(info.hogOwnerPID)"
-                : "未取得独占 owner=\(info.hogOwnerPID)",
-            passed: hogModeEnabled && info.isHogOwnedByThisProcess
+            detail: isHogBypassedForPhase
+                ? "PHASE 后端自动旁路独占（输出至系统默认设备）"
+                : (info.isHogOwnedByThisProcess
+                    ? "Jacket 持有设备独占 owner=\(info.hogOwnerPID)"
+                    : (hogReleasedOnPause ? "暂停已临时释放独占" : "未取得独占 owner=\(info.hogOwnerPID)")),
+            passed: isHogBypassedForPhase || hogReleasedOnPause ? true : (hogModeEnabled && info.isHogOwnedByThisProcess)
         ))
 
         let deviceVolume = HardwareVolume.state(deviceID: device.id)
@@ -1221,6 +1262,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func loadCurrent(autoplay: Bool, resumeAt: Double = 0, preservingSession: Bool = false) {
+        phaseBackendTransitionToken += 1
         if liveInput.busy { liveInput.stop() }
         guard playlist.indices.contains(playlistIndex) else { return }
         let track = playlist[playlistIndex]
@@ -1553,6 +1595,7 @@ public final class AudioPlayer: ObservableObject {
         playbackOffset = offset
         playbackSampleRate = format.sampleRate
         currentTime = offset
+        if autoplay { restoreHogBeforeScheduleIfNeeded() }
 
         let reusableGraph = engine.isRunning
             && connectedFormat?.isEqual(to: format) == true
@@ -1596,6 +1639,9 @@ public final class AudioPlayer: ObservableObject {
                 pendingPCM?.reset(at:target)
                 try queueAvailable(audio,token:token,first:true)
             } else {
+                if spatialSettings.usesPhase, let devID = selectedOutputDevice?.id {
+                    OutputDeviceManager.setDefaultOutputDeviceIfNeeded(devID)
+                }
                 try spatialRenderer.schedule(
                     channels: audio.spatial,
                     stereoBuffer: audio.buffer,
@@ -1844,18 +1890,92 @@ public final class AudioPlayer: ObservableObject {
         }
         // Idle, there is no meaningful transport rate: leave the clock alone
         // instead of parking the device at 96 kHz whenever Hog or the output
-        // selection is touched.
-        let allowRateChange = changeSampleRate ?? (currentTrack != nil)
+        // selection is touched. Never re-clock a non-exclusive device while
+        // audio is actively flowing through an already-running engine.
+        let allowRateChange = (changeSampleRate ?? (currentTrack != nil))
+            && (changeSampleRate == true || !isPlaying || !engine.isRunning)
+        let effectiveHog = hogModeEnabled && !isHogBypassedForPhase
         let result = OutputDeviceManager.configure(
-            hogEnabled: hogModeEnabled,
+            hogEnabled: effectiveHog,
             requestedSampleRate: requestedSampleRate,
             deviceID: deviceID,
-            allowSampleRateChange: allowRateChange
+            allowSampleRateChange: allowRateChange,
+            syncNominalRateWithoutHog: true
         )
         outputDevice = result.info
         outputConfigurationMessage = result.message
-        if result.message != nil && hogModeEnabled {
+        if effectiveHog, result.info.hogOwnerPID == getpid() {
+            hogReleasedOnPause = false
+        }
+        if result.message != nil && effectiveHog {
             errorMessage = result.message
+        }
+    }
+
+    private func resetPausedEngineForHogReacquireIfNeeded() {
+        guard hogModeEnabled, !isHogBypassedForPhase, !previewingExport,
+              let deviceID = selectedOutputDevice?.id, deviceID != 0 else { return }
+        let info = OutputDeviceManager.deviceInfo(deviceID)
+        if hogReleasedOnPause || !info.isHogOwnedByThisProcess || abs(info.sampleRate - playbackSampleRate) > 1 {
+            if engine.isRunning { engine.stop() }
+            connectedFormat = nil
+        }
+    }
+
+    private func restoreHogBeforeScheduleIfNeeded() {
+        hogPausedSinceUptime = nil
+        guard hogModeEnabled, !isHogBypassedForPhase, !previewingExport,
+              let deviceID = selectedOutputDevice?.id, deviceID != 0 else { return }
+        let info = OutputDeviceManager.deviceInfo(deviceID)
+        let clockMismatch = abs(info.sampleRate - playbackSampleRate) > 1
+        if hogReleasedOnPause || !info.isHogOwnedByThisProcess || clockMismatch {
+            if engine.isRunning { engine.stop() }
+            let result = OutputDeviceManager.configure(
+                hogEnabled: true,
+                requestedSampleRate: playbackSampleRate,
+                deviceID: deviceID,
+                allowSampleRateChange: true
+            )
+            outputDevice = result.info
+            connectedFormat = nil
+            if result.message != nil && result.info.hogOwnerPID != getpid() {
+                outputConfigurationMessage = result.message
+            }
+        }
+        hogReleasedOnPause = false
+    }
+
+    private func updateHogPauseRelease() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let hasTrack = currentTrack != nil && (prepared != nil || prefixEnd != nil)
+        let eligible = hogModeEnabled && !isHogBypassedForPhase && !isPlaying && !isLoading && hasTrack
+        guard eligible, hogPauseAutoReleaseEnabled, !hogReleasedOnPause else {
+            hogPausedSinceUptime = nil
+            return
+        }
+        if hogPausedSinceUptime == nil { hogPausedSinceUptime = now }
+        let elapsed = now - (hogPausedSinceUptime ?? now)
+        let delay = hogPauseReleaseDelayOverride ?? UpsamplingDevicePolicy.hogPauseReleaseDelaySeconds
+        guard let deviceID = selectedOutputDevice?.id, deviceID != 0 else { return }
+        let info = OutputDeviceManager.deviceInfo(deviceID)
+        if UpsamplingDevicePolicy.shouldReleaseHogOnPause(
+            userHogEnabled: hogModeEnabled,
+            pauseAutoReleaseEnabled: hogPauseAutoReleaseEnabled,
+            isPhaseBackend: isHogBypassedForPhase,
+            isPlaying: isPlaying,
+            isLoading: isLoading,
+            hasPreparedTrack: hasTrack,
+            hogOwnedBySelf: info.isHogOwnedByThisProcess,
+            alreadyReleased: hogReleasedOnPause,
+            pausedDuration: elapsed,
+            delaySeconds: delay
+        ) {
+            if let err = OutputDeviceManager.releaseIfOwned(deviceID: deviceID) {
+                errorMessage = err
+            }
+            hogReleasedOnPause = true
+            hogPausedSinceUptime = nil
+            outputDevice = selectedDeviceInfo()
         }
     }
 
@@ -2136,6 +2256,7 @@ public final class AudioPlayer: ObservableObject {
     private func tick() {
         spatialRenderer.expireTrackedPoseIfNeeded()
         updateTime()
+        updateHogPauseRelease()
         if isPlaying { streamingGate?.orient(to:currentTime); prefetchDirect() }
         if isPlaying && ProcessInfo.processInfo.systemUptime - lastListeningFlush >= 30 { flushListening(pausing: false) }
         tickCount += 1
@@ -2240,6 +2361,14 @@ public final class AudioPlayer: ObservableObject {
             }
         }
         configureTrackers()
+        phaseBackendTransitionToken += 1
+        let transitionToken = phaseBackendTransitionToken
+        let wasPhase = old.enabled && !previewingExport && old.usesPhase
+        if wasPhase != isHogBypassedForPhase {
+            handlePhaseHogBackendTransition(wasPhase: wasPhase, change: change, token: transitionToken)
+            updateSpatialStatusText()
+            return
+        }
         switch change {
         case .live: break
         case .audio: reloadPreservingTransport()
@@ -2257,6 +2386,80 @@ public final class AudioPlayer: ObservableObject {
             }
         }
         updateSpatialStatusText()
+    }
+
+    private func handlePhaseHogBackendTransition(wasPhase: Bool, change: SpatialChange, token: Int) {
+        hogPausedSinceUptime = nil
+        hogReleasedOnPause = false
+        if !wasPhase {
+            // Entering PHASE: release Hog now, then wait deterministically until
+            // both system default and nominal clock match the selected target
+            // (PHASE's internal engine only reads default output at start).
+            let targetRate = (prepared?.buffer.format.sampleRate ?? playbackSampleRate)
+            _ = OutputDeviceManager.releaseIfOwned(deviceID: selectedOutputDevice?.id)
+            hogReleasedOnPause = false
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                var stablePolls = 0
+                for _ in 0..<30 {
+                    if Task.isCancelled || self.phaseBackendTransitionToken != token { return }
+                    guard let devID = self.selectedOutputDevice?.id else { return }
+                    let info = OutputDeviceManager.deviceInfo(devID)
+                    if abs(info.sampleRate - targetRate) > 1 || OutputDeviceManager.defaultOutputDeviceID() != devID {
+                        _ = OutputDeviceManager.configure(
+                            hogEnabled: false,
+                            requestedSampleRate: targetRate,
+                            deviceID: devID,
+                            allowSampleRateChange: true,
+                            syncNominalRateWithoutHog: true
+                        )
+                        OutputDeviceManager.setDefaultOutputDeviceIfNeeded(devID)
+                        stablePolls = 0
+                    } else {
+                        stablePolls += 1
+                        if stablePolls >= 2 { break }
+                    }
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+                guard !Task.isCancelled, self.phaseBackendTransitionToken == token else { return }
+                self.outputDevice = self.selectedDeviceInfo()
+                if change == .audio || self.isLoading || self.prepared == nil {
+                    self.reloadPreservingTransport()
+                    self.updateSpatialStatusText()
+                    return
+                }
+                guard let audio = self.prepared, !self.isLoading else { return }
+                let offset = self.currentTime
+                let resume = self.isPlaying
+                if self.engine.isRunning { self.engine.stop() }
+                self.connectedFormat = nil
+                do {
+                    try self.schedule(audio, offset: offset, autoplay: resume)
+                    self.isPlaying = resume
+                } catch {
+                    self.errorMessage = error.localizedDescription
+                }
+                self.updateSpatialStatusText()
+            }
+        } else {
+            // Leaving PHASE: HRTF HQ binds its AUHAL by device ID directly.
+            // Restore Hog immediately if the user's preference enables it.
+            if engine.isRunning { engine.stop() }
+            connectedFormat = nil
+            configureOutputDevice(requestedSampleRate: playbackSampleRate)
+            if change == .audio || isLoading || prepared == nil {
+                reloadPreservingTransport()
+            } else if let audio = prepared {
+                let offset = currentTime
+                let resume = isPlaying
+                do {
+                    try schedule(audio, offset: offset, autoplay: resume)
+                    isPlaying = resume
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
     }
 
     public func listeningPreset(name:String) -> ListeningPreset {

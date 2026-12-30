@@ -90,16 +90,22 @@ enum BundledPresets {
         case "外部化": return 0
         case "保真": return 1
         case "中心结像": return 2
-        default: return 3
+        case "影音沉浸": return 3
+        case "极限外化": return 4
+        default: return 5
         }
     }
 
     private static func metadata(forName name: String, fileName: String) -> (category: String, tag: String, description: String) {
         let upperName = name.uppercased()
         let upperFile = fileName.uppercased()
-        let key = (upperName.hasPrefix("EXT") || upperName.hasPrefix("FID") || upperName.hasPrefix("CTR")) ? upperName : upperFile
+        let key = (upperName.hasPrefix("EXT") || upperName.hasPrefix("FID") || upperName.hasPrefix("CTR") || upperName.hasPrefix("CIN") || upperName.hasPrefix("OUT")) ? upperName : upperFile
         let category: String
-        if upperName.hasPrefix("CTR") || upperFile.hasPrefix("CTR") {
+        if upperName.hasPrefix("CIN") || upperFile.hasPrefix("CIN") {
+            category = "影音沉浸"
+        } else if upperName.hasPrefix("OUT") || upperFile.hasPrefix("OUT") {
+            category = "极限外化"
+        } else if upperName.hasPrefix("CTR") || upperFile.hasPrefix("CTR") {
             category = "中心结像"
         } else if upperName.hasPrefix("EXT") || name.contains("外部化") || upperFile.hasPrefix("EXT") {
             category = "外部化"
@@ -113,6 +119,14 @@ enum BundledPresets {
             key.hasPrefix(prefix) || upperFile.hasPrefix(prefix)
         }
 
+        if prefixMatches("CIN-1") {
+            return (category == "精选" ? "影音沉浸" : category, "全景环绕 · 对白钉心",
+                    "P2（收缩 0.22）+ 四向扩散 E6（±65° / ±128° 四点位、扩散度 0.95）+ 有效发送 Mid 0.42 / Side 1.00，L/C/R 相干中置 0.26 锚定对白；房间用 8 向 FDN 晚场（mediumHall 比例 1.75、FDN 设计低频 RT60 1.26 s、3.4 kHz 以上快衰减、晚场 −13 dB），低频有量、人声不糊。默认开分块流式渐进起播（适配长片）与 0.98× 头追；2× 升频 + 分家族 Halfband。留出集外部化维度分 92.8（EXT-1 为 71.1）、wrap 0.710、频谱误差 1.39 dB；代价是预准备成本高于纯 Apple 方案。")
+        }
+        if prefixMatches("OUT-1") {
+            return (category == "精选" ? "极限外化" : category, "低频外推 · 8向空间尾场",
+                    "P2（收缩 0.22）+ 侧后独立点源 ±115° + 宽前角 ±58°，有效发送 Mid 0.45 / Side 1.00，关 L/C/R 避免低频被拉回正中；房间用 8 向 FDN（mediumRoom、设计 RT60 0.70 s、1.5 kHz 以上快衰减、晚场 −9 dB）并借距离滚降比压低直达、抬出多方向低频房间场。默认 1.0× 真实世界锁定头追（快滤波，非 EXT 的 2× 拉力）；2× 升频 + 分家族滤波。留出集外部化维度分 98.1（EXT-1 为 71.1）、wrap 0.925，单声道低频晚场 IACC 0.867；刻意牺牲耳谱平坦度（误差 ~2.46 dB），原始输出电平偏低需调大音量。")
+        }
         if prefixMatches("EXT-1") {
             return (category == "精选" ? "外部化" : category, "稳健环绕外部化",
                     "稳健 Wiener 高保真分解配合四声道环绕环境床与前角 ±32° 外扩，有效发送 Mid 0.40 / Side 1.00，叠加轻量 Apple Reverb 房间（Apple Reverb smallRoom 工厂预设，房间发送 0.12、混响电平 −24 dB）与纯分解直通；留出实测 IACC 去相关更宽、梳状与干房统计持平；配套 Jacket 2× 升频（44.1k 族 Halfband 19kHz/120dB、48k 族 19kHz/140dB），默认开启头动追踪（灵敏度 2.0×）。")

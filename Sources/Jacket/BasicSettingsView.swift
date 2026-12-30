@@ -950,6 +950,26 @@ struct BasicSettingsView: View {
                     }
 
                     LabeledSwitchRow(title: "独占输出（Hog Mode）", isOn: $player.hogModeEnabled)
+                    Text("当前独占状态：\(player.hogStatusSummary)")
+                        .font(.caption)
+                        .foregroundStyle(player.hogReleasedOnPause || player.isHogBypassedForPhase ? Color.orange : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if player.isHogBypassedForPhase {
+                        Text("PHASE 后端输出跟随系统默认设备，与 Hog 独占冲突（macOS 会把系统默认切到非独占设备）。当前已自动旁路 Hog，并同步所选设备为系统默认；切回 HRTF HQ 后自动恢复你的 Hog 偏好。")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    LabeledSwitchRow(title: "Hog 暂停 1.5 秒自动释放独占", isOn: $player.hogPauseAutoReleaseEnabled)
+                        .opacity(player.hogModeEnabled && !player.isHogBypassedForPhase ? 1 : 0.55)
+                    Text("开启后，Hog 独占播放中暂停约 1.5 秒即主动释放设备供其他应用使用；再次播放（或跳转后播放）会自动重新独占并锁回目标采样率，确认时钟稳定后再出声。偏好开关本身始终保留。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("非 Hog 模式下：播放切换曲目采样率或升频目标率时，也会自动写入设备/MIDI 标称采样率（仅写入设备支持的速率；正在非独占播放中改偏好不会强行改钟）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     LabeledContent("设备最高支持采样率", value: player.deviceMaximumRateSummary)
                     HStack {
