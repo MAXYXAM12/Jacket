@@ -384,7 +384,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
     /// Apple factory reverb exposes a single wet stage, even with mirror ER.
     public var usesAppleRoomControls: Bool {
-        effectiveRoomEngine == .apple
+        !usesPhase && effectiveRoomEngine == .apple
     }
     public var hasConfiguredRoomSend: Bool {
         effectiveRoomEnabled && (sideReverbBlend > 0 || (layout == .msThree && centerReverbBlend > 0))
@@ -479,6 +479,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public func requiresPreparation(comparedTo old: SpatialSettings) -> Bool {
         if !enabled && !old.enabled { return false }
         if layout.usesHeadTracking && (outputLimiter != old.outputLimiter ||
+            effectiveBackend != old.effectiveBackend ||
             (layout == .adaptive && effectiveAmbient != old.effectiveAmbient) ||
             (effectiveRoomEnabled && effectiveRoomEngine != old.effectiveRoomEngine) ||
             effectiveRoomEnabled != old.effectiveRoomEnabled ||
@@ -657,7 +658,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         stabilizeCenter = true
         midSend = decomposing ? settings.next.midSend : 1
         sideSend = decomposing ? settings.next.sideSend : 1
-        streaming = model && settings.streamingAnalysis
+        streaming = model && settings.streamingAnalysis && !settings.usesPhase
         centerAllocation = settings.usesIndependentCenter ? settings.next.centerAllocation : 0
         parametricScene = settings.canUseParametricScene && settings.experiments.parametricScene
         ambient = adaptive ? settings.effectiveAmbient : .quad

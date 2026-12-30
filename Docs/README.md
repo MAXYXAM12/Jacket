@@ -17,10 +17,10 @@
 ## 历史记录 / History
 
 - [GitHub Releases](https://github.com/MAXYXAM12/Jacket/releases) — 安装包及各历史版本更新说明。
-- [0.18.1（本地验证版：菜单式设置、80 键目录、纯 DSP 相干中置、房间/布局/后端精简与 4 预设更新，`kimi` 分支）](Release-0.18.1.md)
+- [0.18.1（Build 94 本地验证版：菜单式设置、81 键目录、纯 DSP 相干中置、房间/布局精简、修正版 PHASE 可选实时后端回归与 4 预设更新，`kimi` 分支）](Release-0.18.1.md)
 - [0.18.0（曲库随机全链路实测、环节精简与精简预设，`kimi` 分支）](Release-0.18.0.md)
 - [0.17.1（设置重构、空间探针评测寻优与内置精选预设，`kimi` 分支）](Release-0.17.1.md)
 - [0.14.1](https://github.com/MAXYXAM12/Jacket/blob/v0.14.1/Docs/Release-0.14.1.md) · [0.14.2](https://github.com/MAXYXAM12/Jacket/blob/v0.14.2/Docs/Release-0.14.2.md) · [0.15.0 / Build 71](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/Release-0.15.0.md) · [0.15.1](https://github.com/MAXYXAM12/Jacket/blob/v0.15.1/Docs/Release-0.15.1.md) · [0.15.2](https://github.com/MAXYXAM12/Jacket/blob/v0.15.2/Docs/Release-0.15.2.md) · [0.15.3](https://github.com/MAXYXAM12/Jacket/blob/v0.15.3/Docs/Release-0.15.3.md)
 - [早期空间发展路线](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/SpatialRoadmap.md) · [0.15 / 0.16 历史检查点](https://github.com/MAXYXAM12/Jacket/blob/1061e88f74d009e8a2b20db533872ae3db23856a/Docs/Development-015-016-Checkpoint.md) — 历史设计资料，不作为当前能力说明。
 
-发布维护说明：常规版本在验证通过后更新 `Docs/Release-<版本>.md` 并走 `main` / GitHub Actions 发布流程，发布流程拒绝覆盖既有 Release。**0.18.1 例外**：按本次要求不发布 GitHub Release、不推送 `main`，只在本地构建 DMG 并推送 `kimi` 分支；旧实验文档或历史索引中提及的已淘汰布局/路由/房间引擎（如五方向、独立环境床、NMF/WPE 精修、PHASE 后端）不代表 0.18.1 当前能力，当前能力以 0.18.1 发布说明与 DSP 层级说明为准。
+发布维护说明：常规版本在验证通过后更新 `Docs/Release-<版本>.md` 并走 `main` / GitHub Actions 发布流程，发布流程拒绝覆盖既有 Release。**0.18.1 例外**：按本次要求不发布 GitHub Release、不推送 `main`，只在本地构建 DMG 并推送 `kimi` 分支；旧实验文档或历史索引中提及的已淘汰布局/路由/房间引擎（如五方向、独立环境床、NMF/WPE 精修）不代表 0.18.1 当前能力；Build 93 曾删除的 PHASE 后端已在 Build 94 以修正版实时实验后端做回（4 个内置精选预设仍默认 HRTF HQ），当前能力以 0.18.1 发布说明与 DSP 层级说明为准。

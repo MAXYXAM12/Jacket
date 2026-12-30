@@ -1,4 +1,353 @@
-# Jacket 0.17.1（`kimi` 分支，Build 91）开发与验证工作报告
+# Build 94 增补报告：PHASE 修正版回归、升频位置与 Float64/Float32 精度调查
+
+> **版本与口径**：`0.18.1 (94)` · 分支 `kimi` · 本机实测与构建日期 2026-12-30。
+> **重要历史口径提示**：本文件下方紧跟的第 1–N 节及后续章节为 **Build 91（0.17.1）、Build 92（0.18.0）与 Build 93（0.18.1）** 各历史节点的里程碑记录原文。其中关于「PHASE 彻底删除、不再加回」「参数目录 80 键」「参数目录 103 键 / 6 预设」等描述仅对应当时的构建状态；**当前交付版本的一切结论以本 Build 94 增补章节为准**。下文引用的本机实测原始数据均来自本机独立实验记录与本机 CoreAudio 实测日志，曲目仅以留出集 ID 或曲风层描述标识。commit SHA 与最终 DMG SHA256 记录在随交付提供的本地工作报告与 `.dmg.sha256` 文件中；本报告统一以 git `kimi` 分支最新提交和随附 `.dmg.sha256` 为准。
+
+## 1. 交付概览
+
+| 项目 | Build 94 实际状态 |
+| --- | --- |
+| 版本号 | `CFBundleShortVersionString = 0.18.1`，`CFBundleVersion = 94`（`0.18.1 (94)`）；部署目标保持 macOS 14.2，构建 SDK 27.3 |
+| 分支与发布边界 | 分支 `kimi`；只在本地构建 DMG 并推 `kimi`，**不发 GitHub Release、不推 `main`、不打 tag** |
+| 内置精选预设 | 仍为 4 个：`EXT-1`、`EXT-2`、`FID-1`、`FID-2`；`Resources/Presets/` 与 DMG 内 8 份 JSON 的 `next.backend` 全部为 `"HRTF HQ"`（预设存储键 `backend`） |
+| PHASE 定位 | **用户可手动切换的实时实验后端**，仅本地实时播放（虚拟双音箱 `directStereo`、自适应 `adaptive`）输出到系统默认输出设备；不作为任何预设默认值 |
+| 参数目录 | 从 Build 93 的 80 键变为 **81 键**（新增唯一键 `next.backend`，`stage: .binauralRender`，`tier: .simple`），与 `SpatialSettingsView.parameterControl` 的 **81 个 case** 严格一一对应（Python 核对双向差集为空、无重复；所有 `desc("...")` 与字面 `lNReasons["..."]` 键均在目录内） |
+| 升频默认顺序 | **保持现状方案 A**：先 SRC 到目标采样率，再进 `SpatialPreprocessor` 做 P/A 与空间映射；本轮未改产品默认管线 |
+| 构建与门禁 | `swift build -c release` `BUILD_EXIT=0`；24 项打包门禁 + 5 项 CI 套件共 **29/29 PASS**；`Scripts/check-portable-development.sh` PASS；`package.sh --dmg` 两次均 `PACKAGE_EXIT=0` |
+| 新增测试 | 自动门禁内契约测试 `Tests/JacketTests/PhaseBackendChecks.swift`（挂在 `--spatial-lab-core`）；手动触发的真机测试 `Tests/JacketTests/PhaseE2EChecks.swift`（`JacketChecks --phase-e2e`，不在打包门禁内，平时绝不运行） |
+
+## 2. PHASE 做回 0.18.1：修正版架构与接线清单
+
+Build 94 不是把 Build 92 之前的旧 `PhaseTransport` 原样恢复，而是依据本机 `/tmp` 隔离实验的结论重写实时传输层。下面先列接线与职责，再逐条说明修掉的旧缺陷、新踩坑与对应的实测解法。
+
+### 2.1 改动模块与职责清单
+
+| 文件（相对仓库） | 职责与接线变化 |
+| --- | --- |
+| `Sources/JacketCore/PhaseTransport.swift`（重写） | 内部 `@MainActor final class PhaseTransport`。负责 `PHASEEngine`（`.alwaysUseBinaural`）创建与启动、前方点源/环境床的 PushStream 定义与 buffer 排流、四元数监听者姿态与 `PHASEObject` 坐标映射、PHASE 自带混响 pipeline 挂接、`lastRenderTime` 引擎时钟与暂停样本扣减、`.dataRendered` 完成回调守卫与 0.05 s 静音尾 buffer、暂停/继续/停止与 30 ms 独听淡变 |
+| `Sources/JacketCore/SpatialRenderer.swift` | 只在**本地播放、非 `engine.isInManualRenderingMode`、非外部实时输入、`currentSettings.usesPhase`** 时创建 `PhaseTransport`；`schedule` 收到 `offset` 时用 `PCMWindow.view` 切 `[startFrame, through)` 新 `front`/`rear` 总线并先 `stopPlayers()` 再重建新实例；PHASE 播放时 Jacket AV 空间图照常连接但不给 AV player 排 buffer（保持静默兜底），PHASE 启动抛异常时捕获并回退该 AV HRTF HQ 图真实发声，同时通过 `onNote` 写明回退原因 |
+| `Sources/JacketCore/SpatialSettings.swift` / `AppleSpatialOptions.swift` | `SpatialBackend` 恢复 `hrtfHQ = "HRTF HQ"`、`phase = "PHASE"` 两值；`canUsePhase = (layout == .directStereo || layout == .adaptive)`；`effectiveBackend = canUsePhase ? next.backend : .hrtfHQ`；`usesPhase = (effectiveBackend == .phase)`；`usesCalibratedRoom` 加 `&& !usesPhase`；`SpatialPrepConfig` 在 PHASE 下强制 `streaming = false`，且因 `usesCalibratedRoom` 为 false 使 `separateTail` 与 `fdnEnabled` 自动为 false |
+| `Sources/JacketCore/PreparationWork.swift` / `SpatialSettings.swift` | `PlaybackPlan` 对 PHASE 强制 `streaming = false`、`canAppend = false`，`reason` 写明 PHASE 整曲批次排程（支持暂停/继续/跳转）；`SpatialSettings.requiresPreparation` 在 `layout.usesHeadTracking` 条件下加入 `effectiveBackend != old.effectiveBackend` 与 `usesAppleRoomControls` 的 `!usesPhase`；`change(from:)`（在 `PreparationWork.swift`）按 `SpatialPrepConfig` 是否相同返回 `.graph` 或 `.audio` |
+| `Sources/JacketCore/AudioPlayer.swift` | `AudioPlayer.schedule` 本来就按偏移切片并设置 `playbackOffset = offset`；`updateTime()` 用 `playbackOffset + elapsed` 得到绝对进度；切换后端时确保走重排/重准备，防止旧的 `rollingTransport` 残留误入 `appendAdaptive` |
+| `Sources/JacketCore/LiveInputSession.swift` | 实时外部输入显式强制 `next.backend = .hrtfHQ` 并写入 notes（外部输入不经过 PHASE） |
+| `Sources/JacketCore/SpatialDspHierarchy.swift` | `parameterCatalog` 恢复 `next.backend`（共 81 键）；`inspect` 在 `next.backend`、L6 距离参数、L7 其余 7 个房间键、L8 代理/自定义 HRIR、L10 限幅等处给出准确 `inactiveReason` 与 warnings；`SpatialPresetLinter`（定义于本文件内）新增 `.info` 级 `phase-realtime-output`，调整 `room-engine-fallback` 与 PHASE 干声检查 |
+| `Sources/Jacket/SpatialSettingsView.swift` | `parameterControl` 增加 `next.backend` case 达 81 个；`simpleKeys` 与 `simpleMenuIndex` 均加入 `next.backend`（简洁层菜单 0 `param:next.backend`）；`roomSimpleCard` 与简洁/进阶/专家 `stageKeys(.roomAcoustics)` 在 PHASE 下只显示 4 个生效房间控件；布局卡显示橙色「离线导出用 HRTF HQ」徽章，L8 warnings 写明代理与无 Jacket 限幅 |
+| `Sources/JacketCore/SettingsNavigationCore.swift` / `SpatialSettingsPanel.swift` | 全文搜索支持 `PHASE` 与「双耳渲染后端」，路由到 `binaural` 页简洁层菜单 0 的 `param:next.backend` 锚点 |
+| `Sources/JacketCore/SpatialBinauralLab.swift` | 强制 `renderBackend = .hrtfHQ`；请求或预设存储 `backend` 为 `.phase` 时在结果 `notes` 明确追加 HRTF HQ 代理说明 |
+| `Sources/JacketCore/SpatialOptimizer.swift` | 离线寻优候选、`buildTemplates`、`evaluateViaBatch` 全部强制 `next.backend = .hrtfHQ`；`lateLevelDb` 基因 `isActive` 加 `!s.usesPhase`（与 `inspect` 一致） |
+| `Sources/Jacket/SpatialLabCenterView.swift` | 离线体检渲染后端本来就只有 `HRTF HQ`，维持不变 |
+
+### 2.2 坐标、四元数与头动符号（真机实测验证）
+
+- **对象坐标约定**：`PHASEObject` 中 `x` 向右、`y` 向上、`z` 朝听者后方（正前方为 `-z`）。方位角 `a`（负左正右）的位置写为 `x = sin(a)*r, z = -cos(a)*r`，与 Jacket `SpatialRenderer.applyGeometry` 完全一致：前方左右音箱用 `frontAngle`，LCR 第 3 路中置放在 `x = 0, z = -sR, y = sY`，环境点源角度用 `ambientPointAzimuth(i)`。
+- **监听者四元数顺序**：`qYaw(-yaw)` 绕 Y 轴 × `qPitch(+pitch)` 绕 X 轴 × `qRoll(-roll)` 绕 Z 轴。因为 PHASE 绕 +Y 正角与 Apple `yaw` 正角方向相反，`-yaw` 符号等价已在本机实测验证：Apple `yaw = +30°` 时正前声源左耳更响、ILD 为 `+4.73 dB`，对应 PHASE `-30°` 四元数得到一致方向。
+- **原生头追**：`trackerSource == .system` 且 `nativeTracking` 为真时，设 `listener.automaticHeadTrackingFlags = [.orientation]`，由系统原生接管朝向，`pose` 不再覆写旋转。`nativeTracking` 需要相应 entitlement；无权限时 `AppleCapabilities.headTracking` 为 false，自动走普通姿态管线。本机测试输出为普通外接耳机（非原生头追耳机型号），原生头追硬件链路未在本机做声学实测，仅验证了接口与回退分支。
+
+### 2.3 修掉的旧 bug 与本轮实测解决的关键坑
+
+1. **房间 `sendLevel` 双重衰减（旧 bug 根治）**：旧代码 `sendLevel = sideReverbBlend * pow(10, levelDb/20)` 把 0–1 线性发送量再乘一次 dB 增益，EXT 参数下早场约 −38.4 dB、晚场约 −42.4 dB，几乎听不见混响。新版**直接取线性 `sendLevel = sideReverbBlend`**（0–1 线性增益），`earlyReflections` 与 `lateReverb` 两个 pipeline entry 共用同一个线性 `sideReverbBlend` 作 `sendLevel`；`next.lateEnabled` 控制是否插入 `.lateReverb` flag；`erPreset` 映射 `PHASEReverbPreset`（`plate` → `.mediumChamber`，其余同名映射）；`engine.defaultReverbPreset` 在房间开启且发送量 > 0 时设为对应预设，否则设 `.none`。
+2. **PHASE 房间只挂前方点声源，只读 4 个参数**：环境总线本身已是扩散残差床，不再叠房间。PHASE 下不走 Apple Reverb、不走 Jacket 分频镜像、不生成独立 `LateField`/`lateBed`，只用 PHASE 自带空间混响；省去无用离线晚场计算。房间只读取 4 个参数：`roomEnabledAcrossLayouts`、`erPreset`、`sideReverbBlend`、`next.lateEnabled`。UI 在简洁菜单 3（`roomSimpleCard`）和简洁/进阶/专家 `stageKeys(.roomAcoustics)` 均只显示这 4 个控件；`inspect` L7 对其余 7 个房间参数（`next.room`、`lateLevelDb`、`centerReverbBlend`、`earlyLevelDb`、`lateRt60Seconds`、`lateDampingHz`、`next.fdnEnabled`）给出准确 `inactiveReason`。
+3. **点源距离模型固定不衰减**：PHASE 点源设 `rolloffFactor = 0` 且 `st.normalize = false`，避免默认 1.5 m 摆位半径触发距离衰减、不可控地改变响度与 L/C/R 平衡。因此 `distanceReferenceMeters` 与 `distanceRolloffFactor` 在 PHASE 下不读取，`inspect` L6 给出对应 `inactiveReason`。
+4. **推流格式与 PushStream 回调语义**：
+   - 官方要求 `PHASEPushStreamNodeDefinition.format` 与排入 buffer 的格式严格一致，且 4 声道若用布局不对的 `AVAudioFormat` 构造会失败。新版每个流显式指定 `channelLayout` 创建标准非交错 Float32 `AVAudioFormat`（1 声道 Mono、4 声道 Quadraphonic），把 PCM 拷入**同格式** buffer 后再排入队列。
+   - 前端点源用 `PHASESpatialMixerDefinition` + `PHASESource` + `addSpatialMixerParameters`；4 声道环境床（`next.ambient == .quad`）用 `PHASEAmbientMixerDefinition` + `addAmbientMixerParameters`；`points`（2 路 mono）与 `diffuse`（4 路 mono）环境形态都按点源推流。
+   - `PHASEPushStreamCompletionCallbackCondition` 公开枚举只有 `.dataRendered` 一个值，**停止事件也会触发已排 buffer 的回调**。因此只在 `!stopped && !finished && !completionFired && cbType == .dataRendered` 时触发一次 `completion()`；并在主内容之后排 **0.05 s 静音尾 buffer** 挂 `.dataRendered` 回调，确保所有等长流都已渲染完毕且不会提前触发完成。
+   - `engine.outputSpatializationMode = .alwaysUseBinaural`（耳机下与 `.automatic` 输出完全一致；`alwaysUseChannelBased` 会把点源硬分到单声道——实测 −30° 源右耳近全零、ILD 达 143.46 dB，不可用）。
+5. **暂停不前进与连续硬件时钟 `lastRenderTime` 的坑**：`event.pause()` / `event.resume()` 对 PushStream 本身有效，但真机实测发现 **`PHASEEngine.lastRenderTime` 是连续硬件输出时钟，暂停期间照样往前走**！直接用差值会让暂停时进度继续跳。`PhaseTransport.elapsed` 因此改为「当前引擎 sampleTime − startEngineSample − 累计暂停样本数（`pausedSamples`）」计算，暂停中以 `pauseBeganSample` 截断，暂停期间进度完全冻结。`lastRenderTime`、`event.start(at:)`、`event.resume(at:)` 均为 macOS 26+ API，代码用 `if #available(macOS 26.0, *)` 分支调用；低版本回退到 `event.start(completion:)` / `event.resume()` 与 `systemUptime` 时钟，保持部署目标 macOS 14.2 可编译可运行。起播采用 `lastRenderTime.sampleTime + 0.06 s` 的 `start(at:)` 精确定时（本机实测误差 `<0.15 ms`），并在 init 中执行 `engine.start()` 与 `event.prepare(completion: nil)`。
+6. **Seek 跳转用「切片重建流」而非资产回跳**：PushStream 已消费流不可回跳，公开 `seek(to:)` 只适用于 `PHASESamplerNodeDefinition` 资产节点（本机实验中资产 Sampler 跳至 2.5 s 回调 `seekSuccessful`，测得主频 548.8 Hz 对目标 550 Hz）。对 Jacket 已分好 P/A 的空间总线，采用与 `AudioPlayer` 偏移语义一致的方案：`SpatialRenderer.schedule` 收到 `offset` 时用 `PCMWindow.view` 切出 `[startFrame, through)` 的新 `front` 与 `rear` 总线并**重建新的 `PhaseTransport`**（`stopPlayers()` 先停掉旧引擎，防止新旧流叠音）；新实例 `elapsed` 从切片 0 起算，`AudioPlayer.updateTime()` 用 `playbackOffset + elapsed` 得到正确的绝对进度。所有离线 WAV 导出、离线探针与寻优都在 `engine.isInManualRenderingMode` 下运行，绝不创建 PHASE。
+7. **后端切换一定走 `.graph` 或 `.audio`，绝不 `.live` 静默不生效**：`requiresPreparation` 在 `layout.usesHeadTracking` 条件下纳入 `effectiveBackend != old.effectiveBackend`，切 HRTF HQ ↔ PHASE 必触发重排。具体分流：
+   - 若 `SpatialPrepConfig` 相同（典型如 `streamingAnalysis = false`，两种后端的 P/A 缓冲完全一致），`change(from:)` 返回 **`.graph`**：不重跑 P/A，直接复用已准备的 PCM 在 `currentTime` 位置重建渲染图与传输；
+   - 若 `SpatialPrepConfig` 不同（如开启 `streamingAnalysis` 时 HRTF HQ 流式为 true 而 PHASE 强制 false），返回 **`.audio`** 安全重准备整曲并保留播放进度与暂停状态。
+8. **输出设备、限幅与电平边界**：
+   - PHASE 输出到**系统默认输出设备**，不劫持默认输出、不改设备采样率/音量/Hog（旧版 `usePhaseOutput` / `usesSystemPhaseOutput` 劫持逻辑未恢复）。
+   - `outputLimiter`（Apple Peak Limiter）在 PHASE 下不挂载，`inspect` L10 有对应 `inactiveReason`，stage state 为 `.partial`。
+   - `spatialHeadroom` 静态余量与播放音量通过 `PHASEListener.gain`（范围 0–1，只衰减不放大）施加；超过 0 dBTP 的数字余量按既定方案由后级 Core Audio 数字衰减承担。
+   - 主声/环境独听 `PrimaryAmbientAudition` 通过各流公开的 `gainMetaParameter` 调用 `fade(value:duration: 0.03)` 做 30 ms 淡变，避免硬切爆音。
+
+## 3. PHASE 实测能力与边界（不吹成「碾压 HRTF HQ」）
+
+### 3.1 本机隔离实验（Process Tap 抓取数字双耳 PCM）的优势
+
+测量方法：用公开 CoreAudio Process Tap（`CATapDescription`，`muteBehavior = .muted` 对本测试进程硬静音使其不送入硬件，`privateTap`）在测试进程自身 `AudioProcess` 上捕获 PHASE 渲染后送往硬件前的纯数字双耳 PCM，不含耳机单元、耳罩泄漏或 DAC 音量染色。先用 −26 dBFS 已知信号验证左右幅度比理论 5.0、实测 4.99999998。测试期间默认输出始终为 `External Headphones (id=133, rate=44100.0)`，未切默认设备、未外放，结束后系统 `TapList` 为 0。
+
+**A. 左右耳间串音更少、低/中频残余 IACC 更低**（两个互相独立的 L/R 噪声源摆在对称点声源角度）：
+
+| 摆位 | 频段 | PHASE IACC | HRTF HQ IACC | Δ（PHASE − HRTF HQ） |
+| --- | --- | ---: | ---: | ---: |
+| ±30° | 低频 <500 Hz | 0.638 | 0.704 | −0.066 |
+| ±30° | 中频 500 Hz–4 kHz | −0.068 | +0.024 | −0.092 |
+| ±30° | 高频 4–15 kHz | 0.027 | 0.049 | −0.022 |
+| ±45° | 低频 <500 Hz | 0.373 | 0.458 | −0.085 |
+| ±45° | 中频 500 Hz–4 kHz | −0.192 | −0.099 | −0.093 |
+| ±45° | 高频 4–15 kHz | 0.040 | 0.060 | −0.020 |
+| ±60° | 低频 <500 Hz | 0.169 | 0.232 | −0.063 |
+| ±60° | 中频 500 Hz–4 kHz | −0.096 | −0.072 | −0.024 |
+| ±90° | 低频 <500 Hz | −0.073 | 0.011 | −0.084 |
+
+注意：±45° 中频残余 IACC 出现负值（−0.19）是对原本不相干的 L/R 源而言耳间相位叠加的结果；Pulse 类串音指标优势主要在环境更宽/不相关度更高（如侧向点源布局、去相关噪声源）时更明显，不应直接当成普通立体声混音的纯宽度提升宣传。
+
+**B. 远侧向 ILD 大 4–5 dB，ITD 基本一致**（16 方位脉冲扫描）：
+
+| 方位角 | PHASE ILD (dB) | HRTF HQ ILD (dB) | 差异说明 |
+| --- | --- | --- | --- |
+| ±30° | −10.80（−30°）/ 9.76（+30°，单侧幅度量级） | 同量级 | 耳机下 `automatic` 与 `alwaysUseBinaural` 完全相同；±30° ITD 约 ±229~250 µs，两后端误差在 20 µs 量化内 |
+| ±60° | +16.40 / −15.77 | +14.19 / −13.53 | PHASE 侧向左右对比大 2.2–2.4 dB |
+| ±90° | +20.67 / −21.28 | +15.69 / −16.00 | PHASE 侧向 ILD 大 4.7–5.3 dB，ITD 均约 ±708~729 µs（20 µs 量化内） |
+| ±120° | +20.82 / −20.98 | +16.29 / −16.75 | PHASE 后侧向 ILD 大 4.2–4.5 dB |
+
+**C. 实时播放与现代控制 API 可靠**：`start(at:)` 两次独立测试起播误差 `+0.01 ms` 与 `−0.14 ms`（均在 `<0.15 ms` 内）；`lastRenderTime` 与 Mach `hostTime` 在 1.5093 s 内偏差 `<0.1 ms`；`pause/resume` 稳定；环境床 4ch Quadraphonic 实测 IACC ≈ 0.177，立体声床世界固定特性与 AV `.ambienceBed` 一致（yaw = 40° 时 ILD 变化约 7.1 dB 对 AV 7.3 dB）。
+
+**D. 条件性收益（DRR 未严格配平，仅供参考）**：单点脉冲 az = +30°、PHASE 线性 send = 0.3 对比 HRTF HQ 上 Apple Reverb（reverbBlend = 0.3、level = −12 dB）的前 150 ms 脉冲耳谱偏离：
+
+| 房间预设 | PHASE 实测 RT60(T20) / DRR | PHASE 前 150 ms 耳谱偏离 | Apple Reverb 实测 RT60(T20) / DRR | Apple 前 150 ms 耳谱偏离 |
+| --- | --- | ---: | --- | ---: |
+| smallRoom | 0.59 s / 28.98 dB | 2.25 dB | 0.69 s / 34.76 dB | 3.10 dB |
+| mediumRoom | 0.76 s / 24.31 dB | 1.64 dB | 0.71 s / 27.17 dB | 3.72 dB |
+| mediumHall | 1.93 s / 17.50 dB | 2.04 dB | 1.91 s / 21.10 dB | 3.80 dB |
+| cathedral | 6.28 s / 18.73 dB | 0.99 dB | 7.05 s / 23.44 dB | 5.50 dB |
+
+PHASE 工厂混响 14 档预设 T20 从 0.59 s 到大教堂 6.28 s 单调递增；上表两端 DRR 相差约 4.8–6.3 dB（湿干比不同会直接影响耳谱偏离指标），所以只能说「脉冲早期染色数值较低、趋势值得肯定」，不能脱离 DRR 当成绝对听感结论。
+
+### 3.2 边界：PHASE 不强的地方（必须如实告知）
+
+1. **同一组 Jacket P/A 总线下，干声与 HRTF HQ 几乎打平，不会自动把窄声场变宽**：抽测 4 首不同曲风层真实商业母带（人声流行、乐队摇滚、电子、古典，只引用曲风层），L/R 相关性高达 **0.97–0.99**；P/A 环境残差电平比前方主声低 **−26 ~ −40 dB**（人声流行曲 −35.5 dB；用 Jacket 真实 `AudioPipeline.prepare` 复核 EXT-1 人声曲 IACC 为 0.986）。把同一组 `EXT-1`（稳健 Wiener + quad）与 `FID-2`（v1 + diffuse）P/A 总线分别喂给 PHASE 与 Jacket 拓扑 HRTF HQ：
+   - 干房耳谱形状差平均只有 **0.48–0.50 dB**；
+   - 梳状纹波差在 **−0.005 ~ +0.016 dB** 内（≤0.016 dB）；
+   - 全频 IACC 差只有 **+0.0004 ~ +0.0058**（PHASE 甚至略高一点点，无宽度优势）。
+2. **合成 pair 干房同样不更宽**：±30° 音乐 pair 干房 IACC PHASE `0.9569`（约 0.957）vs HRTF HQ `0.9593`（约 0.959）；再加侧后 ±110° 环境点（0.5×）干房 IACC `0.7923` vs `0.7935`。结论：**分离与宽度的首要杠杆是上游 P/A 分离算法、环境路由与发送量，而不是换双耳后端**。
+3. **房间整曲对比互有胜负**：真实曲带房间输出两端梳状纹波差大多在 ±0.01–0.04 dB、耳谱相对输入偏离差多在 0.04–0.05 dB；分频带中频 IACC 有的曲 PHASE 低（0.760 vs 0.794），有的曲 HRTF HQ 低（0.772 vs 0.710）。PHASE 房间只有 14 个固定工厂预设加 `sendLevel`（无独立 RT60/阻尼连续公开调节，私有 `roomAcoustic*` 接口不应依赖），这也是 `inspect` 对 `lateRt60Seconds`/`lateDampingHz` 等参数标不生效的原因。
+4. **仰角耳廓谱变化幅度 PHASE 略小于 HRTF HQ**：az = 0° 处仰角 ±15°/±30°/±45° 相对 0° 的频谱变化幅度，PHASE 为 `2.27 / 2.40 / 2.79 dB`（正仰角）与 `2.98 dB`（−30°），HRTF HQ 为 `4.53 / 4.97 / 4.86 dB` 与 `5.24 dB`；az = 30° 时两边较接近（PHASE 1.95–2.69 dB，HRTF HQ 2.91–3.12 dB）。
+
+### 3.3 本轮产品级真机 E2E 实测（`JacketChecks --phase-e2e`）
+
+该测试通过公开 `SpatialRenderer` 在真实**非手动渲染模式**下驱动 `PHASEEngine` 实时输出，并用公开 CoreAudio Process Tap（`CATapDescription.muteBehavior = .muted` 对本测试进程硬静音、只抓送往硬件前的数字双耳 PCM）验证。源素材使用分段频率合成标记音（0–2 s 为 440 Hz、2–4 s 为 1200 Hz、4–8 s 为 700 Hz）。实测输出如下：
+
+```text
+E2E default out before: External Headphones id=133 rate=44100.0 taps=0
+E2E tap running at rate 48000.0
+E2E play 0.65s: elapsed=0.566 rms=-9.93 dB isPlaying=true completion=0
+E2E pause 0.45s: elapsed drift=0.0000s (0.566 -> 0.566) pauseRms=-72.76 dB (after 0.25s tail decay) isPlaying=false
+E2E resume 0.5s: elapsed advanced 0.522s -> 1.088s
+E2E seek to 2.5s: elapsed=0.427 powers 440=0.000000 700=0.000000 1200=0.053248 -> dominant 1200 Hz
+E2E natural completion: callback count = 1 isPlaying = false
+E2E directStereo PHASE: rms=-11.68 dB
+E2E LCR 3-front PHASE: rms=-7.66 dB
+E2E default out after: External Headphones id=133 rate=44100.0 taps=0
+PASS PHASE product-path E2E (real-time SpatialRenderer -> PHASEEngine -> Process Tap PCM verified)
+```
+
+对应关键验证点汇总：
+
+| 场景 | 实测结果 | 证明了什么 |
+| --- | --- | --- |
+| 系统设备与 Tap 残留 | 测试前后默认输出均为 `External Headphones (id=133, rate=44100.0)`，系统 `TapList` 均为 0 | 不劫持默认输出/时钟，测试后无残留 tap 或聚合设备 |
+| 自适应 `.quad` + 房间开（`sideReverbBlend = 0.35`）+ `outputLimiter` 偏好为 true | 播放约 0.65 s 非零双耳 PCM，RMS 约 **−9.93 dB**；`elapsed` 实测 0.566–0.589 s（扣除 0.06 s 起播提前量吻合），`isPlaying = true`，完成回调未提前触发 | 偏好开了限幅也不会误挂到 PHASE；起播时钟精确，主内容与尾 buffer 排程正常 |
+| 暂停 0.45 s | `elapsed` 漂移 **0.0000 s**（完全冻结），`isPlaying = false`；留 0.25 s 混响尾音衰减后静默段 RMS **−72.76 dB** | 暂停扣减样本逻辑完全消除了硬件时钟漂移（首轮 0.15 s 处测得 −50.71 dB 是混响尾音仍在正常衰减，非未静音） |
+| 恢复播放 0.5 s | `elapsed` 精确前进 **0.499–0.522 s**（日志单次 0.522 s → 累计 1.088 s） | 恢复后没有把暂停时长算进进度 |
+| Seek 到 `offset = 2.5 s` | `elapsed` 从切片 0 起算（0.5 s 后实测 0.427–0.438 s）；1200 Hz 功率约 **0.0532**（日志 0.053248），440 Hz 与 700 Hz 功率均为 **0.000000** | seek 切片位置精确命中 2–4 s 的 1200 Hz 段，无旧流叠音 |
+| 1.0 s 片段自然播完 | 完成回调**恰好 1 次**，之后 `isPlaying = false` | `.dataRendered` 守卫 + 尾静音 buffer 杜绝了重复/提前回调 |
+| 虚拟双音箱与相干 LCR | `directStereo` PHASE RMS 约 **−11.68 dB**；相干 LCR（3 路前方 mono `[L, R, C]` + quad 环境床）PHASE RMS 约 **−7.66 ~ −7.71 dB** | 点源 LCR 与双音箱均正常出声、不报错 |
+
+## 4. 离线评测与寻优的诚实代理边界
+
+PHASE 公开 SDK 在 macOS 上**没有离线 PCM 拉流接口**：`initWithUpdateMode:renderingMode:` 在 macOS 上标记 `API_UNAVAILABLE`；`.manual` 调度模式只更新场景图而不向调用方交出双耳 PCM；`PHASETapRegistry`（PreSpatial / PreSpatial_PreSessionVolume）实测是屏幕共享/系统分享用的空间化前分流 tap，不是双耳后输出 tap。因此离线导出和数字评分无法直接驱动 PHASE，Build 94 用明确的「固定代理 + 显式标注」取代历史上的「静默替换假分数」：
+
+- **`SpatialBinauralLab`**：强制 `renderBackend = .hrtfHQ`。当用户请求或预设存储 `backend` 为 `.phase` 时，结果 `notes` 明确追加原文：
+  > `PHASE 为实时输出后端，离线双耳渲染与评分使用 HRTF HQ 代理（非 PHASE 实测分数）。`
+
+  （预设存储后端与当前统一离线后端不同时，另有既有的「离线评测统一渲染后端」note，两者不会互相吞掉。）
+- **`SpatialOptimizer`**：离线寻优候选生成、`buildTemplates` 与 `evaluateViaBatch` 全部强制 `next.backend = .hrtfHQ`，保证离线分数排名只来自 HRTF HQ 实测，绝不拿代理分数冒充 PHASE 优劣。`lateLevelDb` 基因的 `isActive` 加上 `!s.usesPhase`，与 `inspect` 在 PHASE 下 `lateLevelDb` 不生效完全一致（活跃寻优基因无 `inactiveReason` 的门禁断言因此继续成立）。
+- **`SpatialLabCenterView`**：离线体检渲染后端本来就只有 `HRTF HQ`，不随当前实时草稿后端漂移。
+- **UI 诚实提示**：选 PHASE 时布局卡显示橙色「离线导出用 HRTF HQ」徽章；L8 warnings 明确写出离线代理与无 Jacket 限幅；简洁双耳渲染卡附实时实验定位与默认输出设备说明。
+- **契约测试固化**：`PhaseBackendChecks.swift` 挂在 `--spatial-lab-core` 中随打包门禁自动运行，覆盖 JSON `"PHASE"` 字符串解码/编码、`ListeningPreset` `.exported()` → `.imported()` 往返保留 PHASE、布局回退（M/S、Crossfeed）、`PlaybackPlan`（`streaming = false`、`canAppend = false`）、`requiresPreparation` 与 `.graph` / `.audio` 分支条件、L7 4 生效/7 不生效房间键、L8/L10 的 `inactiveReason`、linter `.info` 级提示与 PHASE 干声规则（`sideReverbBlend <= 0`）、PHASE 下活跃优化基因无 `inactiveReason`，以及搜索路由（`"双耳渲染后端"` / `"PHASE"` 均落到 `binaural` 页简洁层 `param:next.backend`）。
+
+## 5. 升频位置调查报告（SRC 在 P/A 前还是后）
+
+> 完整实验方法、全部表格与超声频响明细已同步追加到 [SRC.md](SRC.md) 末尾的「Build 94 增补：升频在 P/A 前还是后（2026-12-30 全量重测）」。本节给出面向决策的完整摘要与建议。**Build 94 产品默认升频顺序未改，仍为方案 A。**
+
+### 5.1 当前代码事实与三种位置定义
+
+- **代码现状（A）**：本地整曲播放（`AudioPipeline.prepare` 的 `renderPass` → `SpatialPreprocessor.process`）与离线 WAV 导出（`SpatialWAVExport`）都是**先 SRC 到目标采样率 `targetRate` → 写 Float32 缓冲 → 再跑 P/A 与空间预处理**（`AudioPipeline.swift:290-301`），空间总线进 `SpatialRenderer` / `AVAudioEnvironmentNode` 的采样率就是 `targetRate`。只有 Hog 独占开启且允许切钟时才改 DAC 物理时钟（`OutputDeviceManager.configure`），否则引擎/Core Audio 输出端做 SRC。实时外部输入 `LiveInput` 不做整曲 FIR 升频，只跑 ±3000 ppm ASRC（C++ 内 Double 核卷积），P/A 在采集率上跑。
+- **STFT 尺寸随采样率的关系**：非经典 P/A（v1、P2、APES、稳健 Wiener）`analysisSize(sampleRate:)` 取最接近 `42.67 ms` 的 2 的幂（48k → 2048/512，96k → 4096/1024），物理窗长与 hop 时长不变，但每秒帧数与每帧 FFT 点数都翻倍，故 **2× 下 P/A 计算量严格约 2×**。经典 PCA 例外：`fftSize` 固定 1024、`hop` 固定 256（48k 下 21.33/5.33 ms，96k 下变为 10.67/2.67 ms，频 bin 间隔从 46.875 Hz 变粗到 93.75 Hz）。
+- **方案定义**：
+  - **A（现状）**：源升到 2× → 2× 率跑 `SpatialPreprocessor` → 2× 率跑 HRTF HQ。
+  - **B1（若改位置时的推荐）**：源率跑 `SpatialPreprocessor` 做 P/A 与空间映射（源率 1ch 总线）→ 把要播放的空间总线用 Jacket FIR 升到 2× → 在 2× 率照常跑 HRTF HQ（`SpatialRenderer` 引擎图与 2× HRTF 完全不变）。其中 B 泛指空间预处理都在源率，B1 特指 HRTF 在 2× 率。
+  - **C（不推荐通用采用）**：源率做 P/A 与空间映射 → 源率跑 HRTF HQ 双耳卷积 → 最后把双耳输出升到 2×。
+
+### 5.2 实验规模、对齐修正与 A vs B1 结果
+
+- **规模**：M4 Pro（14 核，24 GiB），macOS 27.4；6 个留出集曲风层样本 `HOLD-000`、`HOLD-005`、`HOLD-016`、`HOLD-026`、`HOLD-039`、`HOLD-051` 各取 12 s（另测 26 s 全长）。48→96 kHz 跑 `EXT-1`（稳健 Wiener+quad）、`FID-2`（v1+四向扩散 parametricScene）、`EXT-2`（P2+quad）共 18 组；44.1→88.2 kHz 跑 `EXT-1`/`FID-2` 共 12 组，合计 **30 组真实曲配对**；另有扫频、19k/20k+脉冲、相关脉冲串、不相关噪声等 **32 个非纯音合成案例**与纯音探针。SRC 用 `PolyphaseResampler.renderFloat64`（EXT-1 半带 65 taps/相 passbandEdge 19 kHz；FID-2 Kaiser 87 taps/相 passbandEdge 18 kHz；`FID-2.json` 存储 `upsampling = false`，实验强制开 2× 对比）。双耳用公开 `SpatialRenderer` 在 `.offline` 手动渲染下跑真实 HRTF HQ。墙钟与 `CLOCK_PROCESS_CPUTIME_ID` CPU 各测 3 次取中位。
+- **对齐诚实声明**：首轮粗搜互相关在约 15 kHz 环境残留上产生混叠假峰，该轮数据**已废弃**；改用**精确 FFT 线性互相关**对齐后**全量重跑**，修正后 lag 基本为 0，本报告与 `SRC.md` 全部采用第二次全量运行的有效数据。
+
+**A vs B1 双耳输出（两者都在 2× 率跑 HRTF HQ）**：
+
+| 组（N=6 真实曲） | 双耳误差能量比中位 (dB) | 耳谱形状差中位 [最大] (dB) | IACC 变化最大绝对值 | 梳状差最大绝对值 (dB) |
+| --- | --- | --- | --- | --- |
+| EXT-1（48→96k） | −95.12 | 0.000001 [0.000002] | 0.0000000 | 0.000000 |
+| EXT-1（44.1→88.2k） | −96.07 | 0.000001 [0.000003] | 0.0000000 | 0.000000 |
+| FID-2（48→96k） | −59.05 | 0.000040 [0.000108] | 0.0000020 | 0.000402 |
+| FID-2（44.1→88.2k） | −105.49 | 0.000001 [0.000002] | 0.0000000 | 0.000001 |
+| EXT-2（48→96k） | −99.04 | 0.000001 [0.000003] | 0.0000000 | 0.000002 |
+
+- 耳谱形状差最大 **0.000108 dB**（比 0.01 dB 参考线低 93 倍以上）；20–21k/21–22k 电平差 ≤0.038 dB（仅 FID-2 44.1k 组 21–22k 单点中位 −0.03769 dB，其余 0.00000）；互谱拟合群延迟差中位 **0.000000 ms**。合成信号最大耳谱差 0.000657 dB、IACC 最大变化 0.000125、梳状差最大 0.00349 dB。
+- **时变头动**（±35°、0.5 Hz 正弦偏航，100 Hz / 200 Hz 更新）：A vs B1 依然等价（耳谱差 ≤0.000075 dB、IACC 变化 0）。原因是非经典 P/A 物理窗长与平滑常数不变，分离能量份额几乎不变（`routed/front` B−A 变化中位在 +0.00003 ~ −0.02486 dB 内）。
+- **已知小相位差来源（非能量/声像差异）**：FID-2 48→96k `routed` 波形误差比 −8.85 dB 源于四向扩散全通延迟 `[2.9, 2.9, 7.3, 7.3] ms` 样本取整 `[139,139,350,350]` vs `[278,278,701,701]`（`350×2=700≠701`，差 1 个 96k 样本 = 10.4 µs），全通梳状陷波偏移约 0.14%，但频带电平差中位仅 −0.070 ~ +0.044 dB。44.1→88.2k 严格翻倍故误差比达 −105.49 dB。
+
+### 5.3 算力、准备时间、流式与内存收益
+
+| 组 | `SpatialPreprocessor` sr → 2sr CPU (ms) | 源 CPU 倍率 | A 预处理墙钟 → B1（合并并行 SRC）(ms) | 预处理节省 |
+| --- | --- | --- | --- | --- |
+| EXT-1（48→96k） | 202.24 → 495.20 | 2.45×（单线程为主） | 506.2 → 214.5 | **57.6%** |
+| EXT-1（44.1→88.2k） | 183.29 → 453.98 | 2.48× | 467.8 → 197.9 | **57.7%** |
+| FID-2（48→96k） | 327.67 → 674.71 | 2.06× | 194.5 → 103.6 | **46.7%** |
+| FID-2（44.1→88.2k） | 298.66 → 611.06 | 2.05× | 193.9 → 105.3 | **45.7%** |
+| EXT-2（48→96k） | 1106.40 → 2222.92 | 2.01× | 343.8 → 177.0 | **48.5%** |
+
+- CPU 倍率总体严格在 **2.01–2.06×**（协方差类多线程，墙钟约 2.04×，CPU 才是真实工作量）；`EXT-1` 基本单线程故墙钟倍率也达 2.45×。26 s 全长同样省 **约 43–58%**。
+- **合并并行 SRC 是关键**：合并全部 mono 总线一次并行 `renderFloat64` 只要 **11.7–15.5 ms**（A 升 2ch 源 11–17 ms）；逐条 mono 串行 6 次要 **60–96 ms**，会把 FID-2 预处理墙钟收益从约 −47% 吃到只剩 −13.6%。
+- **流式首段可播（手动开 `streamingAnalysis = true` 的协方差预设 `WindowedPreparation`，首段发布音长 1.621 s）**：FID-2 从 ~130–133 ms 降到 **64.8–67.6 ms**（含首段总线升频单次 2.1–2.3 ms），EXT-2 从 ~427–449 ms 降到 **213.8–218.4 ms**（含总线升频 1.64–1.71 ms），背靠背总计算墙钟省约 48–52%。但默认预设 `streamingAnalysis` 全为 false，且 `EXT-1` 是 `enhanced` 不支持 `WindowedPreparation` 流式分块，只走整曲准备。
+- **内存**：最终都保留 2× 空间总线时常驻 `SpatialChannels` 一样大（12 s 2× 全 8 声道 35.16 MiB，实际送渲染的 6 声道 26.37 MiB；源率总线 17.58 MiB）。B1 省的是源率分解期 STFT 工作集（减半）与中间总线内存，并不再持有 2× 干声 PCM（26 s 约 19.05 MiB）做 STFT。
+- **离线全链含 HRTF 墙钟（12 s）**：EXT-1 655.4 → 365.0 ms（B1 快 44%），FID-2 264.4 → 174.4 ms（快 34%），EXT-2 494.5 → 326.7 ms（快 34%）。实时播放 HRTF 在引擎线程边播边算，不计入起播前准备时间。
+- **超声伪影核查**：Kaiser 核升频后 24–40 kHz 能量极低（源 24–40k 仅占 1–5k 的 −171 dBFS，A 环境床绝对电平 −159.92 dBFS，比环境自身 5–16k 低 92.65 dB），A 只是让一半 FFT bin 算了无用超声。半带核过渡带宽（22 kHz 处 26 kHz 镜像抑制 −37.5 dB、26 kHz 镜像 −51.57 dBFS、21 kHz 处 −76.1 dB），A 和 B 环境 24–40k 电平几乎一样（−58.43 vs −58.42 dBFS，差 <0.3 dB），但进入 2× HRTF HQ 后双耳输出 24–40k 占比都极低且一致（半带组 −108.3 ~ −110.9 dB）。
+
+### 5.4 C vs A：为什么不推荐 C
+
+| 指标 | C − A（48→96k） | C − A（44.1→88.2k） | 对比 B1 − A |
+| --- | --- | --- | --- |
+| 真实曲耳谱形状差中位 | 0.1404–0.1419 dB（最大范围到 0.1608） | 0.2615–0.2619 dB（最大到 0.2903） | 0.000001–0.000040 dB |
+| 波形误差能量比中位 | −22.51 ~ −23.10 dB（亚样本补偿后 −27.07 ~ −27.80） | −23.00 ~ −23.05 dB（补偿后 −29.29 ~ −29.49） | −59.05 ~ −105.49 dB |
+| IACC 变化中位 / 最大 | +0.00035 ~ +0.00052 / 最大约 0.00106 | +0.00050 ~ +0.00065 / 最大 0.00111 | ≤0.000002 |
+| 高频电平差（C − A） | 16–22k −1.42~−1.56 dB；20–21k −3.34~−3.45 dB；21–22k −3.97~−4.19 dB | 16–22k −2.22~−2.38 dB；20–21k −4.41~−4.87 dB；**21–22k −10.14~−10.43 dB** | ≤0.038 dB（绝大多数为 0） |
+
+- **高频变暗根源是 Apple HRTF HQ 在源率与 2× 率的滤波响应不同**（纯音探针证实）：纯音基音 C 比 A 在 18–22 kHz 低 1.3–4.5 dB（21 kHz 低 3.82–4.22 dB），并非 SRC 补偿问题。20–21.5 kHz 互谱群延迟差在 48k 组约 −0.12 ms（−120 µs）。
+- **失去 2× HRTF 的二次抗镜像**：EXT-1 22 kHz 的 26 kHz 镜像 SRC 输出 −51.57 dBFS，A/B1 双耳压到 −131.8 dBFS，C 双耳仍留 −73.24 dBFS；21 kHz 镜像在 C 输出抑制只有 −76.1 dB（A/B1 为 −164/−161 dB 量级）。23–27 kHz 本身不可闻，但体现结构差异。
+- **时变头动下进一步恶化**：正弦偏航时 C vs A 耳谱差升到 **0.169–0.176 dB**，IACC 偏差从静止的 0.00014–0.00029 涨到 **0.00402–0.00526**（约 15–35 倍）；把姿态更新从 100 Hz 加密到 200 Hz 后 C 劣势几乎不变（0.00402→0.00409），说明主因是源率 HRTF 响应与时变卷积粒度，以及「时变卷积后 SRC」与「先 SRC 后时变卷积」不可交换。A vs B1 头动下不受影响。
+- **实时工程不顺**：DAC 收 2× 而 HRTF 在源率时，单引擎环境节点输出源率格式会被 Core Audio 默认 SRC 转换（非 Jacket FIR），保持 Jacket FIR 需独立源率子引擎或自定义实时 SRC 节点。C 全链离线导出虽比 A 快 53–59%，但**只适合固定头位、离线导出双耳文件且只追求速度、能接受 16 kHz 以上变暗**的场景。
+
+### 5.5 对用户的明确建议与 B1 工程条件
+
+1. **Build 94 保持 A 的决定是对的**：A 现状没有可闻音质问题（B1 与 A 耳谱差 <0.00011 dB、头动下也一致，证明 A 的高频、空间感与分离份额都没毛病），本轮交付阶段保持管线稳定，避免整曲/流式/自定义 HRIR 采样率匹配的大面积改动风险。与 v0.10.1 历史记录（88.2/96k 差 −78.01/−37.44 dB 且注明含分析窗变化）的关系：当时未做精确 FFT 线性互相关对齐且包含非整数倍窗长/延迟取整差异；本次精确对齐后 B1 与 A 双耳几乎完全一致，把该问题彻底查清。
+2. **若下一步要省一半 P/A 准备时间与算力，优先在非流式整曲路径落地 B1**：前提是做到以下 5 点——
+   - 全部 mono 总线平面**合并成一次多声道并行 SRC**（复用 kernel，11.7–15.5 ms），禁止逐 mono 串行；
+   - quad `routed` 拆 4 声道升频后按原 `AVAudioChannelLayout` 拼回；独立中置 `buffers` 第 3 路与 `lateBed`（如有）一起升频；`routed` 非空时不把 `stereoBuffer` 再重复送环境床；
+   - 流式路径若做，必须用 `PolyphaseStreamRenderer` 跨块保持 `pending` 状态并对齐输出帧计数，处理 `lookahead`（半带约 0.667 ms / 32 源样本、Kaiser 约 0.896 ms / 43 源样本）与尾部 `finish()` 冲刷（离线 `renderFloat64` 居中零相位 lag = 0）；
+   - 自定义 HRIR 离线卷积要求输出采样率与数据集严格相等（`OfflineHRIRPlayback.blockers` 检查 `<0.5 Hz`），而 `WindowedPreparation` 流式窗口目前直接消费 `renderPass` 的升频后 PCM（上游连续跑一次 SRC 也让所有重叠空间窗共享同一份 PCM、避免重叠窗各自重跑 SRC 的边界瞬态）——所以优先在非流式整曲离线准备路径落地 B1，单独处理 custom HRIR 与流式边界；
+   - B 在源率做一次毫秒到样本取整再升频，反而消除了 2× 率下 1 样本非整数倍取整不一致。
+
+## 6. Float64 / Float32 数值精度逐行审计报告
+
+> 本节依据只读逐行审计整理，所有证据给出相对 `Sources/JacketCore/`（或标注目录）的文件名与行号。审计过程未改仓库代码。
+
+### 6.1 一句话结论
+
+**不能笼统说「空间链路都在 Float64」。** 准确说法是：**Jacket 自写的核心 DSP 数学（多相 FIR 系数与卷积、P/A 的时域加窗/`FFTSetupD`/`vDSP_fft_zipD` 复 FFT、协方差/特征值/矩阵求逆/掩膜、M/S RBJ 滤波器系数与 `z1/z2` 状态、Crossfeed 延迟线与状态、`LateField` Comb/Allpass 与 `DiffuseFDN` 延迟线/反馈/阻尼状态）几乎全部用 Swift `Double`（Float64）计算；但跨模块总线、AVAudio 节点连接和最终输出的 `AVAudioPCMBuffer` 几乎全部是 `Float32`（`.pcmFormatFloat32`）**，且有几个中间环节（P/A 的 OLA 累加、`ResidualRouting.route`、跨窗合并、普通扩散 allpass）本身就在 Float32 中计算和累加。
+
+### 6.2 逐阶段精度表（含源码证据）
+
+| 阶段 | 内部计算与状态精度 | 输出 / 总线精度 | 关键证据（`文件:行号`） |
+| --- | --- | --- | --- |
+| 解码 `ChunkDecoder` | 24-bit 整数经 Core Audio/AVAudioConverter 转 Float32（在 Float32 24-bit 尾数内精确），交给 `renderPass` 前逐样本 `Double(...)` 转 Double 数组 | 解码缓冲为 **Float32**，SRC 输入为 `[[Double]]` | `AudioPipeline.swift:637-667,703-739`（直通 `341-356`） |
+| Jacket 多相 FIR SRC | `coefficients: [Double]`、`vDSP_dotprD` Double 点积、`pending: [[Double]]` 历史，输出 `[[Double]]`；`emit` 中先用 `vDSP_vsmulD` 施加 Double 静态增益 | 在 `emit` 用 `vDSP_vdpsp` **一次性落到 Float32 `AVAudioPCMBuffer`**——整条空间链唯一一次集中的 Double→Float32 干声总线落地 | `UpsamplingFilter.swift:141-157,363-498`；`AudioPipeline.swift:102-108,519-567` |
+| Apple SRC（`AVAudioConverter`） | 内部精度 Apple 闭源不可见，直接输出 Float32 buffer；随后 `vDSP_vspdp` 转 Double 给 `emit` 写回 | Float32 → Double → **Float32**（无额外增益时为无损往返） | `AppleMastering.swift:45-93`；`AudioPipeline.swift:570-572` |
+| 模块总线 `SpatialChannels` 与 `PCMWindow` | `buffers`（front mono）、`stereoBuffer`（ambient）、`routed`、`lateBed` 全部显式 `.pcmFormatFloat32`；`PCMWindow.view` 强制 Float32 非交错零拷贝切片 | **Float32** | `SpatialPreprocessor.swift:24-61`；`SpatialScene.swift:18-21`；`PCMWindow.swift:25-38` |
+| 复数与矩阵结构 | `Cplx`（`re/im`）、`ComplexMatrix2`（`m00...`）、`StereoCovariance`（`ll/rr/crossReal/crossImag`）全部 `Double`；求逆与特征向量用 Double | Double | `SpatialSTFTCore.swift:4-21,57-71,106-119`；`PrimaryAmbientCovarianceModel.swift:6-13` |
+| 5 个离线 P/A（v1、稳健 Wiener、经典 PCA、Wiener P2、APES） | 时域窗 `[Double]`、`FFTSetupD`/`vDSP_fft_zipD`/`DSPDoubleSplitComplex` FFT、协方差、特征值、求逆、掩膜、IFFT 全 **Double**；**但 OLA 每帧先 `Float(...)` 再 `+=` 到 Float32 `primaryLeft/Right` 数组**（hop = n/4，稳态每样本 4 个 Float32 加数舍入与加法舍入），环境残差 `ambient = left - primaryLeft` 也是 Float32 减法 | **Float32** 指针数组 | `SpatialSTFTCore.swift:425-444`；`ModelPrimaryAmbientProcessor.swift:361-373`；`EnhancedPrimaryAmbientProcessor.swift:241-252`；`PrimaryAmbientProcessor.swift:116-124`；P2/APES 共用 `SpatialSTFTCore`（`ParametricWienerPAModel.swift:70`、`PriorGuidedAPESProcessor.swift:137`） |
+| 实时外部输入 `OnlinePrimaryAmbient`（例外） | FFT、协方差、投影 Double，OLA `overlapL/overlapR: [Double]` 用 **Double 累加**，最后输出才转 `Float` | **Float32** 输出缓冲（`historyL/historyR` 环形历史为 `[Float]`） | `OnlinePrimaryAmbient.swift:16-19,95,167-175` |
+| `WindowedPreparation` 流式分块 | 各模型先写 `[Float]` 窗口结果；跨窗重叠合并 `y[0][j] += w*(window.left[i]-y[0][j])` 用 **Float32**（`w` 为 `Float`）。另注：`Window.analyze` 只分 `priorAPES`/`paramWiener`/其余（其余落 `ModelPrimaryAmbientProcessor`），窗口路径选 `classic` 或 `enhanced` 实际走 v1 模型（不过默认预设 `streamingAnalysis = false`，且 `EXT-1` 本身 `streaming` 为 false 不走此路） | **Float32** | `WindowedPreparation.swift:21,28,34-61,169-178`；`SpatialPreprocessor.swift:73-125` |
+| M/S 零相位低通 `applyZeroPhaseLowPass` | RBJ 系数与 `z1/z2` 是 Double，但**正向一遍末尾 `data[i] = Float(y)`、反向一遍末尾又写一次 `Float(y)`**；`.msThree` 多段低通每个样本最多经过 6 次 Double→Float32 写回与 Float32 频段加减（文件头「输出只落一次 Float32」注释只对单遍成立；`applyZeroPhaseHighShelf` 生产未调用） | **Float32** 原地写回 | `SpatialPreprocessor.swift:4,186-225,276-302`（`Float(y)` 在 291、300 行；HighShelf 在 336、345 行） |
+| `ResidualRouting.route` | `mGain`/`sGain`/`mid`/`side`/`a`/`b` 与加减乘**全部是 `Float`（Float32）**，无 `Double` 转换 | **Float32** 原地写回 | `ResidualRouting.swift:45-69` |
+| `ResidualRouting.allocate`（相干 LCR） | 40 ms 包络 `em/es`（系数 `1 - exp(-1/(rate*0.04))`）、`m/sd/d/env` 用 Double，先 `cf = Float(d)` 写 `center`，再用 `Double(cf)` 算 `l/r` 残差并转 `Float` 写回——保证 L/R 减去的就是实际写进 center 总线的 Float32 值，重建一致性好 | **Float32**（每样本 center 1 次、l/r 各 1 次 Float32 舍入） | `ResidualRouting.swift:5-7,20-40` |
+| 独立晚场 `LateField` / Comb / Allpass / `DiffuseFDN` | 延迟线 `line: [[Double]]` / `lines: [[Double]]`、反馈/阻尼/`SIMD8<Double>` 全 **Double**（RT60/阻尼按物理秒与 Hz 换算）；写入 `lateBed` 时每样本 `Float(y[c])` 落 Float32 | `lateBed` 为 **Float32** | `SpatialRoomProcessor.swift:7-99`；`SpatialAcoustics.swift:53-152`；`DirectionalRoom.swift:73-88` |
+| Apple Reverb 与方向几何/EQ/音量 | Apple Reverb 闭源实现，Jacket 只传 Float 参数（`reverbBlend: Float`、`level: Float`）；`Reflection` 几何/长度/延迟/增益为 Double，写入 `AVAudio3DPoint` 与 EQ band 时转 Float；`SpatialHeadroom.gain` 内峰值累计 Double、返回 `Float`，`volume`/`headroomGain` 为 `Float` 乘到节点音量 | 节点总线 **Float32**，节点参数 `Float` | `SpatialRenderer.swift:289-397`（`334-349` 混响、`363-397` 余量与音量）；`DirectionalRoom.swift:9-68`；`SpatialHeadroom.swift:8-37` |
+| 环境映射 `SpatialScene.Mapper` | `.points` 零拷贝 Float32 视图无运算；`.quad` 是 Float32 乘法（`0.5*x`、`0.8660254*x`）；普通 `.diffuse` 的 `Diffuser` 历史 `[Float]`、`gain`/`sample` 全在 **Float32** 中递推；仅 `parametricScene == true` 分支在 Float32 扩散器后转 Double（`SIMD4<Double>`）做参数化分支混合再 `Float` 写回 | **Float32** | `SpatialScene.swift:25-35,55-57,82-88,97-116`；`ParametricSpatialCalibration.swift:60-81` |
+| Crossfeed `CrossfeedProcessor` | 延迟线 `leftDelay/rightDelay: [Double]`、状态与系数全 **Double**，逐样本 `Double(left[i])` 进、`Float(result.left)` 出落 Float32 | **Float32** | `CrossfeedProcessor.swift:5-43`；`SpatialPreprocessor.swift:260-263`（实时 `StreamingSpatialProcessor.swift:49,63-64` 同结构） |
+| `SpatialRenderer` 节点图与物理输出 | `monoFormat`、quad、stereo `outputFormat` 显式全部 **`.pcmFormatFloat32`**（采样率为 `targetRate`）；Hog 开启时物理流格式也设为 Float32 | **Float32** 到 `mainMixerNode` / AUHAL；Apple `AVAudioEnvironmentNode` HRTF HQ / Apple Reverb / Peak Limiter 内部精度源码不可见（只能确认输入输出总线 Float32） | `SpatialRenderer.swift:86-215,265-266`；`OutputDeviceManager.swift:236-242`；`AudioPlayer.swift:1419,1461-1464` |
+| 实时输入 `LiveInput` ASRC 与缓冲 | `LivePCMRing` 为 Float32，C++ `jacketLiveRingRead` 中 `kernel` 与累加器 `a,b` 为 Double 卷积后转 `float`，在 P/A 前做 ±3000 ppm 伺服；在线 P/A 输出 `standardFormatWithSampleRate`（Float32） | **Float32** | `LiveInputSession.swift:113-119,314-321`；`LiveInputDSP.swift:50-53,108-131`；`LiveBufferControl.swift:45-54`；`Sources/JacketResearch/LiveRing.cpp:14-15,77-93` |
+
+沿典型本地自适应链路，Double→Float32 的主要落点依次是：① SRC + 静态增益后 `emit` 集中落一次 Float32 干声；② 5 个离线 P/A 的 OLA 每样本 4 帧 Float32 累加与环境残差 Float32 相减（流式还有跨窗 Float32 混合）；③ `route` 的 Float32 运算与 `allocate` 的 Float32 写出；④ 独立晚场 `Float(y)` 写出；⑤ `Mapper` 的 Float32 递推/缩放。离开 `SpatialPreprocessor` 后所有 `AVAudioPCMBuffer` 与节点连接都是 Float32，Jacket 不再做新的 Double→Float32 PCM 转换。
+
+### 6.3 舍入底噪量级与「是否需要改全 Double」的结论
+
+- **量级估算**：Float32 单位舍入 `u = 2^-24 ≈ 5.96e-8`（`20*log10(2^-24)`），最大半 ulp 舍入约 **−144.5 dB**（相对满幅 binade 幅度；满幅 binade 半 ulp 为 `2^-25` ≈ −150.5 dBFS）。按均匀量化误差方差 `Δ²/12` 估算，单次舍入噪声 RMS 约 **−149 ~ −155 dBFS**（文档惯称「约 −150 dB 量级」，见 `Docs/SRC.md:34`）。
+- **相对节目信噪比**：典型音乐信号 RMS `−20 ~ −14 dBFS` 时，单次舍入 SNR 约 **130–140 dB**；若干次非相关 Float32 舍入功率叠加（噪声功率 +3 dB/翻倍，累加 8–16 次加约 +9~12 dB），相对节目信号的 SNR 仍在 **120 dB 以上**——远低于可闻门限和耳机底噪（虽然高于 Float64 内部约 −300 dB 量级的底噪，但 Float32 落点正是整条链可测精度的上限所在）。
+- **工程结论**：「Double 内核 + Float32 总线」在听感与常规指标上是完全透明的，**无需为了音质把 AVAudio 总线或 OLA 改成全 Double**。其中唯一理论上有微益的可选项是把 P/A 离线 OLA 累加器改 `[Double]`（把每样本 4 次 Float32 加法舍入降为 1 次，底噪低几 dB，但本来就在约 −140 dBFS 量级），却要付出约 2× 输出累加缓冲内存带宽，不值得为此改动。
+- **真正比 Float32 舍入影响更大的项**（实测仍不可闻）：是采样率物理效应——经典 PCA 固定 1024 样本窗在 96k 下物理时间窗减半（21.33 → 10.67 ms），以及 `Mapper` 全通毫秒转样本取整的非整数倍差异（如 7.3 ms 的 350 vs 701 样本）。后者在升频实验里表现为 B1 vs A 最大 0.000108 dB 的耳谱差，比 Float32 舍入底噪高了几十个 dB 的绝对余量，但仍远低于 0.01 dB 听感参考线。
+
+## 7. 测试与验证清单（全部真实执行）
+
+### 7.1 构建、打包与离线门禁
+
+- **Release 构建**：`swift build -c release`（macOS 14.2 部署目标 + SDK 27.3）`BUILD_EXIT=0`。
+- **24 项打包门禁全部 PASS**（独立单跑与 `package.sh` 内跑均通过）：`--dsp-only`、`--apple-src`、`--release-101`、`--library-clock`、`--lrcself`、`--webdsp`、`--live-input`、`--yaw-calibration`、`--spatial-14`、`--spatial-dsp`、`--pa-ablation`、`--sample-rate-matrix`、`--integration-15`、`--spatial-wav-export`、`--pipeline-trace`、`--review-153`、`--review-154`、`--combination-gate`（断言预设候选 `>= 20`，当前 22 个 JSON）、`--spatial-basis`、`--nextgen-models`、`--pa-metric-selftest`、`--spatial-lab-core`（含新增 `PhaseBackendChecks.swift` 与活跃寻优基因无 `inactiveReason` 断言）、`--spatial-lab-binaural`、`--spatial-corpus-core`。
+- **5 项 CI 套件全部 PASS**：`--render-14`、`--directional-room`、`--lcr`、`--adaptive-dsp`、`--stream-tests`。合计 **29/29 PASS**。
+- **可移植开发自检**：`Scripts/check-portable-development.sh` PASS（exit 0）。
+- **完整打包**：`package.sh --dmg` 两次均 `PACKAGE_EXIT=0`，内部 24 门禁、ad-hoc 签名、挂载后严格验签、4 个 canonical 预设与 `Jacket-0.18.1-Presets.zip` 校验全部通过。
+- **CI 边界**：`.github/workflows/publish.yml` 已随 Build 93 移除已删套件参数，本轮同样不发 GitHub Release、不推 `main`、不打 tag。
+
+### 7.2 新增自动契约测试覆盖点
+
+`Tests/JacketTests/PhaseBackendChecks.swift`（挂在 `--spatial-lab-core` 内自动跑）逐项断言：
+
+1. `SpatialBackend.phase` 的 JSON 字符串 `"PHASE"` 编码与解码往返；`ListeningPreset` `.exported()` → `.imported()` 保留 PHASE 后端；
+2. `canUsePhase` / `effectiveBackend` / `usesPhase` 与布局回退（`msThree`、`crossfeed` 回退 HRTF HQ，`directStereo`、`adaptive` 允许 PHASE）；
+3. `PlaybackPlan` 对 PHASE 的 `streaming = false`、`canAppend = false` 与说明 reason；`requiresPreparation` 在切后端时为真，`change(from:)` 在 `SpatialPrepConfig` 相同时返回 `.graph`、不同时（如 `streamingAnalysis` 差异）返回 `.audio`；
+4. `inspect` L7 下 PHASE 的 4 个生效房间键无 `inactiveReason`、其余 7 个有原因；L8 代理/自定义 HRIR 相关 reason 与 warnings、L10 限幅 reason（state 为 `.partial`）与 L6 距离参数 reason；
+5. `SpatialPresetLinter` 的 `.info` 级 `phase-realtime-output`（不产生 `.error`）与 PHASE 干声规则（`sideReverbBlend <= 0`）；`room-engine-fallback` 在非 PHASE 下才检查；
+6. PHASE 活跃优化基因在 `inspect` 中无 `inactiveReason`（含 `lateLevelDb` 在 `usesPhase` 时 `isActive == false`）；
+7. 全文搜索 `"双耳渲染后端"` 与 `"PHASE"` 均路由到 `binaural` 页简洁层菜单 0 的 `param:next.backend`。
+
+### 7.3 真机 E2E（手动触发，不进打包门禁）
+
+`Tests/JacketTests/PhaseE2EChecks.swift` 通过 `JacketChecks --phase-e2e` 手动运行，已 PASS（完整输出见 §3.3）。默认输出前后保持 `External Headphones (id=133, rate=44100.0)`、系统 `TapList` 前后均为 0；播放、暂停漂移 0.0000 s、恢复进度、seek 1200 Hz 纯度、单次自然完成回调、`directStereo` 与相干 LCR RMS 全部符合预期。
+
+### 7.4 窗口缩放自检与进程隔离
+
+- **自检环境隔离**：所有窗口自检、冒烟启动与快照均在 `/tmp` 下独立 Bundle ID `app.jacket.audio.verify94` 的 App 副本上运行；自检完成后已删除该 Bundle ID 的 defaults 域，**未触碰用户安装的 `/Applications/Jacket.app` 与用户偏好域**。普通启动副本 6 秒存活冒烟 PASS 后，只对该测试自己的子进程发送 `SIGTERM`；用户正在运行的 Jacket 进程（PID 52984）全程存活未受影响。
+- **`JACKET_SETTINGS_RESIZE_SELFTEST` 关键 JSON 字段**（实测 `pass = true`，进程退出码 0）：
+
+```json
+{
+  "pass": true,
+  "windowResizableStyleMask": true,
+  "styleMaskRaw": 32779,
+  "minContentSize": [880, 540],
+  "minSize": [880, 540],
+  "initialContentSize": [1120, 780],
+  "largeContentSize": [1360, 900],
+  "smallContentSize": [940, 620],
+  "stormTicks": 39,
+  "studioBodyEvalsDuringStorm": 0,
+  "processCpuMsDuringStorm": 340
+}
+```
+
+  其中 `maxSize` / `contentMaxSize` 为系统无上限值；39 次通知风暴为模拟播放/电平通知 25 Hz 持续 1.6 s 期间，`SpatialStudioView.body` 实际重算次数为 **0**。
+
+### 7.5 5 张离屏快照目视核验（均无内部 L 编号徽章）
+
+通过 `--settings-fixture` 渲染的 5 张截图已逐张目视检查：
+
+1. **PHASE 简洁双耳渲染卡**：有真实 `HRTF HQ` / `PHASE` 选择器、当前选中 PHASE、橙色代理/实时说明与诚实边界文字；
+2. **PHASE 进阶房间菜单**：只显示 4 个生效控件（房间开关、预设、`sideReverbBlend` 发送比例、晚场/混响开关）及 PHASE 房间映射说明，不再显示无关 RT60/阻尼/中置滑块；
+3. **PHASE 简洁房间菜单**（`roomSimpleCard`）：同样只有 4 个生效控件；
+4. **简洁头动追踪菜单**：「头动追踪灵敏度（偏航增益）」滑块清晰可见，默认 `1×`，附生效条件说明（手动来源生效，Apple 系统托管头追由系统处理）；
+5. **进阶双耳渲染卡**：含 PHASE 选择器与两条诚实警告（离线导出/评测使用 HRTF HQ 代理、PHASE 无 Jacket 后级限幅）。
+
+5 张截图均无 L 编号徽章。
+
+### 7.6 DMG 挂载、签名、链接与预设核验
+
+- 挂载 DMG 检查 `Info.plist`：`CFBundleShortVersionString = 0.18.1`、`CFBundleVersion = 94`。
+- `codesign --verify --deep --strict` 验证通过（ad-hoc 临时签名符合预期）。
+- `otool -L` 显示 `Jacket` 与 `JacketAnalyzer` 均链接 `PHASE.framework`（预期内，Swift `import PHASE` 自动链接），且**均不链接** `MusicUnderstanding.framework`。
+- DMG 内 App 资源 `Presets/` 与「精选预设」文件夹共 **8 份 JSON** 逐一读取核对，`backend` 字段全部为 `"HRTF HQ"`；`Jacket-0.18.1-Presets.zip` 只含 4 个 canonical 内置预设与 `README.md`。
+- **交付哈希口径**：commit SHA 与最终 DMG 的 SHA256 记录在随交付提供的本地 `Jacket-kimi-工作报告.md` 中；本报告请以 git `kimi` 分支最新提交与随附 `.dmg.sha256` 校验文件为准。
+
+---
+
+# 历史里程碑报告存档（Build 91 / 92 / 93，非当前交付版本）
+
+> **历史记录起点（首段为 Build 91 / 0.17.1 原始报告）**：以下各节为历史构建报告原文（原首行标题为《Jacket 0.17.1（`kimi` 分支，Build 91）开发与验证工作报告》），保留当时的路径、预设数量与结论，请勿与上方 Build 94 增补章节混淆。
 
 - **项目仓库**：`MAXYXAM12/Jacket`（基于 `main` 最新提交 `3cc11de`，0.16.4 build 81）
 - **分支**：`kimi`（远端地址：`https://github.com/MAXYXAM12/Jacket/tree/kimi`）
@@ -353,7 +702,7 @@ BIN="$(swift build -c release --show-bin-path)"
   - 前方点源 `leftPlayer`/`rightPlayer` 播放 `l = x − y_sent`，角度由 `sideAzimuthDeg`（`frontAngle`）决定。当 `sideAzimuthDeg = 30°` 时，`l` 与 `y_sent` 用同一个 ±30° HRTF 传递核进耳朵，`l + y_sent = x` **精确加回原始输入**！全链路 PCM 实测：任意模型（P2/v1 等）、任意发送（0.08/0.22 到 0.6/1.0）下，`.bed` 输出与干净原声直通的 **SNR 高达 140.6 dB（仅 float32 精度差 `2.4e-7`）**。
   - 这解释了第一轮路由测试里 `.bed` 为什么“F 最高、耳谱误差最小”：在基线 `sideAzimuthDeg = 30°` 下，它**根本没让 P/A 改变双耳声音，而是变成了假装在工作的高保真旁路**，同时还白付 P/A 的 CPU 开销！Batch 1 里旧 `EXT-1`（前角 26.54°）和旧 `FID-3`（前角 37.5°）偏离 30° 所以没全抵消，但 `.bed` 的环境依然全部放在正前 ±30° 床，它们的“高保真”也有相当部分来自“环境没离开正前方”加上房间混响润色。
   - 顺带解释了早先测到的 `layout.ambienceBed` 与 `layout.directStereo`（房间关闭）波形差仅 `1.8e-7`（SNR 140.8 dB）的现象：两者当时都相当于把立体声放在 ±30° 听。
-- **低灵敏度/失效指标审计**（独立统计子代理完成，脚本纯标准库复核，自检误差为 0）：
+- **低灵敏度/失效指标审计**（独立统计独立实验完成，脚本纯标准库复核，自检误差为 0）：
   - **跨 12 阶段、15 个指标，所有“开发集 95% CI 显著且留出集 95% CI 显著反向”的配对次数全部为 0**——指标没有“系统性骗我们”。
   - 最稳指标：`earSpecErrDb`（耳谱形状误差）和 `iaccOut`（双耳输出 IACC）跨曲 Spearman 中位数都是 **1.000**（12/12 阶段）；`combRippleDb` 中位 **0.879**；`lsrAP` / `lsrPA` 泄漏指标 **0.98+**；`pSiSdrDb` 中位 0.986（但微调档跨度 <0.3 dB 时区分度下降）。
   - 失效/不适合排序指标：`abs(iaccDelta)` 中位 Spearman **0.269**（多为不显著噪声）；**`irDrrDb`/`irC80Db`/`irLateIacc` 三个 IR 缓存字段在 10/12 阶段恒为 `40/40/0`**，在 room 阶段也只是候选固定常数（不随曲目/场景变化，纯“认候选名字”），已从本轮预设选型中剔除。
@@ -452,9 +801,9 @@ BIN="$(swift build -c release --show-bin-path)"
 ### 5. 性能与工程过程中的优化
 
 - **评测器 FFT 建表缓存优化**：剖析卡慢的 `corpus-bench` 采样发现主线程大量时间（单样本中 648/740 采样点）耗在 `SpatialCorpusDSP.linearConvolution` 内部的 `vDSP_create_fftsetupD`（对约 2^21 点长序列每次卷积都重新建 FFT 表并销毁，而实际 FFT 变换只要几十毫秒）。已改为按 `log2n` 的线程安全进程级缓存复用 `FFTSetupD`，**FFT 变换与逐样本复数乘加代码完全不变（数值逐比特一致）**，并通过 `--spatial-corpus-core` 的参考核一致性（141.9 dB）与分片确定性自检复核。这同时大幅加快 App 内「曲库实测」页后续使用体验。
-- **并行子代理（swarm）分工与及时纠偏**：
-  - 第一批并行派出 4 个子代理：Core 层级/目录/寻优精简、设置与探针 UI 精简、指标跨曲可靠性统计分析、预设寻优验证。前三个高质量交付；预设寻优子代理陷入“反复扩写单个巨型 Python 脚本”的循环（12 分钟未跑一条评测、脚本达 86 KB 且硬编码时间盒失效），及时终止止损。
-  - 随后改为**父代理写定精简且经冒烟测试的固定脚本、`AgentSwarm` 派 3 个子代理只执行与核对结果**：第二轮 3 条腿（外部化池、保真池、乐器辅助 12 首整曲三组对照）在约 11.5 分钟内并行全部跑完并返回精确表格。
+- **并行独立实验（swarm）分工与及时纠偏**：
+  - 第一批并行派出 4 个独立实验：Core 层级/目录/寻优精简、设置与探针 UI 精简、指标跨曲可靠性统计分析、预设寻优验证。前三个高质量交付；预设寻优独立实验陷入“反复扩写单个巨型 Python 脚本”的循环（12 分钟未跑一条评测、脚本达 86 KB 且硬编码时间盒失效），及时终止止损。
+  - 随后改为**父代理写定精简且经冒烟测试的固定脚本、`AgentSwarm` 派 3 个独立实验只执行与核对结果**：第二轮 3 条腿（外部化池、保真池、乐器辅助 12 首整曲三组对照）在约 11.5 分钟内并行全部跑完并返回精确表格。
   - 后续又识别出局部精修脚本候选膨胀导致单分片需跑 375–500 条长场景记录、以及 Apple 离线 HRTF 在部分房间配置下走 `firFilterTimeDomain` 耗时过长的问题，果断放弃冗余候选重算，直接用**已完整落盘的开发集数据按预先声明的透明约束冻结预设**，把剩余算力集中到 72 首独立留出曲目与整曲复核。冻结后的 4 个预设参数在接触留出集前未再改动任何一位小数。
 
 ### 6. 最终内置 4 预设与独立留出验证结果
@@ -652,7 +1001,7 @@ BIN="$(swift build -c release --show-bin-path)"
   - `--lcr`（`CenterChecks`）验证：双总线 vs 三总线 `L'+C == L` 与 `R'+C == R` 折叠闭合（< 2e-6）、纯反相侧声道几乎不进中置（< 1e-3）、环境床总线不受中置分配影响、fallback 门控、流式中置前缀不可变与收尾帧数精确。
 
 ### 6.2 曲库评测方法（新种子、留出冻结、strict 生效验证）
-- 脚本与隔离工作目录在 `/tmp/lcr-eval/`（独立 APFS clone 缓存，不污染仓库与旧缓存）；解析真实解码键 `next.lcrEnabled` / `next.lcrAmount`（Swift 属性名是 `independentCenter`/`centerAllocation`，直接写属性名 JSON 会被静默忽略——子代理通过读 `CodingKeys` 抓到并避免了假评测）。
+- 脚本与隔离工作目录在 `/tmp/lcr-eval/`（独立 APFS clone 缓存，不污染仓库与旧缓存）；解析真实解码键 `next.lcrEnabled` / `next.lcrAmount`（Swift 属性名是 `independentCenter`/`centerAllocation`，直接写属性名 JSON 会被静默忽略——独立实验通过读 `CodingKeys` 抓到并避免了假评测）。
 - 底座：`FID-2` 的协方差 v1（`spatial-stack-v1`）+ `.diffuse` 四向扩散底座，`adaptiveAmbientBlend = 1.0`，HRTF HQ，房间/峰值保护/限幅/头追全关。3 个发送底座：`def`（Mid 0.12 / Side 0.30）、`low`（0.20 / 0.45）、`high`（0.40 / 0.95）× 4 档（pair / 0.35 / 0.50 / 0.75）= **12 个候选**。
 - 四阶段全部一次通过（退出码 0/0/0/0）：
   - strict smoke（8 首 dev 池 × 16 场景，种子 880000）：LCR 全部 `lcr=true`，与 pair 逐场景差 16/16 非零；

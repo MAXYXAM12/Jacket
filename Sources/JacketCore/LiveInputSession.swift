@@ -178,6 +178,7 @@ public final class LiveInputSession: ObservableObject {
             if settings.usesIndependentCenter { notes.append("实时输入采用前方双音箱，跳过独立中置") }
             config.next.independentCenter=false
         }
+        if config.next.backend == .phase { config.next.backend = .hrtfHQ; notes.append("实时外部输入固定使用 HRTF HQ（不支持 PHASE）") }
         config.normalize()
         currentSettings=config
         guard rate>=8000,rate<=192000,let dsp=LiveInputDSP(rate:rate,settings:config) else {

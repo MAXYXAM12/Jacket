@@ -30,7 +30,7 @@ public enum SpatialSettingsPanel: String, Identifiable, CaseIterable, Sendable {
         case .scene: return "几何 距离 中置 声源方位 双音箱"
         case .ambient: return "扩散 环境发送 Mid Side 去相关"
         case .room: return "早反射 晚混响 FDN RT60 镜像"
-        case .renderer: return "HRTF HRIR BRIR HpTF 限幅"
+        case .renderer: return "HRTF HRIR BRIR HpTF 限幅 PHASE"
         case .pose: return "追踪 校准 yaw 摄像头"
         }
     }

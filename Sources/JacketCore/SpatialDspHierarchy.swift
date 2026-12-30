@@ -180,18 +180,19 @@ public enum SpatialDspHierarchy {
         .init(key: "naturalDelayMs", title: "串音延迟", technical: "naturalDelayMs（ms）", stage: .ambienceSend, tier: .advanced, unit: " ms", minValue: 0, maxValue: 1.2, plainEffect: "模拟声音绕到头另一侧的自然时间差（典型 0.25–0.35 ms）。", keywords: "crossfeed 延迟 delay ITD"),
         .init(key: "naturalCutoffHz", title: "串音低通频率", technical: "naturalCutoffHz（Hz）", stage: .ambienceSend, tier: .advanced, unit: " Hz", minValue: 500, maxValue: 8000, plainEffect: "只有低于此频率的对侧信号混入；物理上模拟头部对高频的遮挡。", keywords: "crossfeed 低通 cutoff"),
 
-        .init(key: "roomEnabledAcrossLayouts", title: "启用房间声学", technical: "roomEnabledAcrossLayouts 统一房间开关", stage: .roomAcoustics, tier: .simple, plainEffect: "为前方声源添加房间反射或混响尾音，帮助声音离开耳朵平面（外部化），过量则会糊掉结像。", interaction: "跨布局共享的房间开关（同步写入 erEnabled 与 next.adaptiveRoom）。", keywords: "房间 混响 反射 开关 room reverb"),
+        .init(key: "roomEnabledAcrossLayouts", title: "启用房间声学", technical: "roomEnabledAcrossLayouts 统一房间开关", stage: .roomAcoustics, tier: .simple, plainEffect: "为前方声源添加房间反射或混响尾音，帮助声音离开耳朵平面（外部化），过量则会糊掉结像。", interaction: "跨布局共享的房间开关。PHASE 下为 PHASE 自带房间总开关。", keywords: "房间 混响 反射 开关 room reverb"),
         .init(key: "next.room", title: "房间引擎", technical: "RoomEngine", stage: .roomAcoustics, tier: .advanced, plainEffect: "可选 Apple Reverb（系统工厂混响）或「分频镜像 + Jacket 晚混响」（分频一阶镜像早反射 + 独立晚场，可开八向 FDN）。", interaction: "分频镜像仅虚拟双音箱与自适应布局使用；在 M/S 三路下自动回退 Apple Reverb（存储偏好保留）。", keywords: "房间引擎 calibrated apple Apple 镜像 FDN"),
-        .init(key: "erPreset", title: "房间尺度 / 预设", technical: "erPreset → roomScale / Apple 预设", stage: .roomAcoustics, tier: .simple, plainEffect: "Apple 引擎下映射系统工厂混响预设（smallRoom 到大教堂）；分频镜像下缩放房间几何尺寸与晚混响 RT60 尺度。", keywords: "房间大小 厅堂 小房间 mediumRoom"),
-        .init(key: "sideReverbBlend", title: "房间发送量", technical: "sideReverbBlend（0–1）", stage: .roomAcoustics, tier: .simple, minValue: 0, maxValue: 1, plainEffect: "侧向声源送入房间湿声的比例；在分频镜像中同时控制早反射发送。", keywords: "混响发送 reverb blend 湿度"),
+        .init(key: "erPreset", title: "房间尺度 / 预设", technical: "erPreset → roomScale / Apple 预设", stage: .roomAcoustics, tier: .simple, plainEffect: "Apple 引擎下映射系统工厂混响预设（小房间到大教堂）；分频镜像下缩放房间几何尺寸与晚混响 RT60 尺度；PHASE 下映射为 PHASE 自带混响预设（板式映射为中混响室），房间关闭或发送量为 0 时不加载混响。", keywords: "房间大小 厅堂 小房间 mediumRoom"),
+        .init(key: "sideReverbBlend", title: "房间发送量", technical: "sideReverbBlend（0–1）", stage: .roomAcoustics, tier: .simple, minValue: 0, maxValue: 1, plainEffect: "侧向声源送入房间湿声的比例；在分频镜像中同时控制早反射发送；PHASE 下作为 0–1 线性房间发送增益（直接决定湿声比例，不做分贝换算），大于 0 才开启房间湿声。", keywords: "混响发送 reverb blend 湿度"),
         .init(key: "centerReverbBlend", title: "Mid 房间发送", technical: "centerReverbBlend", stage: .roomAcoustics, tier: .expert, minValue: 0, maxValue: 1, plainEffect: "M/S 模式下 Mid 总线的房间发送量（非 M/S 布局不读此项）。", keywords: "中置房间 centerReverb"),
         .init(key: "earlyLevelDb", title: "早反射电平", technical: "earlyLevelDb（dB）", stage: .roomAcoustics, tier: .advanced, unit: " dB", minValue: -60, maxValue: 0, plainEffect: "早期墙面反射相对直达声的电平。适量早反射能建立房间大小与外化线索，太响会产生回声感。", interaction: "仅分频镜像房间读取；Apple Reverb 工厂预设不单独读取此参数（实测改动无影响）。", keywords: "早反射 早期反射 ER early"),
         .init(key: "lateLevelDb", title: "晚混响 / Apple Reverb 电平", technical: "lateLevelDb（dB）", stage: .roomAcoustics, tier: .advanced, unit: " dB", minValue: -60, maxValue: 0, plainEffect: "Apple 引擎下对应工厂混响整体电平（reverb.level），分频镜像下为独立晚场电平。决定余韵丰满度，也是最影响透明度的旋钮之一。", keywords: "晚混响 尾音 reverb 电平 late"),
         .init(key: "lateRt60Seconds", title: "基础混响时间 RT60", technical: "lateRt60Seconds × roomScale", stage: .roomAcoustics, tier: .advanced, unit: " s", minValue: 0.1, maxValue: 4, plainEffect: "分频镜像晚混响衰减 60 dB 的设计时间基数（再乘房间尺度）。", interaction: "仅分频镜像晚场读取；实测纯 Apple Reverb 下改动此参数输出变化为 0（Apple 衰减时间由工厂预设决定）。", keywords: "RT60 混响时间 衰减"),
         .init(key: "lateDampingHz", title: "晚混响高频阻尼", technical: "lateDampingHz（Hz）", stage: .roomAcoustics, tier: .expert, unit: " Hz", minValue: 800, maxValue: 16000, plainEffect: "晚混响尾音的高频吸收截止频率；越低尾音越暗越柔和。", interaction: "仅分频镜像晚场网络读取；实测 Apple Reverb 不读取此参数。", keywords: "阻尼 damping 高频吸收"),
-        .init(key: "next.lateEnabled", title: "晚混响开关", technical: "next.lateEnabled（JSON 反相存 noTail）", stage: .roomAcoustics, tier: .advanced, plainEffect: "在 Apple 引擎下开关整个 Apple 工厂混响湿声阶段；在分频镜像下只关独立晚场、保留镜像早反射。", keywords: "晚混响开关 noTail Apple Reverb 启用"),
+        .init(key: "next.lateEnabled", title: "晚混响开关", technical: "next.lateEnabled（JSON 反相存 noTail）", stage: .roomAcoustics, tier: .advanced, plainEffect: "在 Apple 引擎下开关整个 Apple 工厂混响湿声阶段；在分频镜像下只关独立晚场、保留镜像早反射；在 PHASE 下开关 PHASE 自带晚混响尾音（关闭后仍有早反射，早反射由房间发送量控制）。", keywords: "晚混响开关 noTail Apple Reverb 启用"),
         .init(key: "next.fdnEnabled", title: "八向 FDN 晚混响", technical: "fdnEnabled DiffuseFDN", stage: .roomAcoustics, tier: .advanced, plainEffect: "把晚场送入 8 个环绕方位的点声源做八声道反馈延迟网络，提升晚场包围方向均匀度。", interaction: "仅分频镜像房间开启且晚混响开启时生效。", keywords: "FDN 八向 反馈延迟 晚场"),
 
+        .init(key: "next.backend", title: "双耳渲染后端", technical: "SpatialBackend next.backend（HRTF HQ / PHASE）", stage: .binauralRender, tier: .simple, plainEffect: "HRTF HQ 使用 Apple 空间混音高保真双耳渲染（默认，支持离线导出、离线评测与全部本地拓扑）。PHASE 是 Apple 实时空间音频引擎，实测左右耳间串音更低、侧向 ILD 更大，分离感潜力更好，但只支持实时输出到系统默认输出设备。", interaction: "仅虚拟双音箱与自适应布局可切 PHASE；M/S 三路、Crossfeed、实时外部输入、自定义 HRIR 与离线渲染使用 HRTF HQ。离线 WAV 导出与离线探针/曲库评分对 PHASE 预设统一用 HRTF HQ 代理渲染。", keywords: "双耳 渲染 后端 HRTF HRTF HQ PHASE 空间音频 低串音 分离"),
         .init(key: "customHRIR", title: "自定义 HRIR / BRIR / HpTF", technical: "会话内参考卷积数据集", stage: .binauralRender, tier: .advanced, plainEffect: "载入自己的 HRIR/SOFA 桥接 JSON、实测音箱 BRIR 和耳机 HpTF 补偿曲线，直接替代 Apple 渲染图做静态卷积。", interaction: "全替代后端：跳过 P/A、M/S、房间、距离衰减与静态空间余量；要求固定正前、房间关、采样率一致、本地曲目 ≤10 分钟。", keywords: "SOFA HRIR BRIR HpTF 耳机补偿 自定义"),
         .init(key: "outputLimiter", title: "双耳后级限幅", technical: "outputLimiter Apple Peak Limiter / 自定义联动限幅", stage: .spatialOutput, tier: .advanced, plainEffect: "在双耳渲染之后插入动态峰值限制（Crossfeed 不挂载；自定义 HRIR 使用 ceilingDb 阈值）。", keywords: "限幅 limiter 防爆音 后级"),
         .init(key: "spatialHeadroom", title: "空间静态余量", technical: "SpatialHeadroom 保守峰值求和衰减", stage: .spatialOutput, tier: .expert, plainEffect: "由前级峰值余量自动触发的静态标量：把各空间总线峰值直接相加并预留 6 dB 余量（Crossfeed 不预留 6 dB），乘在环境节点输出音量上。", interaction: "只会衰减不会提升；位于 HRTF 之前，属于保守估计而非最终输出硬保证；与峰值余量共用开关。", keywords: "空间余量 headroom 静态余量", isGlobalDSP: true),
@@ -383,6 +384,10 @@ public enum SpatialDspHierarchy {
         l6Reasons["centerDistanceFactor"] = s.layout == .msThree ? "" : "仅 M/S 三路非独立中置布局使用。"
         if l6Reasons["centerElevationMeters"] == "" { l6Reasons.removeValue(forKey: "centerElevationMeters") }
         if l6Reasons["centerDistanceFactor"] == "" { l6Reasons.removeValue(forKey: "centerDistanceFactor") }
+        if s.usesPhase {
+            l6Reasons["distanceReferenceMeters"] = "PHASE 点源距离模型 rolloffFactor 固定为 0，不读取参考距离。"
+            l6Reasons["distanceRolloffFactor"] = "PHASE 点源距离模型 rolloffFactor 固定为 0（避免摆位改变响度比），不读取滚降系数。"
+        }
         let frontAz = s.frontAzimuths.map { String(format: "%+.0f°", $0) }.joined(separator: " ")
         reports.append(SpatialDspStageReport(stageID: .frontAllocation, state: s.layout.hasPointSources ? .active : .bypassed, summary: s.layout.hasPointSources ? "前方总线 \(frontAz.isEmpty ? "—" : frontAz) · 基准半径 \(String(format: "%.2f", s.speakerRadiusMeters)) m" : "无独立前方点声源总线", flow: "前方 L/R(/C) → 带几何位置的点声源节点", inactiveReasons: l6Reasons))
 
@@ -396,6 +401,22 @@ public enum SpatialDspHierarchy {
         if !roomOn {
             for k in ["next.room", "erPreset", "sideReverbBlend", "centerReverbBlend", "earlyLevelDb", "lateLevelDb", "lateRt60Seconds", "lateDampingHz", "next.lateEnabled", "next.fdnEnabled"] {
                 l7Reasons[k] = "房间声学总开关已关闭。"
+            }
+        } else if s.usesPhase {
+            let catalogKeys = Set(parameterCatalog.map(\.key))
+            let rawPhaseReasons: [String: String] = [
+                "next.room": "PHASE 使用自带空间混响，不走 Jacket 的 Apple/分频镜像房间引擎。",
+                "lateLevelDb": "PHASE 直接以线性「房间发送量」作湿声发送增益，不读取晚混响分贝电平。",
+                "centerReverbBlend": "PHASE 房间发送统一使用「房间发送量」，不单独读取中置房间发送。",
+                "earlyLevelDb": "PHASE 早反射跟随统一的线性房间发送量，不单独读取早反射电平。",
+                "lateRt60Seconds": "PHASE 混响衰减时间由所选房间预设决定，不读取独立 RT60。",
+                "lateDampingHz": "PHASE 混响高频阻尼由预设内部决定，不读取阻尼频率。",
+                "next.fdnEnabled": "PHASE 使用自带空间混响，不使用 Jacket 八向 FDN。"
+            ]
+            l7Reasons = rawPhaseReasons.filter { catalogKeys.contains($0.key) }
+            l7Warn.append("PHASE 房间使用自带空间混响：房间预设决定音色与衰减，房间发送量作 0–1 线性发送，晚混响开关控制尾音；仅前方点声源挂房间，离线导出与离线评分用 HRTF HQ。")
+            if s.sideReverbBlend <= 0 {
+                l7Warn.append("房间开关已开启，但 PHASE 线性房间发送量为 0，实际输出为干声。")
             }
         } else {
             l7Reasons["centerReverbBlend"] = s.layout == .msThree ? "" : "仅 M/S 三路读取中置房间发送。"
@@ -416,19 +437,36 @@ public enum SpatialDspHierarchy {
                 l7Warn.append("房间开关已开启，但当前没有任何湿声发送（发送量为 0 或混响开关关闭）。")
             }
         }
-        reports.append(SpatialDspStageReport(stageID: .roomAcoustics, state: !roomOn ? .bypassed : (s.hasRoomSend ? .active : .partial), summary: makeRoomSummary(s: s), flow: "房间湿声（Apple 共享混响 / 镜像点源 / 独立晚场）", warnings: l7Warn, inactiveReasons: l7Reasons))
+        reports.append(SpatialDspStageReport(stageID: .roomAcoustics, state: !roomOn ? .bypassed : (s.usesPhase ? (s.sideReverbBlend > 0 ? .active : .partial) : (s.hasRoomSend ? .active : .partial)), summary: makeRoomSummary(s: s), flow: s.usesPhase ? "房间湿声（PHASE 空间混响管道）" : "房间湿声（Apple 共享混响 / 镜像点源 / 独立晚场）", warnings: l7Warn, inactiveReasons: l7Reasons))
 
         // L8 Binaural renderer
         var l8Reasons: [String: String] = [:]
         var l8Warn: [String] = []
-        l8Reasons["customHRIR"] = ""
+        let phaseActive = s.usesPhase && !customBinauralActive && !liveInput
         if customBinauralActive {
             l8SummarySet(&l8Warn, custom: true)
         }
-        l8Reasons["customHRIR"] = nil
+        if phaseActive {
+            l8Reasons.removeValue(forKey: "next.backend")
+        } else if s.next.backend == .phase {
+            if customBinauralActive {
+                l8Reasons["next.backend"] = "自定义 HRIR/BRIR 卷积替代双耳渲染后端。"
+            } else if liveInput {
+                l8Reasons["next.backend"] = "PHASE 不支持连续实时外部输入，实时输入使用 HRTF HQ。"
+            } else {
+                l8Reasons["next.backend"] = "M/S 三路或 Crossfeed 固定使用 HRTF HQ（PHASE 仅虚拟双音箱/自适应布局可用）。"
+            }
+        } else {
+            l8Reasons.removeValue(forKey: "next.backend")
+        }
+        for k in Array(l8Reasons.keys) where l8Reasons[k] == "" { l8Reasons.removeValue(forKey: k) }
+        if phaseActive {
+            l8Warn.append("PHASE 只实时输出到系统默认输出设备；离线 WAV 导出与离线探针/曲库评分统一用 HRTF HQ 代理，所得分数不是 PHASE 实测。")
+            l8Warn.append("PHASE 输出不挂 Jacket 的 Apple Peak Limiter（后级数字衰减由 Core Audio 承担）；房间使用 PHASE 自带空间混响。")
+        }
         let l8State: SpatialDspStageState = !s.enabled || s.layout == .crossfeed ? .bypassed : (customBinauralActive ? .fallback : .active)
-        let l8Summary: String = customBinauralActive ? "自定义 HRIR/BRIR 四路静态卷积（固定头位）" : (!s.enabled || s.layout == .crossfeed ? "不经过双耳渲染（立体声直通 / Crossfeed 本侧混合）" : "\(be.rawValue) 双耳渲染 · outputType = headphones")
-        reports.append(SpatialDspStageReport(stageID: .binauralRender, state: l8State, summary: l8Summary, flow: customBinauralActive ? "干声立体声 → 4 路 FFT 卷积 → L/R" : "所有点声源 / 环境床 / 晚场 → AVAudioEnvironmentNode", warnings: l8Warn, inactiveReasons: l8Reasons))
+        let l8Summary: String = (!s.enabled || s.layout == .crossfeed) ? "不经过双耳渲染（立体声直通 / Crossfeed 本侧混合）" : (customBinauralActive ? "自定义 HRIR/BRIR 四路静态卷积（固定头位）" : (phaseActive ? "PHASE 实时双耳渲染 · 输出至系统默认输出设备" : "\(s.usesPhase ? SpatialBackend.hrtfHQ.rawValue : be.rawValue) 双耳渲染 · outputType = headphones"))
+        reports.append(SpatialDspStageReport(stageID: .binauralRender, state: l8State, summary: l8Summary, flow: customBinauralActive ? "干声立体声 → 4 路 FFT 卷积 → L/R" : (phaseActive ? "前方/环境总线 → PHASE 空间混音器（PushStream）→ PHASE 双耳渲染 → 系统默认输出" : "所有点声源 / 环境床 / 晚场 → AVAudioEnvironmentNode"), warnings: l8Warn, inactiveReasons: l8Reasons))
 
         // L9 Head tracking
         var l9Reasons: [String: String] = [:]
@@ -470,14 +508,15 @@ public enum SpatialDspHierarchy {
         // L10 Spatial output gain & limiter
         var l10Reasons: [String: String] = [:]
         if !s.outputLimiter || s.layout == .crossfeed { l10Reasons["outputLimiter"] = s.layout == .crossfeed ? "Crossfeed 路径不挂后级限幅。" : "后级限幅已关闭。" }
+        if s.usesPhase { l10Reasons["outputLimiter"] = "PHASE 实时输出不挂 Jacket 的 Apple Peak Limiter（后级数字余量由 Core Audio 承担）。" }
         if l10Reasons["outputLimiter"] == "" { l10Reasons.removeValue(forKey: "outputLimiter") }
         l10Reasons["spatialHeadroom"] = peakProtection && s.enabled && !customBinauralActive ? "" : "需开启「整曲峰值余量」且空间预处理产出总线时计算。"
         if l10Reasons["spatialHeadroom"] == "" { l10Reasons.removeValue(forKey: "spatialHeadroom") }
         var outParts: [String] = []
         outParts.append(peakProtection && s.enabled ? "空间静态余量启用" : "无空间静态余量")
-        if s.outputLimiter { outParts.append(customBinauralActive ? "自定义联动限幅" : "Apple Peak Limiter") } else { outParts.append("无动态限幅") }
+        if s.usesPhase { outParts.append("PHASE 输出无 Jacket 后级限幅") } else if s.outputLimiter { outParts.append(customBinauralActive ? "自定义联动限幅" : "Apple Peak Limiter") } else { outParts.append("无动态限幅") }
         outParts.append("播放音量 \(pct(1.0)) 由硬件/节点控制")
-        reports.append(SpatialDspStageReport(stageID: .spatialOutput, state: s.outputLimiter ? .active : .partial, summary: outParts.joined(separator: " · "), flow: "环境节点输出增益 → (可选限幅) → 主混音器 → 输出 DAC", warnings: [], inactiveReasons: l10Reasons))
+        reports.append(SpatialDspStageReport(stageID: .spatialOutput, state: s.usesPhase ? .partial : (s.outputLimiter ? .active : .partial), summary: outParts.joined(separator: " · "), flow: "环境节点输出增益 → (可选限幅) → 主混音器 → 输出 DAC", warnings: [], inactiveReasons: l10Reasons))
 
         return reports.sorted { lOrder($0.stageID) < lOrder($1.stageID) }
     }
@@ -544,6 +583,7 @@ public enum SpatialDspHierarchy {
     }
 
     private static func makeRoomSummary(s: SpatialSettings) -> String {
+        if s.usesPhase { return s.effectiveRoomEnabled ? "PHASE 空间混响 · 线性发送 \(pct(s.sideReverbBlend)) · \(s.erPreset.title)\(s.next.lateEnabled ? " · 晚场开" : " · 晚场关")" : "关闭" }
         guard s.effectiveRoomEnabled else { return "房间声学关闭（纯干声路径）" }
         switch s.effectiveRoomEngine {
         case .apple:
@@ -583,11 +623,18 @@ public enum SpatialPresetLinter {
         if s.hasPA && s.primaryAmbientAlgorithm != .covarianceModel && s.modelVersion != SpatialModelVersion.legacy {
             add("model-version-ignored", .info, "非协方差算法忽略模型版本偏好", "已选 PCA 或稳健 Wiener，存储的 modelVersion 仅作保留。")
         }
-        if s.next.room == .calibrated && s.effectiveRoomEngine == .apple {
+        if s.next.room == .calibrated && s.effectiveRoomEngine == .apple && !s.usesPhase {
             add("room-engine-fallback", .warning, "分频镜像房间在当前布局回落为 Apple Reverb", "M/S 三路布局不支持分频镜像节点图，存储偏好保留并回退 Apple Reverb。")
         }
-        if s.effectiveRoomEnabled && !s.hasRoomSend {
+        if s.usesPhase {
+            if s.effectiveRoomEnabled && s.sideReverbBlend <= 0 {
+                add("room-dry-send", .warning, "房间已开启但 PHASE 线性发送为 0", "sideReverbBlend 为 0 时 PHASE 不输出房间湿声。", "提高房间发送量或关闭房间开关。")
+            }
+        } else if s.effectiveRoomEnabled && !s.hasRoomSend {
             add("room-dry-send", .warning, "房间已开启但无湿声发送", "发送量为 0 或混响总开关关闭，实际听不到人工房间湿声。")
+        }
+        if s.usesPhase {
+            add("phase-realtime-output", .info, "PHASE 实时双耳后端", "实时输出到系统默认输出设备；房间映射为 PHASE 自带空间混响；不挂 Jacket 后级限幅；离线 WAV 导出与离线探针/曲库评分使用 HRTF HQ 代理。", "需要离线导出或探针实测分数时切回 HRTF HQ。")
         }
         if s.layout == .msThree {
             let cfg = SpatialPrepConfig(settings: s)

@@ -41,14 +41,17 @@ public struct PlaybackPlan: Equatable, Sendable {
         else if s.layout != .adaptive { modelBlock = "仅适用于自适应空间增强模式" }
         else if !s.hasModel { modelBlock = "在「P/A 分解」启用协方差模型并将分解强度设为非零" }
         else { modelBlock = nil }
-        streamingBlockReason = modelBlock
+        let phaseBlock = s.enabled && s.usesPhase
+        streamingBlockReason = phaseBlock ? "PHASE 实时引擎采用整曲批次排程" : modelBlock
         measuresWholeTrackFirst = peakProtection || normalization
-        streaming = cfg?.streaming == true
-        if let modelBlock { progressiveBlockReason = modelBlock }
+        streaming = !phaseBlock && (cfg?.streaming == true)
+        if phaseBlock { progressiveBlockReason = "PHASE 采用完整准备后排程（支持暂停、继续与跳转）" }
+        else if let modelBlock { progressiveBlockReason = modelBlock }
         else if peakProtection { progressiveBlockReason = "需要关闭电平页的整曲峰值余量" }
         else if !streaming { progressiveBlockReason = "需要流式分块分析" }
         else { progressiveBlockReason = nil }
-        if let block = progressiveBlockReason { reason = peakProtection ? block : "整曲准备" }
+        if phaseBlock { reason = "PHASE 实时引擎采用整曲批次排程" }
+        else if let block = progressiveBlockReason { reason = peakProtection ? block : "整曲准备" }
         else if !s.progressiveStart { reason = "已选择完整准备后播放" }
         else { reason = "" }
         canAppend = reason.isEmpty
@@ -84,7 +87,7 @@ public extension SpatialSettings {
             } else { steps.append("仅前方双音箱") }
         default: steps.append(layout.title)
         }
-        if effectiveRoomEnabled { steps.append(effectiveRoomEngine.rawValue) }
+        if effectiveRoomEnabled { steps.append(usesPhase ? "PHASE 空间混响" : effectiveRoomEngine.rawValue) }
         if SpatialPrepConfig(settings:self).fdnEnabled { steps.append("八向 FDN") }
         steps.append(effectiveBackend.rawValue)
         return steps.joined(separator:" → ")

@@ -129,7 +129,7 @@ struct SpatialStudioView: View, Equatable {
     }
 
     func simpleKeys(in s: SpatialSettings) -> Set<String> {
-        var keys: Set<String> = ["enabled", "layout"]
+        var keys: Set<String> = ["enabled", "layout", "next.backend"]
         if s.layout.hasPointSources { keys.insert("sideAzimuthDeg") }
         if s.layout.usesCrossfeed {
             keys.formUnion(["naturalCrossfeedDb", "naturalDelayMs", "naturalCutoffHz"])
@@ -234,6 +234,7 @@ struct SpatialStudioView: View, Equatable {
         case .binauralHead:
             switch key {
             case "listeningPose", "manualYawDeg", "sensitivity", "trackerSource": return 1
+            case "next.backend": return 0
             default: return nil
             }
         }
@@ -580,7 +581,7 @@ struct SpatialStudioView: View, Equatable {
 
                 HStack(spacing: 8) {
                     supportBadge("本地 ✓", color: .green)
-                    supportBadge("导出 ✓", color: .green)
+                    supportBadge(draft.usesPhase ? "离线导出用 HRTF HQ" : "导出 ✓", color: draft.usesPhase ? .orange : .green)
                     HStack(spacing: 4) {
                         supportBadge("实时输入部分支持", color: .blue)
                         Button { showLiveSupportInfo.toggle() } label: {
@@ -592,7 +593,7 @@ struct SpatialStudioView: View, Equatable {
                         .popover(isPresented: $showLiveSupportInfo, arrowEdge: .top) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("实时外部输入的限制").font(.headline)
-                                Text("外部输入在启动时读取一次空间快照，运行期间修改参数需重启输入生效。实时输入采用前方双音箱（跳过独立中置）与自定义 HRIR 以外的本地拓扑；分解统一使用因果在线公式（忽略离线 modelVersion），采样率转换仅做 ±3000 ppm 时钟伺服 ASRC，不做整曲 FIR 升频、峰值余量或响度衰减。")
+                                Text("外部输入在启动时读取一次空间快照，运行期间修改参数需重启输入生效。实时输入采用前方双音箱（跳过独立中置）与自定义 HRIR 以外的本地拓扑；分解统一使用因果在线公式（忽略离线 modelVersion），采样率转换仅做 ±3000 ppm 时钟伺服 ASRC，不做整曲 FIR 升频、峰值余量或响度衰减。实时外部输入固定使用 HRTF HQ 双耳后端（不支持 PHASE）。")
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -868,29 +869,57 @@ struct SpatialStudioView: View, Equatable {
                 DoubleParamRow(descriptor: desc("sideReverbBlend"), value: binding(\.sideReverbBlend), range: 0...1, step: 0.01, inactiveReason: effectiveReason("sideReverbBlend", raw: raw), highlighted: highlightedKey == "sideReverbBlend")
                     .id("param:sideReverbBlend")
             }
+
+            if draft.usesPhase {
+                ParamRowScaffold(descriptor: desc("next.lateEnabled"), titleOverride: "启用 PHASE 晚混响", inactiveReason: effectiveReason("next.lateEnabled", raw: raw), controlDisabled: false, inlineInHeader: true, highlighted: highlightedKey == "next.lateEnabled") {
+                    Toggle("启用 PHASE 晚混响", isOn: binding(\.next.lateEnabled)).labelsHidden().toggleStyle(.switch).fixedSize()
+                }
+                .id("param:next.lateEnabled")
+            }
         }
     }
 
     private func binauralRenderSimpleCard(reasons raw: [String: String], proxy: ScrollViewProxy) -> some View {
         SettingsCard("双耳渲染", subtitle: "将虚拟声源转换为左右耳听到的声音", systemImage: "headphones") {
-            do {
-                HStack {
-                    Text("渲染后端")
-                        .font(.system(size: 12.5, weight: .medium))
-                    Spacer()
-                    Text("HRTF HQ · Apple 高保真双耳")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+            ParamRowScaffold(descriptor: desc("next.backend"), inactiveReason: effectiveReason("next.backend", raw: raw), highlighted: highlightedKey == "next.backend") {
+                Picker("双耳渲染后端", selection: binding(\.next.backend)) {
+                    Text("HRTF HQ · Apple 高保真双耳").tag(SpatialBackend.hrtfHQ)
+                    if draft.canUsePhase || draft.next.backend == .phase {
+                        Text("PHASE · 实时低串音双耳（实验）").tag(SpatialBackend.phase)
+                    }
                 }
-                .padding(.vertical, 2)
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 420, alignment: .leading)
             }
+            .id("param:next.backend")
 
             if let customLabel {
-                Text("当前使用自定义双耳数据集（\(customLabel)），按静态左右卷积渲染。")
+                Text("当前使用自定义双耳数据集（\(customLabel)），按静态左右卷积渲染。（自定义 HRIR 激活期间以自定义卷积替代所选渲染后端。）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if draft.usesPhase {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("PHASE 实时输出至系统默认输出设备（若声音没进耳机，请确认 macOS 系统输出已切到耳机）。实测耳间串音更低、侧向电平差更大，分离感潜力更好。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("房间映射为 PHASE 自带空间混响（到「空间调校 › 房间声学」调 4 个生效项即可）。支持暂停、继续、跳转与头动追踪；不挂 Jacket 后级限幅，峰值余量由后级 Core Audio 承担。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("注意：离线 WAV 导出与离线探针/体检/曲库评分统一用 HRTF HQ 代理渲染，分数不代表 PHASE 实测；实时外部输入、M/S 三路、Crossfeed 下会自动使用 HRTF HQ。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text("HRTF HQ 使用 Apple 空间混音组件高保真双耳渲染；原 Apple Auto 选项离线输出与之逐样本等价，已从常规选择精简。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("偏好更低耳间串音与更强侧向分离取向时，可在上方切换 PHASE 实时后端试听。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1287,6 +1316,10 @@ extension SpatialStudioView {
             }
         }
         guard stage == .roomAcoustics else { return result }
+        if draft.usesPhase {
+            let phaseRoomKeys: Set<String> = ["roomEnabledAcrossLayouts", "erPreset", "sideReverbBlend", "next.lateEnabled"]
+            return result.filter { phaseRoomKeys.contains($0) }
+        }
         let appleInapplicable: Set<String> = ["earlyLevelDb", "lateRt60Seconds", "lateDampingHz", "next.fdnEnabled"]
         return result.filter { key in
             if draft.usesAppleRoomControls && appleInapplicable.contains(key) { return false }
@@ -1429,26 +1462,39 @@ extension SpatialStudioView {
     private var roomPreviewExtras: some View {
         if draft.effectiveRoomEnabled {
             Divider()
-            if !draft.hasArtificialRoomWetSignal {
-                Text("房间开关已打开，但当前发送量为 0 或混响已关闭，听不到人工湿声。")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-            if draft.usesCalibratedRoom {
-                if let net = draft.earlyNetSendDb {
-                    Text(String(format: "早反射净发送电平（不含路径损耗）：%+.2f dB", net))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                EarlyReflectionPreview(settings: draft).equatable()
-                if draft.usesLateRoomStage {
-                    RoomDecayPreview(settings: draft).equatable()
-                }
-            } else {
-                Text("Apple Reverb 使用系统工厂混响脉冲响应：衰减时间与阻尼由工厂预设决定，实测不单独读取 RT60、阻尼、早反射延迟/电平参数；主要调节工厂预设、房间发送量、Apple 混响开关与混响电平。")
+            if draft.usesPhase {
+                Text("PHASE 使用自带空间混响（仅前方点声源挂发送）：预设「\(draft.erPreset.title)」，线性发送 \(Int((draft.sideReverbBlend * 100).rounded()))%（直接作线性发送增益），晚混响\(draft.next.lateEnabled ? "开启" : "关闭")。RT60、高频阻尼、晚混响电平、早反射电平与八向反馈网络参数在 PHASE 下均不读取。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if draft.sideReverbBlend <= 0 {
+                    Text("当前房间线性发送量为 0，PHASE 输出为干声。")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                if !draft.hasArtificialRoomWetSignal {
+                    Text("房间开关已打开，但当前发送量为 0 或混响已关闭，听不到人工湿声。")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if draft.usesCalibratedRoom {
+                    if let net = draft.earlyNetSendDb {
+                        Text(String(format: "早反射净发送电平（不含路径损耗）：%+.2f dB", net))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    EarlyReflectionPreview(settings: draft).equatable()
+                    if draft.usesLateRoomStage {
+                        RoomDecayPreview(settings: draft).equatable()
+                    }
+                } else {
+                    Text("Apple Reverb 使用系统工厂混响脉冲响应：衰减时间与阻尼由工厂预设决定，实测不单独读取 RT60、阻尼、早反射延迟/电平参数；主要调节工厂预设、房间发送量、Apple 混响开关与混响电平。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -1456,7 +1502,12 @@ extension SpatialStudioView {
     private var spatialOutputExtras: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
-            if customLabel == nil {
+            if draft.usesPhase {
+                Text("PHASE 实时输出直连系统默认输出设备，不经过 Apple Peak Limiter（此开关在 PHASE 下不生效）；空间静态余量与音量通过 PHASE 监听者增益施加。超出 0 dBTP 的数字余量由你的 Core Audio 后级衰减承担。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if customLabel == nil {
                 Text("Apple Peak Limiter 使用系统组件自身阈值（不随电平页峰值目标变化）。整曲峰值余量开启时额外检查估算真峰值。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -2089,7 +2140,7 @@ extension SpatialStudioView {
                 .labelsHidden().pickerStyle(.menu).frame(width: 340, alignment: .leading)
             })
         case "erPreset":
-            return AnyView(ParamRowScaffold(descriptor: desc(key), inactiveReason: effectiveReason(key, raw: raw), highlighted: highlightedKey == key, fixTitle: roomEnableFix(key: key)?.title, fixAction: roomEnableFix(key: key)?.run) {
+            return AnyView(ParamRowScaffold(descriptor: desc(key), inactiveReason: effectiveReason(key, raw: raw), extraNote: draft.usesPhase ? "映射为 PHASE 自带空间混响预设（板式映射为中混响室），衰减与阻尼由 PHASE 预设决定。" : nil, highlighted: highlightedKey == key, fixTitle: roomEnableFix(key: key)?.title, fixAction: roomEnableFix(key: key)?.run) {
                 Picker("房间尺度", selection: binding(\.erPreset)) {
                     ForEach(SpatialReverbPreset.selectableScales) { preset in
                         Text(preset.title).tag(preset)
@@ -2098,7 +2149,7 @@ extension SpatialStudioView {
                 .labelsHidden().pickerStyle(.menu).frame(width: 280, alignment: .leading)
             })
         case "sideReverbBlend":
-            return dbl(key, raw: raw, value: binding(\.sideReverbBlend), range: 0...1, step: 0.01, fix: roomEnableFix(key: key))
+            return dbl(key, raw: raw, value: binding(\.sideReverbBlend), range: 0...1, step: 0.01, extra: draft.usesPhase ? "PHASE 线性房间发送量：0–100% 直接对应线性发送增益（0–1），不受晚混响电平滑块影响。" : nil, fix: roomEnableFix(key: key))
         case "centerReverbBlend":
             return dbl(key, raw: raw, value: binding(\.centerReverbBlend), range: 0...1, step: 0.01, fix: roomEnableFix(key: key))
         case "earlyLevelDb":
@@ -2115,15 +2166,26 @@ extension SpatialStudioView {
         case "lateDampingHz":
             return dbl(key, raw: raw, value: binding(\.lateDampingHz), range: 800...16000, step: 100, unit: "Hz", fix: roomEnableFix(key: key))
         case "next.lateEnabled":
-            return tog(key, raw: raw, label: draft.usesAppleRoomControls ? "启用 Apple Reverb" : "晚混响开关",
+            return tog(key, raw: raw, label: draft.usesPhase ? "启用 PHASE 晚混响" : (draft.usesAppleRoomControls ? "启用 Apple Reverb" : "晚混响开关"),
                        value: binding(\.next.lateEnabled), disabled: false,
-                       extra: draft.usesAppleRoomControls ? "Apple 引擎下此开关控制整个 Apple 工厂湿声阶段。" : nil)
+                       extra: draft.usesPhase ? "控制 PHASE 自带晚混响尾音开关；早反射在房间开启且房间发送量大于 0 时送入。" : (draft.usesAppleRoomControls ? "Apple 引擎下此开关控制整个 Apple 工厂湿声阶段。" : nil))
         case "next.fdnEnabled":
             return tog(key, raw: raw, value: binding(\.next.fdnEnabled), disabled: false,
                        extra: draft.next.fdnEnabled
                         ? SpatialSettings.fdnCostDescription(durationSeconds: input.currentTrackDuration, sampleRate: input.currentTrackSampleRate ?? 48_000)
                         : nil)
         // MARK: L8 Binaural render
+        case "next.backend":
+            return AnyView(ParamRowScaffold(descriptor: desc(key), inactiveReason: effectiveReason(key, raw: raw), highlighted: highlightedKey == key) {
+                Picker("双耳渲染后端", selection: binding(\.next.backend)) {
+                    Text("HRTF HQ · Apple 高保真双耳").tag(SpatialBackend.hrtfHQ)
+                    Text("PHASE · 实时低串音双耳（实验）").tag(SpatialBackend.phase)
+                        .disabled(!draft.canUsePhase && draft.next.backend != .phase)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 420, alignment: .leading)
+            })
         case "customHRIR":
             return AnyView(customHRIRRow)
 

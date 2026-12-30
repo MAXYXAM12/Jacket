@@ -1028,7 +1028,16 @@ if CommandLine.arguments.contains("--spatial-basis") {
     }
 }
 if CommandLine.arguments.contains("--spatial-lab-core") {
-    do { try checkSpatialLabCore(); exit(0) } catch { print("FAIL", error); exit(1) }
+    do { try checkSpatialLabCore(); try checkPhaseBackendContract(); exit(0) } catch { print("FAIL", error); exit(1) }
+}
+if CommandLine.arguments.contains("--phase-e2e") {
+    MainActor.assumeIsolated {
+        Task { @MainActor in
+            do { try await runPhaseE2E(); exit(0) }
+            catch { print("FAIL", error); exit(1) }
+        }
+        RunLoop.main.run()
+    }
 }
 if CommandLine.arguments.contains("--spatial-corpus-core") {
     Task { @MainActor in

@@ -1183,6 +1183,7 @@ public final class AudioPlayer: ObservableObject {
         var referenceSettings = spatialSettings
         if preview { referenceSettings.enabled = false }
         let plan = PlaybackPlan(referenceSettings,peakProtection:protection,normalization:normalization)
+        if !plan.canAppend { rollingTransport = false }
         let spatialConfig = plan.spatial
         let gate = plan.streaming && plan.canAppend ? StreamingDecodeGate(leadSeconds:12) : nil
         gate?.orient(to:resumeAt)
@@ -1475,7 +1476,7 @@ public final class AudioPlayer: ObservableObject {
             spatialRenderer.apply(spatialSettings)
             spatialRenderer.setHeadroomGain(audio.spatialHeadroomGain)
             spatialRenderer.setVolume(currentNodeGain)
-            if rollingTransport && spatialSettings.layout == .adaptive {
+            if rollingTransport && !spatialSettings.usesPhase && spatialSettings.layout == .adaptive {
                 pendingPCM = BoundedPrefetchQueue(blockCapacity:4,frameLimitPerBlock:Int(format.sampleRate * 2))
                 pendingPCM?.reset(at:target)
                 try queueAvailable(audio,token:token,first:true)

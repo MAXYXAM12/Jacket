@@ -153,7 +153,7 @@ public enum SpatialOptimizer {
                      get: { $0.earlyLevelDb },
                      set: { s, v in normSet(s) { $0.earlyLevelDb = v } }),
             GeneSpec(key: "lateLevelDb", lo: -36, hi: -14, step: 4,
-                     isActive: { s, f in s.effectiveRoomEnabled && s.next.lateEnabled && f["lateLevelDb"] == nil },
+                     isActive: { s, f in s.effectiveRoomEnabled && s.next.lateEnabled && !s.usesPhase && f["lateLevelDb"] == nil },
                      get: { $0.lateLevelDb },
                      set: { s, v in normSet(s) { $0.lateLevelDb = v } }),
             GeneSpec(key: "lateRt60Seconds", lo: 0.35, hi: 1.4, step: 0.25,
@@ -277,13 +277,14 @@ public enum SpatialOptimizer {
         } else {
             layouts = allowedSelectable.isEmpty ? [SpatialLayout.adaptive] : allowedSelectable
         }
-        let be: SpatialBackend = request.backend
+        let be: SpatialBackend = request.backend == .phase ? .hrtfHQ : request.backend
         let isFast = request.budget == .fast
         let isDeep = request.budget == .deep
 
         var templates: [(label: String, settings: SpatialSettings)] = []
         func add(_ label: String, _ s: SpatialSettings) {
             var t = s
+            t.next.backend = .hrtfHQ
             t.normalize()
             let cfg = SpatialPrepConfig(settings: t)
             let lint = SpatialPresetLinter.check(t, peakProtection: true)
@@ -482,7 +483,6 @@ public enum SpatialOptimizer {
         progress: @escaping @Sendable (SpatialLabProgress) -> Void,
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) async throws -> SpatialOptimizationResult {
-        let be: SpatialBackend = request.backend
         let defaultBatch: SpatialBatchEvaluator = { candidates, weights, goal, rate, backend, useBinaural, offset, cb in
             try await SpatialBinauralLab.evaluate(
                 candidates, weights: weights, goal: goal, sampleRate: rate, backend: backend,
@@ -502,7 +502,7 @@ public enum SpatialOptimizer {
         let started = ProcessInfo.processInfo.systemUptime
         let weights = request.weights.normalized()
         let goal = request.goal
-        let be: SpatialBackend = request.backend
+        let be: SpatialBackend = request.backend == .phase ? .hrtfHQ : request.backend
         let rate = request.sampleRate
         let useBinaural = request.allowAppleBinaural && AppleCapabilities.spatialMixer
         let osBuild = SpatialBasisProbe.currentOSBuild
@@ -531,11 +531,19 @@ public enum SpatialOptimizer {
         func evaluateViaBatch(_ inputs: [SpatialCandidateInput], offset: UInt64, stage: String, title: String) async throws -> [SpatialEvaluatedCandidate] {
             guard !inputs.isEmpty else { return [] }
             if isCancelled() || Task.isCancelled { throw CancellationError() }
-            let outcomes = try await batchEvaluator(inputs, weights, goal, rate, be, useBinaural, offset) { done, total in
+            let normalizedInputs = inputs.map { input -> SpatialCandidateInput in
+                var copy = input
+                copy.settings.next.backend = .hrtfHQ
+                copy.preset?.spatial.next.backend = .hrtfHQ
+                return copy
+            }
+            let outcomes = try await batchEvaluator(normalizedInputs, weights, goal, rate, be, useBinaural, offset) { done, total in
                 Self.emit(progress, stage, title, done, total, best: nil, "本批 \(done)/\(total)")
             }
-            return inputs.enumerated().map { idx, inp in
-                if idx < outcomes.count, let r = outcomes[idx].result {
+            return normalizedInputs.enumerated().map { idx, inp in
+                if idx < outcomes.count, var r = outcomes[idx].result {
+                    r.settings.next.backend = .hrtfHQ
+                    r.preset?.spatial.next.backend = .hrtfHQ
                     return r
                 }
                 let reason = (idx < outcomes.count ? outcomes[idx].errorMessage : nil) ?? "候选评测失败"
@@ -554,6 +562,7 @@ public enum SpatialOptimizer {
         var templates = buildTemplates(request: request)
         if templates.isEmpty {
             var fallback = request.baseSettings
+            fallback.next.backend = .hrtfHQ
             fallback.normalize()
             templates = [("起始参数结构", fallback)]
         }
@@ -943,7 +952,7 @@ public enum SpatialOptimizer {
             "结果字段口径：finalists 为留出集实测结果（按留出集 weightedScore(weights: result.weights) 降序）；baseline 为同一留出集上的基准结果（可直接相减对比）；开发集基准保存在 baselineCandidates 中 label=「基准（开发集）」的条目；devTop 与 allScored 为开发集 Stage 2 结果（notes 已注明）。",
             String(format: "泛化与确认：入围者平均（开发集 − 留出集）总分差 = %+.2f 分；留出集最优入围者 %.2f vs 留出集基准 %.2f，heldOutConfirmed=%@（要求留出集超过基准且双方安全门通过）。", gap, bestFinalistScore, heldBaseScore, heldOutConfirmed ? "true" : "false"),
             "安全与不变量：全部候选经 .normalize() 与 SpatialPresetLinter 过滤，排除 dual-covariance 等 .error 配置；评分器安全门（safetyGatePassed）仅检查非有限采样、P/A 互补重构误差超限、单声道折叠功率损失与 .error 级静态检查，不含真峰拦截（真峰值仅作信息展示）；finalists 附带 ListeningPreset（peakProtection=true、ceilingDB=-1.0 dBTP、normalization=false、spatial 经 withoutYawCalibration() 去除本机校准并保留候选空间参数），与 SpatialScoreCard.make 使用同一评分器。",
-            "边界说明：所有得分是数字双耳代理指标（ILD/ITD/IACC、1/6 倍频程等响谱差、梳状残差、Gram 域 LSR/DSR、DRR/C80/RT60 与 HRTF 基 NNLS 方位分布）与 P/A 波形分离指标的综合，不能替代个人 HRTF 测量或主观盲听偏好；建议对前 3 名入围预设做真实耳机试听确认。",
+            "边界说明：所有得分是数字双耳代理指标（ILD/ITD/IACC、1/6 倍频程等响谱差、梳状残差、Gram 域 LSR/DSR、DRR/C80/RT60 与 HRTF 基 NNLS 方位分布）与 P/A 波形分离指标的综合，不能替代个人 HRTF 测量或主观盲听偏好；建议对前 3 名入围预设做真实耳机试听确认。离线寻优候选统一使用 HRTF HQ（PHASE 仅作实时试听后端，不参与离线分数排名）。",
         ]
         methodNotes.append(contentsOf: srcSelection.reportLines)
 

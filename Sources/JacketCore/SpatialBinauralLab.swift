@@ -703,7 +703,7 @@ public enum SpatialBinauralLab {
         var s = input.settings
         s.normalize()
         let storedBackend = s.next.backend
-        let renderBackend: SpatialBackend = backend
+        let renderBackend: SpatialBackend = .hrtfHQ
         s.next.backend = renderBackend
         s.normalize()
 
@@ -721,6 +721,9 @@ public enum SpatialBinauralLab {
         var notes: [String] = []
         if storedBackend != renderBackend {
             notes.append("离线评测统一渲染后端：\(renderBackend.rawValue)（预设存储后端 \(storedBackend.rawValue)）。")
+        }
+        if backend == .phase || storedBackend == .phase {
+            notes.append("PHASE 为实时输出后端，离线双耳渲染与评分使用 HRTF HQ 代理（非 PHASE 实测分数）。")
         }
 
         let hasPA = s.hasPA

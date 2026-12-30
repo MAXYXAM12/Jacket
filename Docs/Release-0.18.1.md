@@ -1,8 +1,31 @@
 # Jacket 0.18.1（Build 93，`kimi` 分支）
 
-> **发布状态**：未发布 GitHub Release，本地验证版。版本 `0.18.1 (93)`，分支 `kimi`。本次只在本地构建 DMG 并推送 `kimi` 分支，不发 GitHub Release，也不推送 `main`。
+> **当前最新交付版本：Build 94 —— 请先阅读下方「Build 94 增补说明」**。下文主体保留 Build 93 的里程碑记录，与 Build 94 不一致之处已在顶部增补和各节口径注记中说明。
 
-本版本在 0.18.0（Build 92）基础上做一次彻底的实测收口：设置页改为菜单式单面板并彻底移除界面上的 L 编号；参数目录收敛到 80 键；删除实测无独立收益的 Music Understanding 乐器引导、NMF/WPE 残差精修与 E3 连续性、E4/E7/多分辨率等低收益模块；独立中置改为纯 Swift 相干中置；房间引擎从 4 个收敛为 2 个；声场布局收敛为 4 个；渲染后端只保留 `HRTF HQ`（彻底移除 PHASE）；内置精选预设保持 4 个并按新实测配置交付。
+## Build 94 增补说明（当前交付口径，版本 `0.18.1 (94)`）
+
+- **版本与发布边界**：`CFBundleShortVersionString` 保持 `0.18.1`，`CFBundleVersion` 从 `93` 升为 **`94`**（即 `0.18.1 (94)`）。分支仍为 `kimi`；与 Build 93 相同，**不发 GitHub Release、不推 `main`、不打 tag**。4 个内置精选预设（`EXT-1`、`EXT-2`、`FID-1`、`FID-2`）`next.backend` **全部保持 `"HRTF HQ"` 不变**。
+- **PHASE 做回，但不是恢复旧实现**：Build 93 的状态是「PHASE 删除、参数目录 80 键」；Build 94 将 PHASE 按真机实测重写为修正版实时实验传输层 `Sources/JacketCore/PhaseTransport.swift`（内部 `@MainActor final class PhaseTransport`），经 `SpatialRenderer` 接入本地实时播放。`SpatialBackend` 恢复 `hrtfHQ = "HRTF HQ"` 与 `phase = "PHASE"`，参数目录变为 **81 键**（新增唯一键 `next.backend`，`stage: .binauralRender`，`tier: .simple`），与 `parameterControl` 的 **81 个 case** 一一对应。
+- **PHASE 关键边界（如实告知）**：
+  - 仅用于本地实时播放的**虚拟双音箱（`directStereo`）**与**自适应空间增强（`adaptive`）**布局，输出到**系统默认输出设备**（不劫持默认输出、不改设备采样率/音量/Hog；Jacket AV 图保持静默作异常兜底回退）。
+  - **离线 WAV 导出、离线探针与离线寻优统一用 `HRTF HQ` 实测**：选择或预设存储为 PHASE 时，离线评分 notes 明确追加「PHASE 为实时输出后端，离线双耳渲染与评分使用 HRTF HQ 代理（非 PHASE 实测分数）。」，UI 布局卡显示橙色「离线导出用 HRTF HQ」徽章。
+  - **不挂 Jacket 后级限幅 `outputLimiter`**（`inspect` L10 有 inactiveReason，state 为 `.partial`）；静态余量与音量经 `PHASEListener.gain`（0–1，只衰减）施加，超 0 dBTP 数字余量由后级 Core Audio 数字衰减承担。
+  - **房间只用 PHASE 自带空间混响**并只挂在前方点声源上，只读取 4 个参数：`roomEnabledAcrossLayouts`、`erPreset`、`sideReverbBlend`（线性 `sendLevel`，已修掉旧版双重衰减）、`next.lateEnabled`；其余 7 个房间参数在 `inspect` 给出未生效原因。
+  - **不支持实时外部输入**（`LiveInputSession` 强制回退 `HRTF HQ`）与 **M/S 三路 / Crossfeed** 布局（自动回退 `HRTF HQ` 并在 `inspect` 写明原因）；自定义 HRIR 激活时替代双耳后端。点源 `rolloffFactor = 0`（不读取距离参考/衰减因子），`outputSpatializationMode = .alwaysUseBinaural`。
+  - 暂停/继续用「引擎 `lastRenderTime` 减累计暂停样本」计算进度（暂停完全冻结）；seek 通过切片 PCM 重建新 `PhaseTransport` 实现（PushStream 本身不可回跳）；切换 HRTF HQ ↔ PHASE 触发重排（`SpatialPrepConfig` 不变时 `.graph` 复用 PCM，不同时 `.audio` 重新准备），绝不静默不生效。
+- **Build 94 验证结果（全部真实跑过）**：
+  - `swift build -c release` 通过（`BUILD_EXIT=0`）；24 项打包门禁 + 5 项 CI 套件（`--render-14 --directional-room --lcr --adaptive-dsp --stream-tests`）共 **29/29 PASS**；`Scripts/check-portable-development.sh` PASS；`package.sh --dmg` 两次均 `PACKAGE_EXIT=0`。
+  - 新增离线契约测试 `PhaseBackendChecks.swift` 挂入 `--spatial-lab-core` 自动运行；手动真机测试 `--phase-e2e` 通过 CoreAudio Process Tap 抓取数字双耳 PCM：默认输出 `External Headphones (id=133, rate=44100.0)` 前后不变、测试后系统 `TapList` 为 0；0.65 s 播放 RMS 约 −9.93 dB；暂停 0.45 s `elapsed` 漂移 **0.0000 s**（尾音衰减后静默段 RMS **−72.76 dB**）；恢复 0.5 s 进度前进 0.499–0.522 s；seek 到 2.5 s 后 1200 Hz 功率约 0.0532 而 440/700 Hz 为 0.000000；自然播完回调恰好 1 次。`directStereo` PHASE RMS 约 −11.68 dB，相干 LCR PHASE RMS 约 −7.66~−7.71 dB。
+  - 窗口自检 `JACKET_SETTINGS_RESIZE_SELFTEST`：`pass: true`、`windowResizableStyleMask: true`、最小内容尺寸 880×540、初始 1120×780、大尺寸 1360×900、39 次 25 Hz 通知风暴期间 `studioBodyEvalsDuringStorm = 0`。`codesign --verify --deep --strict` 通过，`Jacket` 与 `JacketAnalyzer` 链接 `PHASE.framework` 且不链接 `MusicUnderstanding.framework`，DMG 内 8 份预设 JSON 的 `backend` 全为 `"HRTF HQ"`。
+- **PHASE 优势与边界一句话**：强在更低耳间串音、更低低/中频残余 IACC 和更大的远侧向 ILD（±90° 大 4–5 dB）；但在商业立体声母带高相关、P/A 环境残差低 −26~−40 dB 的现实下，同一组 P/A 总线喂入时与 HRTF HQ 的干声耳谱差只有 **0.48–0.50 dB**、IACC 差 **0.0004–0.0058**，**不会自动把窄声场变宽**。详细数据见 [Report-kimi.md](Report-kimi.md) 的 Build 94 增补报告。
+
+---
+
+> **以下为 Build 93 原始发布记录（历史节点）**。
+
+> **Build 93 发布状态**：未发布 GitHub Release，本地验证版。版本 `0.18.1 (93)`，分支 `kimi`。Build 93 只在本地构建 DMG 并推送 `kimi` 分支，不发 GitHub Release，也不推送 `main`（Build 94 沿用同样的发布边界）。
+
+Build 93 在 0.18.0（Build 92）基础上做一次彻底的实测收口：设置页改为菜单式单面板并彻底移除界面上的 L 编号；参数目录收敛到 80 键（Build 94 起为 **81 键**，重新加入 `next.backend`）；删除实测无独立收益的 Music Understanding 乐器引导、NMF/WPE 残差精修与 E3 连续性、E4/E7/多分辨率等低收益模块；独立中置改为纯 Swift 相干中置；房间引擎从 4 个收敛为 2 个；声场布局收敛为 4 个；Build 93 渲染后端只保留 `HRTF HQ`（移除 PHASE；Build 94 已以修正版实时实验后端做回 PHASE，默认仍为 `HRTF HQ`）；内置精选预设保持 4 个并按新实测配置交付。
 
 ### 配置兼容性立场
 
@@ -29,9 +52,9 @@
 
 ## 二、P/A、参数目录与功能精简
 
-### 参数目录 80 键与控件 1:1
+### 参数目录键数与控件 1:1（Build 93 为 80 键，Build 94 起为 81 键）
 
-`SpatialDspHierarchy.parameterCatalog` 当前为 **80 个唯一键**（Python 正则只读核对：80 条、去重 80 个），与 `SpatialSettingsView.parameterControl(for:reasons:proxy:)` 中 `switch key` 的 **80 个 case** 严格一一对应（差集双向为空）。80 键按内部 `stage` 分布：
+**口径提示**：Build 93 时 `parameterCatalog` 为 80 个唯一键、对应 80 个 case；**Build 94 起重新加入 `next.backend`（`.binauralRender` 组），参数目录为 81 个唯一键**，与 `SpatialSettingsView.parameterControl` 的 **81 个 case** 严格一一对应（Python 核对双向差集为空、无重复）。下表保留 Build 93 分布，其中 `.binauralRender` 组在 Build 94 为 2 键（`customHRIR`、`next.backend`），其余各组键数不变，合计 81。
 
 | 内部阶段 `SpatialDspStageID` | 键数 | 参数键 |
 | --- | ---: | --- |
@@ -102,10 +125,10 @@ UI 归属说明：`enabled` 在空间调校工具行；`layout` 在「前方布�
   - `room-engine-fallback` 只在 `next.room == .calibrated && effectiveRoomEngine == .apple` 时提示。
   - Apple 下 `lateRt60Seconds` / `lateDampingHz` / `earlyLevelDb` 的未生效原因明确写明 Apple 工厂预设不读取它们；`SpatialOptimizer` 对应基因 `isActive` 与这些 `inactiveReasons` 完全一致（`--spatial-lab-core` 断言活跃基因在 `inspect` 里无 `inactiveReason`）。
 
-### 双耳后端只剩 HRTF HQ
+### 双耳后端（Build 93 只剩 HRTF HQ；Build 94 起为默认 HRTF HQ + 可选实验 PHASE）
 
-- 渲染后端只剩 **`HRTF HQ`**（Apple 高保真双耳）。`next.backend` 字段仍在结构体里，但只有 `.hrtfHQ` 一个枚举值；参数目录移除了 `next.backend` 选择器，「双耳渲染」简洁卡显示静态 HRTF HQ 信息。
-- 原 `Apple Auto` 选择曾与 HRTF HQ 逐样本等价，已随选择器精简；PHASE 整条后端删除（见第六节）。
+- Build 93 时渲染后端只剩 **`HRTF HQ`**（Apple 高保真双耳），`next.backend` 只有 `.hrtfHQ` 一个枚举值且不在参数目录中。**Build 94 起 `SpatialBackend` 恢复 `hrtfHQ` 与 `phase` 两个值**，`next.backend` 重新加入目录（简洁层菜单 0 有后端选择器），默认 `HRTF HQ`。
+- 原 `Apple Auto` 选择曾与 HRTF HQ 逐样本等价，仍不保留；PHASE 的历史删除依据与 Build 94 修正版做回说明见第六节。
 
 ## 三、纯 DSP 相干中置 LCR（重做）
 
@@ -130,7 +153,7 @@ UI 归属说明：`enabled` 在空间调校工具行；`layout` 在「前方布�
   ```
 
   `SpatialPrepConfig.centerAllocation` 仅在上述条件成立时取 `next.centerAllocation`，否则为 `0`。
-- **前端交互**：协方差 P/A 下「前方声像」在 `chooseFront(.center)` / `chooseFront(.pair)` 间切换独立中置与前方双音箱；中置分配比例 `next.centerAllocation` 默认 **0.5**。界面文案统一写 **“纯 DSP 相干中置”**，不再出现“NMF 无额外开销”之类矛盾描述。中置控件 `next.independentCenter` 与 `next.centerAllocation` 均保留在 80 键目录中。
+- **前端交互**：协方差 P/A 下「前方声像」在 `chooseFront(.center)` / `chooseFront(.pair)` 间切换独立中置与前方双音箱；中置分配比例 `next.centerAllocation` 默认 **0.5**。界面文案统一写 **“纯 DSP 相干中置”**，不再出现“NMF 无额外开销”之类矛盾描述。中置控件 `next.independentCenter` 与 `next.centerAllocation` 均保留在参数目录中（Build 93 为 80 键，Build 94 起为 81 键）。
 - **留出曲库评测**：LCR 相对 `.pair`（前方双音箱）的留出曲库收益数字待后台曲库评测完成后补入，本节不预估收益；LCR 机制本身由 `--lcr` 门禁验证折叠闭合、反相抑制、回退与流式 LCR 连续性。
 
 曲库实证评测（协方差 v1 `spatial-stack-v1` + 四向扩散底座，房间/峰值保护/限幅/头追全关，HRTF HQ；3 个环境发送底座 `def`（Mid 0.12 / Side 0.30）、`low`（0.20 / 0.45）、`high`（0.40 / 0.95）× 4 档（pair / 0.35 / 0.50 / 0.75）= 12 候选；Δ 均为 LCR − 同底座 pair，95% 配对 bootstrap CI）：
@@ -201,16 +224,27 @@ UI 归属说明：`enabled` 在空间调校工具行；`layout` 在「前方布�
   - 唯一理论卖点是转头时声场世界固定，离线 `yaw = 0` 测不到，且可由现有环境路由与头动追踪覆盖。没有 P/A 替代不了的实测优势，故删除该布局，仅保留渲染器内部的测量用 `stereoBed` 连接。
 - **删除五方向布局**：与独立中置职责重叠且实测耳谱/中央保真不优，删除前端五总线、`FrontPanner.swift` 与布局 case，校准 `three3` 归并到 LCR 3 总线。
 
-## 六、PHASE 渲染后端删除与证据
+## 六、PHASE 渲染后端（Build 93 曾删除；Build 94 起以修正版实时实验后端做回）
 
-PHASE 连 `SpatialBackend.phase`、`PhaseTransport.swift`、`usesPhase` / `canUsePhase` / `phaseSourceTranslation` 以及 Analyzer 的 PHASE 管线探测一并删除。依据如下：
+### Build 94 现状摘要（当前生效）
 
-1. **公开 SDK 无离线 PCM 拉取接口**：`.manual` 调度模式只更新场景图；`renderingMode` 初始化仅在 visionOS 提供；push/pull 面向输入流，tap/external 拉取是私有 API。Jacket 的离线评测无法真正驱动 PHASE 输出。
-2. **旧离线 PHASE 分数全是 HRTF HQ 假分数**：Jacket 所有离线评测（`SpatialBinauralLab`、`SpatialCorpusBenchmark`、`SpatialFullTrackAudit`）都强制把 PHASE 改回 `.hrtfHQ`。实测同设置只把 `next.backend` 在 `"PHASE"` 与 `"HRTF HQ"` 间切换跑 `corpus-bench`，产出 IACC、耳谱、梳状、SI-SDR、真峰值的 **max abs diff 全为 `0.0`**，且输出 JSON 没有回退 `notes` 标记——表面在测 PHASE，实际全是 HRTF HQ。
-3. **实时路径限制多**：锁系统默认输出设备与采样率、用 `systemUptime` 估算独立时钟进度；强制 v1 分解与 `.points` 环境；禁用 LCR、流式起播、WAV 导出、自定义 HRIR、标定、后级限幅与实时输入。
-4. **房间发送实现有双重衰减缺陷**：`PhaseTransport.swift` 中房间 `sendLevel = sideReverbBlend * pow(10, levelDb/20)` 重复乘发送比例，EXT 参数下早场约 **−38.4 dB**、晚场约 **−42.4 dB**（`sideReverbBlend = 0` 时直接为 0）；只给前两路加 ER/LR flag，`apply` 不同步房间参数。
+Build 94 重新加回 `SpatialBackend.phase`（`"PHASE"`）、`PhaseTransport.swift`（完全重写的 `@MainActor final class PhaseTransport`）、`usesPhase` 与 `canUsePhase`，以及 `next.backend` 目录键。`canUsePhase = (layout == .directStereo || layout == .adaptive)`，`effectiveBackend` 在不支持的布局下回退 `.hrtfHQ`；`trackerSource == .system` 且 `nativeTracking` 且有权限时由 `listener.automaticHeadTrackingFlags = [.orientation]` 原生接管。PHASE 输出到**系统默认输出设备**（旧版 `usePhaseOutput` / `usesSystemPhaseOutput` 劫持逻辑没有恢复），`engine.outputSpatializationMode = .alwaysUseBinaural`。离线导出、离线探针、离线评测与寻优（`SpatialBinauralLab`、`SpatialOptimizer`、`SpatialLabCenterView` 等）全部固定用 `HRTF HQ` 并明确标注代理关系。完整接线清单、坐标/四元数符号与 API 细节见 [Report-kimi.md](Report-kimi.md) 的 Build 94 增补报告。
 
-综合无实测收益与维护缺陷，PHASE 不再作为后端存在。
+### Build 93 当时的删除依据（历史证据保留）
+
+> **口径说明**：以下为 **Build 93 当时**的删除依据，其中第 2 点「离线假分数无 `notes`」与第 4 点「`sendLevel` 双重衰减」已在 Build 94 分别通过**强制 `HRTF HQ` 代理并在结果 `notes` 追加明确标注**与**直接使用线性 `sendLevel = sideReverbBlend`**修正；第 3 点中的「锁系统默认输出设备与采样率」「`systemUptime` 估算进度」「强制 v1 与 `.points`」在 Build 94 也已消除（改为系统默认输出、引擎 `lastRenderTime` 扣减暂停样本、沿用 Jacket 现有 P/A 与布局总线）。
+
+Build 93 当时将 PHASE 连 `SpatialBackend.phase`、`PhaseTransport.swift`、`usesPhase` / `canUsePhase` / `phaseSourceTranslation` 以及 Analyzer 的 PHASE 管线探测一并删除。当时的依据如下：
+
+1. **公开 SDK 无离线 PCM 拉取接口**：`.manual` 调度模式只更新场景图；`renderingMode` 初始化仅在 visionOS 提供；push/pull 面向输入流，tap/external 拉取是私有 API。Jacket 的离线评测无法真正驱动 PHASE 输出。（此条在 Build 94 依然是公开 API 的硬约束，因此 Build 94 明确定位 PHASE 为实时实验后端并公开标注离线代理。）
+2. **旧离线 PHASE 分数全是 HRTF HQ 假分数**（Build 93 时状态）：Jacket 所有离线评测（`SpatialBinauralLab`、`SpatialCorpusBenchmark`、`SpatialFullTrackAudit`）都强制把 PHASE 改回 `.hrtfHQ`。实测同设置只把 `next.backend` 在 `"PHASE"` 与 `"HRTF HQ"` 间切换跑 `corpus-bench`，产出 IACC、耳谱、梳状、SI-SDR、真峰值的 **max abs diff 全为 `0.0`**，且输出 JSON 没有回退 `notes` 标记——表面在测 PHASE，实际全是 HRTF HQ。**Build 94 修正**：保留离线固定 `HRTF HQ`，但在 `SpatialBinauralLab` 结果 `notes` 明确追加代理说明，UI 显示橙色「离线导出用 HRTF HQ」徽章与 L8 warnings，寻优候选也强制 `HRTF HQ` 排名。
+3. **旧实时路径限制多**（Build 93 时状态）：锁系统默认输出设备与采样率、用 `systemUptime` 估算独立时钟进度；强制 v1 分解与 `.points` 环境；禁用 LCR、流式起播、WAV 导出、自定义 HRIR、标定、后级限幅与实时输入。**Build 94 修正**：不再劫持系统输出/时钟/音量，不强制 v1 或 `.points`，用引擎时钟计算真实进度；WAV 导出/离线评测仍离线走 HRTF HQ（已在 UI 与 notes 明示），不支持 Jacket 后级限幅（已写明原因与 `inspect` 状态），LCR 与暂停/继续/seek 在本地实时播放中支持并经真机验证。
+4. **旧房间发送实现有双重衰减缺陷**（Build 93 时状态）：旧 `PhaseTransport.swift` 中房间 `sendLevel = sideReverbBlend * pow(10, levelDb/20)` 重复乘发送比例，EXT 参数下早场约 **−38.4 dB**、晚场约 **−42.4 dB**（`sideReverbBlend = 0` 时直接为 0）；只给前两路加 ER/LR flag，`apply` 不同步房间参数。**Build 94 修正**：`sendLevel` 直接用 0–1 线性 `sideReverbBlend`（早/晚场 entry 共用），只把房间挂到前方点声源，其余房间参数在 `inspect` 明确标不生效。
+
+### Build 94 实测收益与边界总结
+
+- **优势（本机实测）**：对互相独立的 L/R 去相关源，PHASE 的残余 IACC 更低——±30° 低频 0.638 vs HRTF HQ 0.704、中频 −0.068 vs +0.024；±45° 低频 0.373 vs 0.458、中频 −0.192 vs −0.099；±90° 低频 −0.073 vs +0.011。远侧向 ILD 大 4–5 dB（±90° PHASE +20.67/−21.28 dB vs HRTF HQ +15.69/−16.00 dB；±60° +16.40/−15.77 vs +14.19/−13.53），ITD 误差在 20 µs 量化内。`start(at:)` 精确定时实测误差 <0.15 ms。
+- **边界（不强的地方）**：商业立体声母带 L/R 相关性高（抽测 4 首 0.97–0.99），P/A 环境残差比前方低 −26~−40 dB；把同一组 Jacket P/A 总线分别喂给两后端时，干声耳谱形状差只有 **0.48–0.50 dB**、梳状差 ≤0.016 dB、IACC 差 **0.0004–0.0058**，pair 干房 IACC `0.957 vs 0.959`——**PHASE 不会自动把窄声场变宽**，分离与宽度仍主要取决于上游 P/A 与环境路由。房间整曲对比与 Apple 互有胜负（多数梳状/耳谱差在 0.05 dB 内），仰角耳廓谱变化幅度略小于 HRTF HQ。因此 Build 94 把 PHASE 定位为**用户可手动切换的实时低串音取向实验后端**，4 个内置预设仍默认 `HRTF HQ`。
 
 ## 七、预设与电平策略说明
 
@@ -236,5 +270,5 @@ EXT 轻量 Apple Reverb 实际写入参数：`next.room = "Apple Reverb"`、`erP
   - `--dsp-only`、`--apple-src`、`--release-101`、`--library-clock`、`--lrcself`、`--webdsp`、`--live-input`、`--yaw-calibration`、`--spatial-14`、`--spatial-dsp`、`--pa-ablation`、`--sample-rate-matrix`、`--integration-15`、`--spatial-wav-export`、`--pipeline-trace`、`--review-153`、`--review-154`、`--combination-gate`（断言预设候选 `>= 20`，当前 22 个候选 JSON）、`--spatial-basis`、`--nextgen-models`、`--pa-metric-selftest`、`--spatial-lab-core`（含活跃寻优基因在 `inspect` 中无 `inactiveReason` 的一致性断言）、`--spatial-lab-binaural`、`--spatial-corpus-core`。
 - LCR 专项门禁：`JacketChecks --lcr`（折叠闭合、反相抑制、回退条件、流式 LCR 连续性）。
 - 打包与链接静态检查：`otool -L` 断言 `JacketAnalyzer` 不链接 `MusicUnderstanding.framework`；内置 4 预设 JSON 不含已删除乐器引导/精修键；`--canonicalize-presets` 规范化预设检查。
-- 房间与设置一致性检查：`SpatialPresetLinter` 的 `room-engine-fallback` 条件与已删除 `phase-overrides` 规则的清理、`inactiveReasons` 与 `SpatialOptimizer` 基因 `isActive` 一致性、参数目录 80 键与 `parameterControl` 80 case 覆盖核对。
+- 房间与设置一致性检查：`SpatialPresetLinter` 的 `room-engine-fallback` 条件与 `phase-overrides` 强制改参规则的清理（Build 94 改为 `.info` 级 `phase-realtime-output` 提示）、`inactiveReasons` 与 `SpatialOptimizer` 基因 `isActive` 一致性、参数目录与 `parameterControl` case 覆盖核对（Build 93 为 80 键 / 80 case；Build 94 起为 **81 键 / 81 case**，含 `--spatial-lab-core` 内的 `PhaseBackendChecks.swift` 契约测试）。
 - 已删除的旧门禁不再运行：`DiffusionChecks`、`SeparationChecks`、`RefinementChecks`、`LateSendBudgetChecks`（`Tests/Portable`）及 `Tests/RefinementLab`。

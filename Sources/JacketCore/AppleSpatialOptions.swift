@@ -3,6 +3,7 @@ import Security
 
 public enum SpatialBackend: String, CaseIterable, Codable, Sendable {
     case hrtfHQ = "HRTF HQ"
+    case phase = "PHASE"
 }
 
 public enum AmbientRoute: String, CaseIterable, Codable, Sendable {
@@ -167,11 +168,13 @@ public extension SpatialSettings {
         enabled && layout == .adaptive && adaptiveAmbientBlend > 0 && primaryAmbientAlgorithm == .covarianceModel &&
         next.independentCenter && next.centerAllocation > 0
     }
-    var effectiveBackend: SpatialBackend { next.backend }
+    var canUsePhase: Bool { layout == .directStereo || layout == .adaptive }
+    var effectiveBackend: SpatialBackend { canUsePhase ? next.backend : .hrtfHQ }
+    var usesPhase: Bool { effectiveBackend == .phase }
     var effectiveRoomEngine: RoomEngine {
         next.room == .calibrated && layout != .directStereo && layout != .adaptive ? .apple : next.room
     }
-    var usesCalibratedRoom: Bool { effectiveRoomEngine == .calibrated && effectiveRoomEnabled }
+    var usesCalibratedRoom: Bool { effectiveRoomEngine == .calibrated && effectiveRoomEnabled && !usesPhase }
     var effectiveAmbient: AmbientRoute { next.ambient }
     var nativeTracking: Bool {
         enabled && layout.usesHeadTracking && trackingEnabled && !manualYawEnabled &&

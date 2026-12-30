@@ -25,7 +25,7 @@ public struct SettingsNavItem: Identifiable, Equatable, Sendable {
         .init(id: "home", name: "声音主页", symbol: "house", group: "聆听", summary: "听感目标一键选 · 宏观旋钮 · 实时生效链路", legacyIDs: [], terms: "主页 快速 推荐 外部化 保真 宽声场 结像 透明 人声 快捷 指南 目标"),
         .init(id: "presets", name: "参数预设", symbol: "bookmark", group: "聆听", summary: "内置精选预设 · 导入导出 · 安全差异提示", legacyIDs: [], terms: "预设 保存 搭配 导入 导出 JSON 内置 推荐 备份"),
         .init(id: "spatial", name: "空间调校", symbol: "cube.transparent", group: "空间与测量", summary: "主声分解与保护 · 环境发送与分频 · 前方布局与几何 · 房间声学", legacyIDs: ["advanced"], terms: "空间音频 声场 双音箱 自适应 M/S 分频 房间 混响 分解 P/A 环境路由 环绕"),
-        .init(id: "binaural", name: "双耳与头动", symbol: "ear", group: "空间与测量", summary: "双耳渲染后端与 HRTF · 头动追踪来源、灵敏度与校准", legacyIDs: [], terms: "双耳 渲染 后端 HRTF HRTF HQ 自定义 HRIR BRIR 头动 头动追踪 转头 偏航 yaw 姿态 来源 校准 耳机 摄像头"),
+        .init(id: "binaural", name: "双耳与头动", symbol: "ear", group: "空间与测量", summary: "双耳渲染后端（HRTF HQ / PHASE）与 HRTF · 头动追踪来源、灵敏度与校准", legacyIDs: [], terms: "双耳 渲染 后端 HRTF HRTF HQ PHASE 自定义 HRIR BRIR 头动 头动追踪 转头 偏航 yaw 姿态 来源 校准 耳机 摄像头"),
         .init(id: "lab", name: "探针与评测", symbol: "scope", group: "空间与测量", summary: "预设体检评分 · 智能统筹寻优 · 方向与房间标定 · 链路检查", legacyIDs: ["probe"], terms: "探针 测量 评分 体检 寻优 优化 标定 扫描 ITD ILD IACC HRTF 转头 yaw 脉冲 频响"),
         .init(id: "output", name: "输出与电平", symbol: "headphones", group: "设备与信号", summary: "输出设备 · 独占 · 音量 · 峰值保护 · 响度", legacyIDs: ["basic", "levels"], terms: "输出 耳机 DAC 独占 hog 硬件 音量 采样率 LUFS 峰值 限幅 归一化 余量 响度"),
         .init(id: "src", name: "升频与滤波", symbol: "waveform", group: "设备与信号", summary: "2× / 4× FIR 与 Apple SRC · 相位与滤波曲线", legacyIDs: [], terms: "升频 SRC Kaiser 半带 插值 相位 滤波器 阻带 纹波 脉冲 频响 88.2 96"),
@@ -169,7 +169,7 @@ public enum SettingsSearchEngine {
                 pageID = "spatial"
             }
             let targetTier: SpatialSettingsTier
-            if d.key == "listeningPose" || d.key == "roomEnabledAcrossLayouts" || d.key == "sideAzimuthDeg" || d.key == "layout" {
+            if d.key == "listeningPose" || d.key == "roomEnabledAcrossLayouts" || d.key == "sideAzimuthDeg" || d.key == "layout" || d.key == "next.backend" {
                 targetTier = .simple
             } else {
                 targetTier = d.tier
