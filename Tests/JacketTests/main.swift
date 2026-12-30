@@ -1029,7 +1029,7 @@ if CommandLine.arguments.contains("--spatial-basis") {
 }
 if CommandLine.arguments.contains("--spatial-lab-core") {
     Task { @MainActor in
-        do { try checkSpatialLabCore(); try checkPhaseBackendContract(); try await checkCenterLockContract(); exit(0) }
+        do { try checkSpatialLabCore(); try checkPhaseBackendContract(); try await checkCenterLockContract(); try checkUpsamplingPolicyContract(); exit(0) }
         catch { print("FAIL", error); exit(1) }
     }
     RunLoop.main.run()

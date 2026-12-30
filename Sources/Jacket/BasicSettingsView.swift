@@ -31,18 +31,49 @@ struct BasicSettingsView: View {
         }
     }
     private var usesAppleSRC: Bool { player.srcMode != .jacket }
-    private var spec: FilterDesignSpec { player.designSpec }
+    private var rateControlsOverridden: Bool {
+        player.upsamplingRateMode != .familyFactor || player.spatialRateCapAppliesToDevice
+    }
+    private var rateOverrideCaption: String? {
+        if player.spatialRateCapAppliesToDevice {
+            return "当前为外置设备且已开启空间音频：按 HRTF HQ 策略最高 2× 升频，固定 96k 与 4× 偏好暂被策略接管（偏好保留，关空间或切策略即恢复）。"
+        }
+        if player.upsamplingRateMode != .familyFactor {
+            return "当前已选择按设备最高采样率输出，固定 96 kHz 与 2×/4× 倍率选择暂不参与计算（偏好保留）。"
+        }
+        return nil
+    }
+    private var spec: FilterDesignSpec { player.filterSpecForEditing(sourceRate: referenceRate) }
     private var referenceOutput: Double {
-        player.fixed96Active ? 96_000 : referenceRate * Double(player.effectiveUpsamplingFactor)
+        if player.upsamplingRateMode != .familyFactor || player.spatialRateCapAppliesToDevice {
+            return player.policyTargetRatePreview(sourceRate: referenceRate)
+        }
+        return player.fixed96Active ? 96_000 : referenceRate * Double(player.effectiveUpsamplingFactor)
     }
     private var referenceSpec: FilterDesignSpec {
-        spec.compatibleWithConversion(inputRate: referenceRate, outputRate: referenceOutput)
+        UpsamplingDevicePolicy.jacketKernelSpec(base: spec, sourceRate: referenceRate, targetRate: referenceOutput)
     }
     private var solution: FilterDesignSolution {
         FilterDesign.solve(spec: referenceSpec.prototype, inputRate: referenceRate)
     }
     private var referenceLabel: String {
         String(format: "%.1f → %.1f", referenceRate / 1000, referenceOutput / 1000)
+    }
+    private var rateRatioParts: (up: Int, down: Int) {
+        let inR = max(1, Int(referenceRate.rounded()))
+        let outR = max(1, Int(referenceOutput.rounded()))
+        var a = max(inR, outR), b = min(inR, outR)
+        while b > 0 { let r = a % b; a = b; b = r }
+        let g = max(1, a)
+        return (outR / g, inR / g)
+    }
+    private var rateRatioTitle: String {
+        let r = rateRatioParts
+        return r.down == 1 ? "\(r.up)×" : "\(r.up)/\(r.down)"
+    }
+    private var rateRatioDetail: String {
+        let r = rateRatioParts
+        return r.down == 1 ? "整数倍多相 · \(r.up) 相" : "有理多相 · \(r.up) 相抽取 \(r.down)"
     }
     private var responseKey: String {
         [
@@ -54,7 +85,9 @@ struct BasicSettingsView: View {
             String(spec.stopbandAttenuationDb),
             String(spec.passbandRippleDb),
             String(referenceOutput),
-            String(player.upsamplingEnabled)
+            String(player.upsamplingEnabled),
+            String(player.perFamilyFilterEnabled),
+            String(player.upsamplingRateMode.rawValue)
         ].joined(separator: "-")
     }
 
@@ -164,8 +197,8 @@ struct BasicSettingsView: View {
 
     private func binding<T>(_ keyPath: WritableKeyPath<FilterDesignSpec, T>) -> Binding<T> {
         Binding(
-            get: { player.designSpec[keyPath: keyPath] },
-            set: { newValue in player.updateDesignSpec { $0[keyPath: keyPath] = newValue } }
+            get: { player.filterSpecForEditing(sourceRate: referenceRate)[keyPath: keyPath] },
+            set: { newValue in player.updateFilterSpec(sourceRate: referenceRate) { $0[keyPath: keyPath] = newValue } }
         )
     }
 
@@ -273,6 +306,7 @@ struct BasicSettingsView: View {
                 id: "2x", title: "均衡 2× FIR",
                 desc: "Jacket 线性相位 Kaiser 多相 FIR，2× 升频（18 kHz 通带 / −150 dB 阻带）。",
                 apply: { p in
+                    p.perFamilyFilterEnabled = false
                     p.upsamplingEnabled = true
                     p.upsamplingFactor = 2
                     p.srcMode = .jacket
@@ -288,6 +322,7 @@ struct BasicSettingsView: View {
                 id: "ultra", title: "极致保真 2× FIR",
                 desc: "更宽通带与更深阻带：19 kHz 通带、−160 dB 阻带、0.001 dB 纹波（2×）。",
                 apply: { p in
+                    p.perFamilyFilterEnabled = false
                     p.upsamplingEnabled = true
                     p.upsamplingFactor = 2
                     p.srcMode = .jacket
@@ -312,6 +347,7 @@ struct BasicSettingsView: View {
                 id: "apple", title: "Apple Mastering 2×",
                 desc: "系统 AVAudioConverter Mastering 最大质量档，2× 升频。",
                 apply: { p in
+                    p.perFamilyFilterEnabled = false
                     p.upsamplingEnabled = true
                     p.upsamplingFactor = 2
                     p.srcMode = .mastering
@@ -424,10 +460,52 @@ struct BasicSettingsView: View {
                     }
                 }
 
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(player.outputIsBuiltInLike
+                         ? "当前输出：内置端点（如 External Headphones）· 保持家族倍率/固定 96k 逻辑"
+                         : "当前输出：外置设备（如 USB DAC）· 非空间默认设备最高率，开空间限 2×")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker("目标采样率策略", selection: $player.upsamplingRateMode) {
+                        Text("跟随源家族倍率（2× / 4× 或固定 96k）").tag(UpsamplingDevicePolicy.RateMode.familyFactor)
+                        Text("设备最高支持采样率（外置非空间默认）").tag(UpsamplingDevicePolicy.RateMode.deviceMaxRate)
+                        Text("同家族设备最高整数倍率（44.1→176.4k 等）").tag(UpsamplingDevicePolicy.RateMode.deviceFamilyMaxRate)
+                    }
+                    .pickerStyle(.menu)
+                    if player.upsamplingRateMode == .deviceMaxRate {
+                        LabeledSwitchRow(title: "开启 192 kHz 整曲内存保护上限（推荐默认）", isOn: $player.deviceMaxRateMemoryGuardEnabled)
+                        let mb192 = 300.0 * 192_000 * 2 * 4 / 1_048_576
+                        let mb384 = 300.0 * 384_000 * 2 * 4 / 1_048_576
+                        Text(String(format: "此设备报告最高支持 %.1f kHz；%@", player.maxDeviceSupportedRateEstimate / 1000, player.deviceMaxRateMemoryGuardEnabled ? "当前默认限制最高 192 kHz。" : "已关闭内存保护，允许升到设备绝对最高（最高钳制 384 kHz）。"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(String(format: "内存参考：5 分钟曲在 192 kHz 下整曲 Float32 立体声约 %.0f MiB（384 kHz 约 %.0f MiB），相比 44.1 kHz 原率增大约 4.3× / 8.7×。", mb192, mb384))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(String(format: "策略目标预览（若开启升频）：44.1 kHz 源 → %.1f kHz，48 kHz 源 → %.1f kHz", player.policyTargetRatePreview(sourceRate: 44_100) / 1000, player.policyTargetRatePreview(sourceRate: 48_000) / 1000))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Hog 独占未开启时 DAC 物理时钟保持当前值，引擎输出端会转换到设备实际时钟；开 Hog 并允许切钟时 DAC 才会锁到目标率。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
                 VStack(alignment: .leading, spacing: 6) {
                     LabeledSwitchRow(title: "此设备优先使用 96 kHz", isOn: $player.prefersFixed96)
-                        .disabled(player.selectedOutputDevice == nil)
-                    if player.prefersFixed96 {
+                        .disabled(player.selectedOutputDevice == nil || rateControlsOverridden)
+                    if let overrideCaption = rateOverrideCaption {
+                        Text(overrideCaption)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if player.prefersFixed96 {
                         Text(player.fixed96Available
                             ? "仅本地播放 · \(player.selectedOutputDevice?.name ?? "")。44.1 → 96 使用 320/147，48 → 96 使用 2×，96 直通。88.2、176.4、192 也转换到 96 kHz。"
                             : "设备未报告支持 96 kHz，已沿用同族策略。")
@@ -449,21 +527,45 @@ struct BasicSettingsView: View {
                                 }
                             }
                             .pickerStyle(.menu)
-                            Text(usesAppleSRC || spec.supportsFourTimes
-                                 ? "按源时钟族整数倍升频，设备不支持目标时尝试回落到同族较低采样率。"
-                                 : "当前滤波器结构仅支持 2×；更换回支持 4× 的算法后恢复所选倍率偏好。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            .disabled(rateControlsOverridden)
+                            if let overrideCaption = rateOverrideCaption {
+                                Text(overrideCaption)
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text(usesAppleSRC || spec.supportsFourTimes
+                                     ? "按源时钟族整数倍升频，设备不支持目标时尝试回落到同族较低采样率。"
+                                     : "当前滤波器结构仅支持 2×；更换回支持 4× 的算法后恢复所选倍率偏好。")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
 
+                LabeledSwitchRow(title: "按源时钟家族分别配置滤波（44.1k / 48k 独立）", isOn: $player.perFamilyFilterEnabled)
+                Text(player.perFamilyFilterEnabled
+                     ? "开启后按源采样率自动选用对应家族规格：44.1 kHz 家族（含 88.2k 等）与 48 kHz 家族（含 96k/192k 等）各自独立保存。切换下方「滤波配置与图表家族」即可分别编辑与预览。"
+                     : "已切回统一滤波配置：所有源采样率共用下方同一套通用滤波规格。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 if !usesAppleSRC {
-                    Picker("图表参考音源", selection: $referenceRate) {
+                    Picker("滤波配置与图表家族", selection: $referenceRate) {
                         Text("44.1 kHz").tag(44_100.0)
                         Text("48 kHz").tag(48_000.0)
                     }
                     .pickerStyle(.segmented)
+                    HStack(alignment: .center, spacing: 12) {
+                        Button("恢复 44.1k / 48k 实测最佳默认") { player.resetFamilyFilterDefaults() }
+                            .controlSize(.small)
+                    }
+                    Text("实测默认：44.1k 家族 Halfband 19 kHz / 120 dB（65 taps 短核，避开 44.1k 半带 140 dB 导致的 91 taps 膨胀）；48k 家族 Halfband 19 kHz / 140 dB（48k 下仍为 65 taps，尾音最低且 21.5 kHz 内 0 dB 平坦）。当 Halfband 遇到非 2× 目标（如外置升满 192 kHz、fixed96 或 4×）时，自动按「18 kHz 内完美 + 严格线性相位 + 低前振铃」原则回退到 Kaiser 18 kHz / 120 dB 多相（0–18k 实测偏差 0.0000 dB，前/后振铃 −48.9 dB @44.1k、−70.9 dB @48k）；若你手动选用 Kaiser 等非半带规格，则完全按你填的参数执行（非 2× 自动确保线性相位）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     if referenceSpec != spec {
                         Text("该转换比例不支持当前算法，图表和实际转换均使用线性相位 Kaiser。原偏好保留。")
                             .font(.caption)
@@ -514,7 +616,7 @@ struct BasicSettingsView: View {
                                         TextField("", value: Binding(
                                             get: { spec.passbandEdgeHz / 1000 },
                                             set: { value in
-                                                player.updateDesignSpec { $0.passbandEdgeHz = min(21, max(1, value)) * 1000 }
+                                                player.updateFilterSpec(sourceRate: referenceRate) { $0.passbandEdgeHz = min(21, max(1, value)) * 1000 }
                                             }
                                         ), format: .number.precision(.fractionLength(1)))
                                         .textFieldStyle(.roundedBorder)
@@ -526,7 +628,7 @@ struct BasicSettingsView: View {
                                     Slider(value: Binding(
                                         get: { spec.passbandEdgeHz / 1000 },
                                         set: { value in
-                                            player.updateDesignSpec { $0.passbandEdgeHz = min(21, max(1, value)) * 1000 }
+                                            player.updateFilterSpec(sourceRate: referenceRate) { $0.passbandEdgeHz = min(21, max(1, value)) * 1000 }
                                         }
                                     ), in: 1...21, step: 0.5)
                                     Text("滤波器保持平坦的最高频率（1–21 kHz）")
@@ -542,7 +644,7 @@ struct BasicSettingsView: View {
                                         TextField("", value: Binding(
                                             get: { spec.stopbandAttenuationDb },
                                             set: { value in
-                                                player.updateDesignSpec { $0.stopbandAttenuationDb = min(200, max(60, value)) }
+                                                player.updateFilterSpec(sourceRate: referenceRate) { $0.stopbandAttenuationDb = min(200, max(60, value)) }
                                             }
                                         ), format: .number.precision(.fractionLength(0)))
                                         .textFieldStyle(.roundedBorder)
@@ -554,7 +656,7 @@ struct BasicSettingsView: View {
                                     Slider(value: Binding(
                                         get: { spec.stopbandAttenuationDb },
                                         set: { value in
-                                            player.updateDesignSpec { $0.stopbandAttenuationDb = min(200, max(60, value)) }
+                                            player.updateFilterSpec(sourceRate: referenceRate) { $0.stopbandAttenuationDb = min(200, max(60, value)) }
                                         }
                                     ), in: 60...200, step: 1)
                                     Text("阻带允许的最大残留电平（60–200 dB，数值越大镜像抑制越深）")
@@ -673,9 +775,7 @@ struct BasicSettingsView: View {
                 derivedCell(windowName, windowValue, windowDetail)
                 derivedCell("内核群延迟 · 1 kHz", String(format: "%.2f ms", groupDelayMs),
                             spec.phaseResponse == .linear ? "线性相位" : "随频率变化")
-                derivedCell("过采样倍率",
-                            player.fixed96Active && referenceRate == 44_100 ? "320/147" : "\(Int(referenceOutput / referenceRate))×",
-                            player.fixed96Active && referenceRate == 44_100 ? "320 相 · 抽取 147" : "多相 \(Int(referenceOutput / referenceRate)) 相")
+                derivedCell("过采样倍率", rateRatioTitle, rateRatioDetail)
             }
         }
         .padding(12)

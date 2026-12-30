@@ -2,18 +2,18 @@
 
 本目录包含 6 个精选 `.json` 预设（2 外部化 `EXT` + 2 保真 `FID` + 2 中心结像稳定 `CTR`）。App 内「参数预设」页可一键应用、载入空间草稿或导出，DMG 根目录 `精选预设/` 内附相同文件。源码目录只放预设 JSON 与本说明。
 
-适用版本：`0.18.1 (95)`。四个预设均为便携 canonical JSON，采用 `adaptive`（自适应空间增强 / P/A）布局、`HRTF HQ` 双耳后端与纯线性电平输出，不含已删除的 Music Understanding 乐器引导、NMF/WPE 精修或旧多分辨率/E7/E4 键。应用预设时保留你的本机头动偏航校准；本机偏航方向校准字段（`yawOverride(for:)` 对应项）属于活着的校准功能，预设本身不带个人校准值。
+适用版本：`0.18.1 (96)`。六个预设均为便携 canonical JSON，采用 `adaptive`（自适应空间增强 / P/A）布局、`HRTF HQ` 双耳后端与纯线性电平输出，不含已删除的 Music Understanding 乐器引导、NMF/WPE 精修或旧多分辨率/E7/E4 键。应用预设时保留你的本机头动偏航校准；本机偏航方向校准字段（`yawOverride(for:)` 对应项）属于活着的校准功能，预设本身不带个人校准值。
 
-## 4 个预设最新配置总表
+## 6 个预设最新配置总表
 
 | 预设文件 | 方向 | 分解算法模型 | 环境路由与有效发送 | 前方配置 | 房间真实参数 | 升频与峰值/限幅策略 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `EXT-1.json`（EXT-1 · 稳健环绕外部化） | 外部化 | 稳健 Wiener（`primaryAmbientAlgorithm = enhanced`） | 四声道环境床 `.quad`（`next.ambient = 四声道环境床`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.4`、`next.sideSend = 1`（有效 Mid 0.40 / Side 1.00）；`ambientAngle = 115°` | 自适应前角 `sideAzimuthDeg = 32°`（±32°）；未开相干中置 | **轻 Apple Reverb**：`next.room = "Apple Reverb"`、`erPreset = smallRoom`、`sideReverbBlend = 0.12`、`lateLevelDb = -24`、`next.lateEnabled = true`；`erEnabled = true`、`adaptiveRoom = true`（JSON 另有 `earlyLevelDb = -20`、`centerReverbBlend = 0.12`） | Jacket 2× Halfband 线性相位升频（`upsampling = true`、`converter = jacket`、`factor = 2`，截止 19 kHz / 阻带 140 dB / 纹波 0.01 dB）；`peakProtection = false`、`normalization = false`、`outputLimiter = false` 纯线性 |
-| `EXT-2.json`（EXT-2 · P2 清透宽场） | 外部化 | Wiener P2（`primaryAmbientAlgorithm = covarianceModel`、`modelVersion = pa-param-wiener-v1`） | 四声道环境床 `.quad`；`adaptiveAmbientBlend = 1`；`next.midSend = 0.35`、`next.sideSend = 0.95`（有效 Mid 0.35 / Side 0.95）；`ambientAngle = 115°` | 自适应前角 `sideAzimuthDeg = 30°`（±30°）；未开相干中置 | **同 EXT-1 的轻 Apple Reverb**：`Apple Reverb` / `smallRoom` / `sideReverbBlend = 0.12` / `lateLevelDb = -24` / `next.lateEnabled = true`，`erEnabled = true`、`adaptiveRoom = true` | 同 EXT-1（Jacket 2× Halfband FIR；关闭整曲峰值余量、响度归一与后级限幅） |
-| `FID-1.json`（FID-1 · 经典 PCA 保真） | 保真 | 经典 PCA（`primaryAmbientAlgorithm = classic`） | 四向扩散 `.diffuse`（`next.ambient = 四向扩散`）+ 参数声源映射（`experiments.parametricScene = true`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.12`、`next.sideSend = 0.3`（极低发送） | 自适应前角 `sideAzimuthDeg = 30°`（±30°） | **干房关闭**：`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`、`centerReverbBlend = 0`（`next.room` 存储字段虽保留默认 `"Apple Reverb"`，但开关关闭不生效） | 原生采样率（`upsampling = false`，不升频）；`peakProtection = false`、`normalization = false`、`outputLimiter = false` 纯线性 |
-| `FID-2.json`（FID-2 · v1 置信保真） | 保真 | 协方差 v1（`primaryAmbientAlgorithm = covarianceModel`、`modelVersion = spatial-stack-v1`）+ 主声置信保护（`next.protectConfidence = true`） | 四向扩散 `.diffuse` + 参数声源映射（`experiments.parametricScene = true`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.12`、`next.sideSend = 0.3`（极低发送） | 自适应前角 `sideAzimuthDeg = 30°`（±30°） | **干房关闭**：`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`、`centerReverbBlend = 0` | 原生采样率（`upsampling = false`，不升频）；关闭整曲峰值余量、响度归一与后级限幅 |
-| `CTR-1.json`（CTR-1 · 人声钉心） | 中心结像稳定 | 协方差 v1（`modelVersion = spatial-stack-v1`）+ **纯 DSP 相干中置 L/C/R**（`next.lcrEnabled = true`、`lcrAmount = 0.22`） | 四声道环境床 `.quad`（`next.ambient = 四声道环境床`），保守环境发送 `midSend = 0.08`、`sideSend = 0.35`；`adaptiveAmbientBlend = 1` | 前方张角 `sideAzimuthDeg = 30°`、`speakerRadiusMeters = 1.8` | **干房关闭**（`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`） | 默认不升频（`upsampling = false`）；纯线性（`peakProtection/normalization/outputLimiter = false`） |
-| `CTR-2.json`（CTR-2 · 稳心宽场） | 中心结像稳定（偏宽场） | 协方差 v1 + **纯 DSP 相干中置 L/C/R**（`lcrEnabled = true`、`lcrAmount = 0.26`） | 四声道环境床 `.quad` + **高侧向发送补偿宽度**（`sideSend = 1.0`、`midSend = 0.15`） | 前方张角 `sideAzimuthDeg = 28°`、`speakerRadiusMeters = 1.5` | **轻 Apple 房间开启**（`Apple Reverb`、`smallRoom`、`sideReverbBlend = 0.12`、`lateLevelDb = -26`、`noTail` 缺省即晚混响开启、`adaptiveRoom = true`） | 默认不升频（`upsampling = false`）；纯线性（`peakProtection/normalization/outputLimiter = false`） |
+| `EXT-1.json`（EXT-1 · 稳健环绕外部化） | 外部化 | 稳健 Wiener（`primaryAmbientAlgorithm = enhanced`） | 四声道环境床 `.quad`（`next.ambient = 四声道环境床`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.4`、`next.sideSend = 1`（有效 Mid 0.40 / Side 1.00）；`ambientAngle = 115°` | 自适应前角 `sideAzimuthDeg = 32°`（±32°）；未开相干中置 | **轻 Apple Reverb**：`next.room = "Apple Reverb"`、`erPreset = smallRoom`、`sideReverbBlend = 0.12`、`lateLevelDb = -24`、`next.lateEnabled = true`；`erEnabled = true`、`adaptiveRoom = true`（JSON 另有 `earlyLevelDb = -20`、`centerReverbBlend = 0.12`） | 配套 Jacket 2× 升频（`upsampling = true`、`converter = jacket`、`factor = 2`），分源家族滤波：44.1k 族 Halfband 19 kHz / **120 dB**、48k 族 Halfband 19 kHz / **140 dB**（纹波均 0.01 dB、线性相位，`filter44k`/`filter48k` 字段写入 JSON，应用预设时自动开启分家族开关）；`peakProtection = false`、`normalization = false`、`outputLimiter = false` 纯线性 |
+| `EXT-2.json`（EXT-2 · P2 清透宽场） | 外部化 | Wiener P2（`primaryAmbientAlgorithm = covarianceModel`、`modelVersion = pa-param-wiener-v1`） | 四声道环境床 `.quad`；`adaptiveAmbientBlend = 1`；`next.midSend = 0.35`、`next.sideSend = 0.95`（有效 Mid 0.35 / Side 0.95）；`ambientAngle = 115°` | 自适应前角 `sideAzimuthDeg = 30°`（±30°）；未开相干中置 | **同 EXT-1 的轻 Apple Reverb**：`Apple Reverb` / `smallRoom` / `sideReverbBlend = 0.12` / `lateLevelDb = -24` / `next.lateEnabled = true`，`erEnabled = true`、`adaptiveRoom = true` | 同 EXT-1（Jacket 2× FIR + `filter44k` 19k/120dB、`filter48k` 19k/140dB；关闭整曲峰值余量、响度归一与后级限幅） |
+| `FID-1.json`（FID-1 · 经典 PCA 保真） | 保真 | 经典 PCA（`primaryAmbientAlgorithm = classic`） | 四向扩散 `.diffuse`（`next.ambient = 四向扩散`）+ 参数声源映射（`experiments.parametricScene = true`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.12`、`next.sideSend = 0.3`（极低发送） | 自适应前角 `sideAzimuthDeg = 30°`（±30°） | **干房关闭**：`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`、`centerReverbBlend = 0`（`next.room` 存储字段虽保留默认 `"Apple Reverb"`，但开关关闭不生效） | 配套 Jacket 2× 升频（`upsampling = true`、`factor = 2`、`converter = jacket`，分家族 `filter44k` 19k/120dB、`filter48k` 19k/140dB）；`peakProtection = false`、`normalization = false`、`outputLimiter = false` 纯线性 |
+| `FID-2.json`（FID-2 · v1 置信保真） | 保真 | 协方差 v1（`primaryAmbientAlgorithm = covarianceModel`、`modelVersion = spatial-stack-v1`）+ 主声置信保护（`next.protectConfidence = true`） | 四向扩散 `.diffuse` + 参数声源映射（`experiments.parametricScene = true`）；`adaptiveAmbientBlend = 1`；`next.midSend = 0.12`、`next.sideSend = 0.3`（极低发送） | 自适应前角 `sideAzimuthDeg = 30°`（±30°） | **干房关闭**：`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`、`centerReverbBlend = 0` | 配套 Jacket 2× 升频（同 EXT 的分家族 Halfband 规格，`upsampling = true`、`factor = 2`）；关闭整曲峰值余量、响度归一与后级限幅 |
+| `CTR-1.json`（CTR-1 · 人声钉心） | 中心结像稳定 | 协方差 v1（`modelVersion = spatial-stack-v1`）+ **纯 DSP 相干中置 L/C/R**（`next.lcrEnabled = true`、`lcrAmount = 0.22`） | 四声道环境床 `.quad`（`next.ambient = 四声道环境床`），保守环境发送 `midSend = 0.08`、`sideSend = 0.35`；`adaptiveAmbientBlend = 1` | 前方张角 `sideAzimuthDeg = 30°`、`speakerRadiusMeters = 1.8` | **干房关闭**（`erEnabled = false`、`next.adaptiveRoom = false`、`sideReverbBlend = 0`） | 配套 Jacket 2× 升频（分家族 Halfband 规格，`upsampling = true`、`factor = 2`）；纯线性（`peakProtection/normalization/outputLimiter = false`） |
+| `CTR-2.json`（CTR-2 · 稳心宽场） | 中心结像稳定（偏宽场） | 协方差 v1 + **纯 DSP 相干中置 L/C/R**（`lcrEnabled = true`、`lcrAmount = 0.26`） | 四声道环境床 `.quad` + **高侧向发送补偿宽度**（`sideSend = 1.0`、`midSend = 0.15`） | 前方张角 `sideAzimuthDeg = 28°`、`speakerRadiusMeters = 1.5` | **轻 Apple 房间开启**（`Apple Reverb`、`smallRoom`、`sideReverbBlend = 0.12`、`lateLevelDb = -26`、`noTail` 缺省即晚混响开启、`adaptiveRoom = true`） | 配套 Jacket 2× 升频（分家族 Halfband 规格，`upsampling = true`、`factor = 2`）；纯线性（`peakProtection/normalization/outputLimiter = false`） |
 
 头动与灵敏度默认策略：
 - 两款外部化预设 `EXT-1` / `EXT-2` **默认开启头动追踪**（`trackingEnabled = true`、`manualYawEnabled = false`），来源 `visionCamera`（摄像头 Vision 人脸），**灵敏度 `sensitivity = 2.0`**（`smoothing = 0.2`）——强调大幅度转头的空间牵引感，相应代价是固定点世界锁定误差较大。
@@ -21,7 +21,7 @@
 - 两款保真预设 `FID-1` / `FID-2` 保持 `trackingEnabled = false`（固定正前保干声结像）。
 - 首次开启摄像头追踪若系统请求权限请允许；也可在「双耳与头动 → 头动追踪」把来源切为耳机传感器或关闭追踪。
 
-其它共同默认项：4 个预设 `spatial.enabled = true`、`layout = .adaptive`、`primaryStatisticalShrinkage = 0.3`、`maxYawDeg = 60`、`smoothing = 0.2`。环境路由只使用当前保留的 `.quad` 与 `.diffuse`（不再使用已删除的 `.bed`、`.multiband`）；房间引擎只使用保留的 `Apple Reverb`（FID 虽存字符串但关房间）。
+其它共同默认项：6 个预设 `spatial.enabled = true`、`layout = .adaptive`、`primaryStatisticalShrinkage = 0.3`、`maxYawDeg = 60`、`smoothing = 0.2`。环境路由只使用当前保留的 `.quad` 与 `.diffuse`（不再使用已删除的 `.bed`、`.multiband`）；房间引擎只使用保留的 `Apple Reverb`（FID 虽存字符串但关房间）。
 
 ## 房间策略：为什么 EXT 开轻 Apple 房间、FID 保持干房
 
@@ -63,11 +63,55 @@ EXT-1 / EXT-2 开启的是轻量 **Apple Reverb**（`AVAudioEnvironmentNode.reve
 
 ## 电平、真峰值与 Core Audio 后级数字衰减
 
-四个预设统一采用**纯线性输出**（`peakProtection = false`、`normalization = false`、`spatial.outputLimiter = false`），原因和边界如下：
+六个预设统一采用**纯线性输出**（`peakProtection = false`、`normalization = false`、`spatial.outputLimiter = false`），原因和边界如下：
 
 - **依赖 Jacket 之后充足的 Core Audio 数字衰减**：预设假定 Jacket 输出的信号进入你的 Core Audio 后级（系统音量、DAC 数字增益或外部衰减链）时已有充足数字衰减余量，因此不在 Jacket 内部做整曲峰值余量扫描或后级限幅，避免额外增益级或压缩改变瞬态与相干性。
 - **真峰值仅作展示、不作安全门**：设置界面与诊断里显示的真峰值（dBTP）读数只是观测参考，本版本不把它当作触发自动保护或判定预设“安全”的门禁条件；预设表中的「安全率 100%」是历史评测中对应的样本阈值统计口径，不表示播放链路自动限幅保护开启。
 - **何时手动打开保护**：如果你把 Jacket 直接推到没有后级数字衰减的全音量 DAC/功放，或听到削波风险，请到「设置 → 输出与电平」手动打开「整曲峰值余量」（会扫描整曲并可能静态整体衰减）或「双耳后级限幅」（`outputLimiter` 开关就在该页「数字电平与响度管理」卡内）。`ceilingDB` 存储值为 `-1` dB，但 `peakProtection = false` 时不生效。
+
+
+## Build 96：6 预设统一配套 2× 升频与分家族 Halfband 实测依据
+
+### 为什么 6 个预设（含 FID 与 CTR）现在都配套 2×
+
+- 6 个预设的双耳后端全部是 `HRTF HQ`。干净 `AVAudioEnvironmentNode` HRTF HQ 点源实测（以 1 kHz 对齐）：2×（96k）渲染比原生 48k 在 **16 kHz 多保留 +0.64 dB、18 kHz +1.60 dB、19 kHz +2.29 dB、20 kHz +3.06~3.65 dB**（8 kHz 及以下差异 ≤0.02 dB）。因此涉及 HRTF HQ 的内置预设统一配套 Jacket 2× 升频（`upsampling = true`、`factor = 2`、`converter = "jacket"`），`applyListeningPreset` 同时会把本设备「优先固定 96 kHz」偏好暂时置为 `false`，避免固定 96k 劫持预设的 2× 家族目标率（关闭预设或手动改回偏好不受影响，偏好按设备记忆）。
+- **为什么分家族滤波**：44.1 kHz 家族用 Halfband 19kHz/120dB（65 taps / 0.726 ms，避免 44.1k 下 140 dB 触发的 91 taps / 1.02 ms 核膨胀，20 kHz 实测仅 −0.024 dB）；48 kHz 家族用 Halfband 19kHz/140dB（65 taps / 0.667 ms，18–21 kHz 全平坦、±0.5ms 外振铃能量比 −84.4 dB）。两张规格分别存入 JSON 的可选字段 `filter44k` 与 `filter48k`（`ListeningPreset` 标准 Codable 支持，缺省为 `nil` 时沿用统一 `filter`）。预设目标率为 2×，直接运行 Halfband；若用户在外置非空间改选非 2× 目标率，Halfband 会按统一回退规则使用 Kaiser 18kHz/120dB 线性相位规格。
+
+### 2× 对 6 个预设的实际影响（本机实测，非推测）
+
+内置合成夹具 `SpatialBinauralLab.evaluate`（HRTF HQ、`useAppleBinaural = true`，各自对应 `.externalization` / `.fidelity` / `.centerLock` 目标；与下文 12 首留出真人曲均值表口径不同，单独列出）：
+
+| 预设 | 48k 总分 → 96k(2×) 总分 | 频谱误差 dB（48k → 96k） | 梳状 dB（48k → 96k） | mean Si-SDR dB（48k → 96k） | 安全门 |
+| --- | --- | --- | --- | --- | --- |
+| EXT-1 | 64.62 → **65.41** | 1.164 → 1.170 | 0.943 → 0.940 | 10.21 → **10.52** | 全部通过 |
+| EXT-2 | 69.84 → **71.50** | 1.240 → 1.251 | 0.883 → 0.860 | 12.01 → **12.48** | 全部通过 |
+| FID-1（经典 PCA） | 64.94 → **68.23** | 0.976 → 1.054 | 1.576 → 1.512 | 9.26 → **10.61** | 全部通过 |
+| FID-2（协方差 v1） | 68.20 → **68.90** | 0.954 → 1.011 | 1.594 → 1.561 | 9.88 → **10.19** | 全部通过 |
+| CTR-1 | 76.03 → **77.00** | 0.775 → 0.813 | 1.253 → 1.213 | 10.71 → **11.01** | 全部通过 |
+| CTR-2 | 78.74 → **79.55** | 1.206 → 1.216 | 0.892 → 0.849 | 10.71 → **11.01** | 全部通过 |
+
+- **FID-1 固定窗影响如实说明**：经典 PCA（`PrimaryAmbientProcessor`）固定 `fftSize = 1024, hopSize = 256`，在 2×（96k）下物理窗长从 21.33 ms 缩到 **10.67 ms**、hop 从 5.33 ms 缩到 2.67 ms，窗函数频响与频率分辨率会改变。实测合成夹具下总分上升主要来自分离度/SI-SDR（mean Si-SDR 9.26 → 10.61 dB、梳状 1.576 → 1.512 dB），而纯音色分 `timbre` 从 **84.66 微降到 84.17**、频谱误差从 0.976 微升到 1.054 dB。其余 v1 / P2 / 稳健 Wiener 模型窗长按物理时长缩放，受采样率翻倍影响更小。
+- **中心结像 1× / 2× 对照**（`CenterLockProbe.measure`，60 Hz 模拟追踪链，中心偏移 ° / 动态转头漂移 RMS °）：
+
+| 预设 | 44.1k | 88.2k（2×） | 48k | 96k（2×） |
+| --- | --- | --- | --- | --- |
+| CTR-1 | 0.04° / 3.62° | **0.22° / 3.30°** | 0.19° / 4.70° | **0.37° / 3.67°** |
+| CTR-2 | 0.11° / 3.88° | **0.18° / 3.25°** | 0.13° / 4.59° | **0.31° / 3.40°** |
+| FID-1 | 0.20° / 21.83°（关追踪） | 0.35° / 22.06° | 0.32° / 21.80° | 0.48° / 22.02° |
+
+在 2× 下 CTR 静态中心偏移仍 ≤0.37°、动态转头漂移反而略优于原生率，L/C/R 独立中置在 2× 链路下稳定有效。
+
+### 外置设备升频策略与 Kaiser 非半带高频边界（Build 96 实测）
+
+- **内置端点（如 External Headphones）**：默认 `.familyFactor`，保留原有「源家族 2×/4× 或固定 96k」行为；非空间也可手动下拉切换其它策略。
+- **外置设备（如 USB DAC）非空间默认**：默认 `.deviceMaxRate`（升到设备报告的最高输入采样率，尊重非空间场景的用户自主性，模式按设备 UID 记忆）。默认开启 `deviceMaxRateMemoryGuardEnabled`（192 kHz 整曲内存保护上限），用户可在同页一键关闭以解锁到设备绝对最高（硬钳 384 kHz，对齐导出上限）；也可下拉自由改选 `deviceFamilyMaxRate`（同家族最高 4×/2×/1× 整数倍）或 `familyFactor`（2×/4× / 固定 96k）。内存参考：5 分钟整曲 Float32 立体声在 192 kHz 下约 **439.5 MiB**、384 kHz 下约 **879 MiB**（非空间纯立体声开升频走整曲预渲染内存分配）。
+- **外置设备开空间音频**：无论 `RateMode` 选哪项（含 `fixed96Active` 或 4× 偏好），目标率一律限制为**最高 2× 家族目标**（44.1k → 88.2k、48k → 96k；源本身已高于 2× 目标时按原生率直通不升，目标不被 DAC 支持时回落同族 ≤2× 的已支持率）。固定 96k 与倍率控件此时禁用并显示橙色原因；关掉空间音频后自动恢复用户原偏好。
+- **线性相位、低前振铃与 18 kHz 原则（Halfband 非 2× 回退）**：统一由纯函数 `UpsamplingDevicePolicy.jacketKernelSpec` 决定，播放（`AudioPlayer.loadCurrent`）、离线 WAV 导出（`spatialExportSettings`）与「升频与滤波」页频响/抽头预览三处共用同一份核规格：
+  - 目标为精确 2× 时保持 Halfband（44.1k 族 19k/120dB、48k 族 19k/140dB）；
+  - 当基础滤波是 Halfband 而目标非 2×（如外置升满 192k、fixed96 或 4×）时，Halfband 结构上不能直接用，自动回退到 **Kaiser 18 kHz / 120 dB / 0.01 dB 严格线性相位多相**；
+  - **用户自己选的非半带规格（Kaiser 等）参数完全保留不改**（非 2× 下 `compatibleWithConversion` 确保线性相位），不强行覆盖用户自填参数。
+- **为什么回退选 Kaiser 18k/120dB（本机真实重采样实测）**：严格线性相位；0–18 kHz 最大偏差实测 **0.0000 dB**（17.5k、18k 均 +0.000 dB，18 kHz 以内完美）；Jacket 原生口径（真实插值脉冲主瓣 ±0.5 ms 外等长窗）前/后振铃能量比为 **−48.9 / −48.8 dB**（44.1k 源，优于 19k/120 的 −41.6/−41.1 dB、19k/140 的 −40.1/−39.6 dB 与 18k/150 的 −45.4/−45.7 dB）和 **−70.9 dB**（48k 源，优于 19k/140 的 −54.4 dB），远好于 Apple Mastering 的 −28.1 dB；同时抽头更少、群延迟更低（44.1k→192k 为 93 taps / 1.04 ms vs 19k/120 的 123 taps / 1.38 ms；48k→192k 为 69 taps / 0.71 ms），阻带仍有约 126 dB 抑制。代价恰为允许的 18 kHz 以上边缘让位：44.1k 源 19k −0.25 dB、20k −5.7 dB；48k 源 19k 仅 −0.04 dB、20k −0.99 dB。
+- **Hog 锁钟事实**：未开 Hog 独占时 DAC 物理时钟保持当前值（例如 External Headphones 实测为 44.1 kHz），Jacket 内部目标率即便升到 192 kHz，引擎输出端仍会经 Core Audio 转回 DAC 当前时钟；只有开 Hog 且允许切钟（播放中）时 DAC 才真正锁到目标采样率。
 
 ## 使用提示
 

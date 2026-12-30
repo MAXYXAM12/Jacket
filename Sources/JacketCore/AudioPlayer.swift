@@ -183,6 +183,121 @@ public final class AudioPlayer: ObservableObject {
 
     public var fixed96Active: Bool { upsamplingEnabled && prefersFixed96 && fixed96Available }
 
+    public static var defaultFamilyFilterSpec44: FilterDesignSpec {
+        FilterDesignSpec(passbandEdgeHz: 19_000, stopbandAttenuationDb: 120, passbandRippleDb: 0.01,
+                         designMethod: .halfband, phaseResponse: .linear)
+    }
+    public static var defaultFamilyFilterSpec48: FilterDesignSpec {
+        FilterDesignSpec(passbandEdgeHz: 19_000, stopbandAttenuationDb: 140, passbandRippleDb: 0.01,
+                         designMethod: .halfband, phaseResponse: .linear)
+    }
+
+    private static func loadPersistedFilterSpec(key: String, fallback: FilterDesignSpec) -> FilterDesignSpec {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let spec = try? JSONDecoder().decode(FilterDesignSpec.self, from: data) else { return fallback }
+        return spec.normalized()
+    }
+
+    @Published public var perFamilyFilterEnabled: Bool = UserDefaults.standard.object(forKey: "dsp.perFamilyFilter") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(perFamilyFilterEnabled, forKey: "dsp.perFamilyFilter") }
+    }
+
+    @Published public var deviceMaxRateMemoryGuardEnabled: Bool = UserDefaults.standard.object(forKey: "dsp.deviceMaxRateMemGuard") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(deviceMaxRateMemoryGuardEnabled, forKey: "dsp.deviceMaxRateMemGuard") }
+    }
+
+    @Published public var designSpec44: FilterDesignSpec = AudioPlayer.loadPersistedFilterSpec(key: "dsp.designSpec44.v1", fallback: AudioPlayer.defaultFamilyFilterSpec44) {
+        didSet {
+            if let data = try? JSONEncoder().encode(designSpec44) {
+                UserDefaults.standard.set(data, forKey: "dsp.designSpec44.v1")
+            }
+        }
+    }
+
+    @Published public var designSpec48: FilterDesignSpec = AudioPlayer.loadPersistedFilterSpec(key: "dsp.designSpec48.v1", fallback: AudioPlayer.defaultFamilyFilterSpec48) {
+        didSet {
+            if let data = try? JSONEncoder().encode(designSpec48) {
+                UserDefaults.standard.set(data, forKey: "dsp.designSpec48.v1")
+            }
+        }
+    }
+
+    @Published private var upsamplingRateModeByDevice: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "dsp.upsamplingRateModeByDevice") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(upsamplingRateModeByDevice, forKey: "dsp.upsamplingRateModeByDevice") }
+    }
+
+    public var upsamplingRateMode: UpsamplingDevicePolicy.RateMode {
+        get {
+            if let raw = selectedOutputDevice.flatMap({ upsamplingRateModeByDevice[$0.uid] }),
+               let mode = UpsamplingDevicePolicy.RateMode(rawValue: raw) {
+                return mode
+            }
+            return outputIsBuiltInLike ? .familyFactor : .deviceMaxRate
+        }
+        set {
+            guard let uid = selectedOutputDevice?.uid else { return }
+            upsamplingRateModeByDevice[uid] = newValue.rawValue
+        }
+    }
+
+    public var maxDeviceSupportedRateEstimate: Double {
+        guard let deviceID = selectedOutputDevice?.id, deviceID != 0 else {
+            return outputDevice.sampleRate > 0 ? outputDevice.sampleRate : 96_000
+        }
+        return UpsamplingDevicePolicy.maxSupportedNominalRate(deviceID: AudioDeviceID(deviceID))
+    }
+
+    public var outputIsBuiltInLike: Bool {
+        guard let device = selectedOutputDevice else { return true }
+        return device.isBuiltInEndpoint || UpsamplingDevicePolicy.isBuiltInLikeDevice(name: device.name, uid: device.uid)
+    }
+
+    public var spatialRateCapAppliesToDevice: Bool {
+        spatialSettings.enabled && !outputIsBuiltInLike
+    }
+
+    public func filterSpecForEditing(sourceRate: Double) -> FilterDesignSpec {
+        familyBaseSpec(forSourceRate: sourceRate)
+    }
+
+    public func updateFilterSpec(sourceRate: Double, _ mutate: (inout FilterDesignSpec) -> Void) {
+        switch perFamilyFilterEnabled ? SampleRateFamilyPolicy.family(of: sourceRate) : .other {
+        case .family44:
+            var spec = designSpec44
+            mutate(&spec)
+            designSpec44 = spec.normalized()
+        case .family48:
+            var spec = designSpec48
+            mutate(&spec)
+            designSpec48 = spec.normalized()
+        case .other:
+            updateDesignSpec(mutate)
+        }
+    }
+
+    public func resetFamilyFilterDefaults() {
+        designSpec44 = Self.defaultFamilyFilterSpec44
+        designSpec48 = Self.defaultFamilyFilterSpec48
+    }
+
+    private func familyBaseSpec(forSourceRate sourceRate: Double) -> FilterDesignSpec {
+        guard perFamilyFilterEnabled else { return designSpec }
+        switch SampleRateFamilyPolicy.family(of: sourceRate) {
+        case .family44: return designSpec44
+        case .family48: return designSpec48
+        case .other: return designSpec
+        }
+    }
+
+    public func jacketFilterSpec(forSourceRate sourceRate: Double, targetRate: Double) -> FilterDesignSpec {
+        UpsamplingDevicePolicy.jacketKernelSpec(
+            base: familyBaseSpec(forSourceRate: sourceRate),
+            sourceRate: sourceRate,
+            targetRate: targetRate
+        )
+    }
+
     @Published public var upsamplingEnabled: Bool {
         didSet {
             UserDefaults.standard.set(upsamplingEnabled, forKey: "dsp.upsampling")
@@ -235,7 +350,7 @@ public final class AudioPlayer: ObservableObject {
     /// The kernel family is no longer a separate choice: it follows from the
     /// design method the user picked, so the two can never disagree.
     public var upsamplingFilter: UpsamplingFilter { designSpec.resolvedFilter }
-    public var effectiveUpsamplingFactor: Int { srcMode != .jacket ? (upsamplingFactor == 4 ? 4 : 2) : designSpec.effectiveUpsamplingFactor(upsamplingFactor) }
+    public var effectiveUpsamplingFactor: Int { srcMode != .jacket ? (upsamplingFactor == 4 ? 4 : 2) : familyBaseSpec(forSourceRate: currentTrack?.sampleRate ?? 48_000).effectiveUpsamplingFactor(upsamplingFactor) }
 
     @Published public var playbackMode: PlaybackMode {
         didSet {
@@ -1177,8 +1292,8 @@ public final class AudioPlayer: ObservableObject {
         let useApple = mode != .jacket && abs(targetRate - track.sampleRate) > 0.5
         // A failed Apple conversion must not activate a hidden comparison
         // interpolator or a two-phase preference when the device is at 4×.
-        let spec = useApple ? FilterDesignSpec.standard : designSpec.compatibleWithConversion(
-            inputRate: track.sampleRate, outputRate: targetRate)
+        let spec = useApple ? FilterDesignSpec.standard : jacketFilterSpec(
+            forSourceRate: track.sampleRate, targetRate: targetRate)
         let filter = spec.resolvedFilter
         var referenceSettings = spatialSettings
         if preview { referenceSettings.enabled = false }
@@ -1532,7 +1647,7 @@ public final class AudioPlayer: ObservableObject {
         let fallback = srcMode != .jacket && loaded?.filterInfo != nil
         return SpatialExportSettings(spatial:spatial, plannedRate:rate, audition:solo ? primaryAmbientAudition : .combined,
             upsample:upsamplingEnabled, fixed96:fixed96Active, factor:effectiveUpsamplingFactor,
-            converter:fallback ? .jacket : srcMode, design:fallback ? .standard : designSpec,
+            converter:fallback ? .jacket : srcMode, design:fallback ? .standard : jacketFilterSpec(forSourceRate: track?.sampleRate ?? sourceSampleRate, targetRate: rate ?? sourceSampleRate),
             protection:peakProtection && canUsePeakHeadroom, ceilingDb:ceilingDb,
             normalization:normalizationEnabled, targetLufs:normalizationTargetLufs,
             reference:custom, headphone:referenceHeadphone)
@@ -1540,36 +1655,43 @@ public final class AudioPlayer: ObservableObject {
 
     private func targetOutputSampleRate(for track: Track?) -> Double {
         guard let track, track.sampleRate > 0 else {
-            return supportedRate(AudioPipeline.targetSampleRate)
+            return policyTargetRate(sourceRate: AudioPipeline.targetSampleRate, spatialEnabled: spatialSettings.enabled)
         }
         guard upsamplingEnabled else { return track.sampleRate }
-        if fixed96Active, AudioPipeline.canUseFixed96(track.sampleRate) { return 96_000 }
-        // Integer-multiple, family-preserving: 44.1 → 88.2/176.4, 48 → 96/192.
-        return supportedRate(AudioPipeline.targetSampleRate(
-            forSourceRate: track.sampleRate,
-            factor: effectiveUpsamplingFactor
-        ))
+        return policyTargetRate(sourceRate: track.sampleRate, spatialEnabled: spatialSettings.enabled)
     }
 
-    /// High-resolution sources (192 kHz) exceed what most endpoints can lock
-    /// to. Resampling them with our own FIR into the nearest supported rate of
-    /// the same clock family is both higher quality and predictable: the engine
-    /// never has to insert its own converter behind the filter.
-    private func supportedRate(_ target: Double) -> Double {
-        guard let deviceID = selectedOutputDevice?.id, target > 0 else { return target }
-        if OutputDeviceManager.supports(nominalSampleRate: target, deviceID: deviceID) {
-            return target
+    public func policyTargetRatePreview(sourceRate: Double) -> Double {
+        policyTargetRate(sourceRate: sourceRate, spatialEnabled: spatialSettings.enabled)
+    }
+
+    private func policyTargetRate(sourceRate: Double, spatialEnabled: Bool) -> Double {
+        let baseSpec = familyBaseSpec(forSourceRate: sourceRate)
+        let jacketFactor: Int
+        if srcMode != .jacket {
+            jacketFactor = upsamplingFactor == 4 ? 4 : 2
+        } else {
+            jacketFactor = baseSpec.effectiveUpsamplingFactor(upsamplingFactor)
         }
-        let is44Family = [44_100, 88_200, 176_400].contains { abs(target - $0) < 1 }
-        let candidates: [Double] = is44Family
-            ? [176_400, 88_200, 44_100]
-            : [192_000, 96_000, 48_000]
-        if let supported = candidates.first(where: {
-            $0 <= target + 0.5 && OutputDeviceManager.supports(nominalSampleRate: $0, deviceID: deviceID)
-        }) {
-            return supported
-        }
-        return target
+        let deviceID = selectedOutputDevice?.id
+        let ceiling = deviceMaxRateMemoryGuardEnabled
+            ? UpsamplingDevicePolicy.memoryGuardCeiling
+            : UpsamplingDevicePolicy.absoluteRateCeiling
+        return UpsamplingDevicePolicy.targetRate(
+            sourceRate: sourceRate,
+            spatialEnabled: spatialEnabled,
+            deviceIsBuiltInLike: outputIsBuiltInLike,
+            mode: upsamplingRateMode,
+            preferredFactor: upsamplingFactor,
+            effectiveJacketFactor: jacketFactor,
+            fixed96Active: fixed96Active,
+            maxDeviceRate: maxDeviceSupportedRateEstimate,
+            ceiling: ceiling,
+            isSupported: { rate in
+                guard let deviceID, deviceID != 0 else { return false }
+                return OutputDeviceManager.supports(nominalSampleRate: rate, deviceID: deviceID)
+            }
+        )
     }
 
     /// Rates an idle verification may legitimately find: the two 2x family
@@ -2141,7 +2263,9 @@ public final class AudioPlayer: ObservableObject {
         ListeningPreset(name:name,spatial:spatialSettings.withoutYawCalibration(),upsampling:upsamplingEnabled,
                         factor:upsamplingFactor,converter:srcMode,filter:designSpec,
                         normalization:normalizationEnabled,targetLUFS:normalizationTargetLufs,
-                        peakProtection:peakProtection,ceilingDB:ceilingDb)
+                        peakProtection:peakProtection,ceilingDB:ceilingDb,
+                        filter44k:perFamilyFilterEnabled ? designSpec44 : nil,
+                        filter48k:perFamilyFilterEnabled ? designSpec48 : nil)
     }
 
     public func applyListeningPreset(_ preset: ListeningPreset) throws {
@@ -2154,12 +2278,19 @@ public final class AudioPlayer: ObservableObject {
         let previous=listeningPreset(name:value.name)
         let reload=previous.upsampling != value.upsampling || previous.factor != value.factor ||
             previous.converter != value.converter || previous.filter != value.filter ||
+            previous.filter44k != value.filter44k || previous.filter48k != value.filter48k ||
             previous.normalization != value.normalization || previous.targetLUFS != value.targetLUFS ||
             previous.peakProtection != value.peakProtection || previous.ceilingDB != value.ceilingDB
         upsamplingEnabled=value.upsampling
         upsamplingFactor=value.factor
         srcMode=value.converter
         designSpec=value.filter
+        perFamilyFilterEnabled = value.filter44k != nil || value.filter48k != nil
+        if let f44 = value.filter44k { designSpec44 = f44.normalized() }
+        if let f48 = value.filter48k { designSpec48 = f48.normalized() }
+        if value.upsampling && (value.factor == 2 || value.factor == 4) {
+            prefersFixed96 = false
+        }
         normalizationEnabled=value.normalization
         normalizationTargetLufs=value.targetLUFS
         peakProtection=value.peakProtection

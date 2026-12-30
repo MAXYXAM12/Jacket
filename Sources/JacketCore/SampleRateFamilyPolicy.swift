@@ -17,4 +17,19 @@ public enum SampleRateFamilyPolicy {
             abs(sourceRate - $0) < 0.5
         }
     }
+
+    public enum ClockFamily: String, Codable, Sendable {
+        case family44
+        case family48
+        case other
+    }
+
+    public static func family(of sourceRate: Double) -> ClockFamily {
+        guard sourceRate.isFinite, sourceRate > 0 else { return .other }
+        let family44Rates = [22_050.0, 44_100, 88_200, 176_400, 352_800]
+        if family44Rates.contains(where: { abs(sourceRate - $0) <= 1 }) { return .family44 }
+        let family48Rates = [24_000.0, 48_000, 96_000, 192_000, 384_000]
+        if family48Rates.contains(where: { abs(sourceRate - $0) <= 1 }) { return .family48 }
+        return .other
+    }
 }

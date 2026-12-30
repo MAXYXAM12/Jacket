@@ -12,13 +12,16 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
     public var factor: Int
     public var converter: SRCMode
     public var filter: FilterDesignSpec
+    public var filter44k: FilterDesignSpec?
+    public var filter48k: FilterDesignSpec?
     public var normalization: Bool
     public var targetLUFS: Double
     public var peakProtection: Bool
     public var ceilingDB: Double
 
     public init(name:String, spatial:SpatialSettings, upsampling:Bool, factor:Int, converter:SRCMode,
-                filter:FilterDesignSpec, normalization:Bool, targetLUFS:Double, peakProtection:Bool, ceilingDB:Double) {
+                filter:FilterDesignSpec, normalization:Bool, targetLUFS:Double, peakProtection:Bool, ceilingDB:Double,
+                filter44k: FilterDesignSpec? = nil, filter48k: FilterDesignSpec? = nil) {
         self.format="app.jacket.listening-preset"
         self.version=1
         self.name=name
@@ -31,6 +34,8 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
         self.targetLUFS=targetLUFS
         self.peakProtection=peakProtection
         self.ceilingDB=ceilingDB
+        self.filter44k = filter44k
+        self.filter48k = filter48k
     }
     public static let fileLimit=128*1024
 
@@ -56,6 +61,8 @@ public struct ListeningPreset: Codable, Equatable, Identifiable, Sendable {
         p.spatial.normalize()
         p.spatial.canonicalizePortablePreferences()
         p.filter.normalize()
+        if var f44 = p.filter44k { f44.normalize(); p.filter44k = f44 }
+        if var f48 = p.filter48k { f48.normalize(); p.filter48k = f48 }
         return p
     }
     public func exported() throws -> Data {

@@ -1,6 +1,6 @@
 # Jacket DSP 逻辑层级与设置中心说明
 
-适用版本：Jacket 0.18.1（Build 95，`kimi` 分支，未发布 GitHub Release 的本地验证版；Build 93 首次建立 80 键与纯 HRTF HQ 目录，Build 94 重新加入 PHASE 实验后端与 `next.backend` 变为 81 键，Build 95 将两款外部化预设默认头动追踪开启并设灵敏度 2.0、内置预设扩为 6 个（新增 `CTR-1`/`CTR-2` 中心结像稳定预设）并加入「中心结像稳定」评测目标）。本文说明当前真实的 DSP 层级、参数目录、`SpatialPrepConfig` 语义与设置页信息架构。0.18.1 起 UI 彻底不再显示 L 编号；内部诊断 `inspect` 仍按 11 级建模用于探针与测试报告。
+适用版本：Jacket 0.18.1（Build 96，`kimi` 分支，未发布 GitHub Release 的本地验证版；Build 96 新增按源时钟家族独立滤波 `filter44k`/`filter48k`、6 个内置预设统一配套 Jacket 2×、按内置/外置设备与空间开关区分的采样率策略 `UpsamplingDevicePolicy`；Build 93 首次建立 80 键与纯 HRTF HQ 目录，Build 94 重新加入 PHASE 实验后端与 `next.backend` 变为 81 键，Build 95 将两款外部化预设默认头动追踪开启并设灵敏度 2.0、内置预设扩为 6 个（新增 `CTR-1`/`CTR-2` 中心结像稳定预设）并加入「中心结像稳定」评测目标）。本文说明当前真实的 DSP 层级、参数目录、`SpatialPrepConfig` 语义与设置页信息架构。0.18.1 起 UI 彻底不再显示 L 编号；内部诊断 `inspect` 仍按 11 级建模用于探针与测试报告。
 
 ## 1. 当前处理链的关键规则
 
@@ -107,6 +107,25 @@ P/A 分解与保护（仅 adaptive 且 blend > 0：协方差 v1 / Wiener P2 / AP
 - **唯一集中的干声 Double→Float32 落地**：`renderPass` 的 `emit` 先在 Double 域施加静态增益（`vDSP_vsmulD`），再 `vDSP_vdpsp` 写入 Float32 `AVAudioPCMBuffer`（`AudioPipeline.swift:519-567`）。
 - **内部本身是 Float32 的环节**：5 个离线 P/A 的 OLA 重叠相加每帧先 `Float(...)` 再 `+=` 到 Float32 `primaryLeft/Right`（hop = n/4，稳态每样本 4 次浮点累加），环境残差 `ambient = left - primaryLeft` 也是 Float32 减法（例外：外部实时输入 `OnlinePrimaryAmbient` 的 OLA 累加器为 `[Double]`）；`WindowedPreparation` 跨窗合并、`ResidualRouting.route` 全部增益与加减、`SpatialScene.Mapper` 普通 `.diffuse` 的 `Diffuser` 递推与 `.quad` 缩放均在 Float32 中完成。M/S 零相位低通虽用 Double 状态，但正/反两遍各自写回 `Float(y)`，`.msThree` 每样本最多经过 6 次 Float32 写回。`ResidualRouting.allocate` 先 `cf = Float(d)` 写中置、再用 `Double(cf)` 减左右，保证折叠一致。晚场、Crossfeed 输出缓冲前各落一次 `Float(...)`。
 - **舍入底噪量级**：Float32 单次最大半 ulp 约 `−144.5 dB`（相对满幅 binade），均匀量化噪声 RMS 约 **−149 ~ −155 dBFS**；对典型节目 RMS `−20 ~ −14 dBFS`，单次舍入 SNR 约 130–140 dB，即便 8–16 次非相关舍入功率叠加，SNR 仍在 **120 dB 以上**，远低于可闻门限。因此**无需为了音质把 AVAudio 总线或 OLA 改成全 Double**。
+
+### 分源家族滤波与外置设备采样率策略（Build 96）
+
+- **策略纯逻辑**：`Sources/JacketCore/UpsamplingDevicePolicy.swift`（只读 CoreAudio 查询，不修改硬件状态）+ `SampleRateFamilyPolicy.ClockFamily`（`.family44` / `.family48` / `.other`）。`RateMode` 三档：`familyFactor`（跟随源家族 2×/4× 或固定 96k 偏好）、`deviceMaxRate`（设备报告最高输入采样率，受 192k/384k 上限约束）、`deviceFamilyMaxRate`（同家族最高 4×/2×/1× 整数倍）。
+- **内置端点 vs 外置设备**：`outputIsBuiltInLike = device.isBuiltInEndpoint || isBuiltInLikeDevice(name:uid:)`（External Headphones 耳机口属内置端点）。内置端点默认 `.familyFactor`，完整保留用户原有偏好；外置设备（如 USB DAC）按 `upsamplingRateMode` 记忆（按设备 UID 存储于 `dsp.upsamplingRateModeByDevice`）。
+- **外置开空间强制最高 2×**：`spatialEnabled && !deviceIsBuiltInLike` 时无论 `RateMode` 是 `.deviceMaxRate` 还是 `.familyFactor`（含 `fixed96Active`、4× 偏好），目标率一律限制为最高 2× 家族目标（44.1k → 88.2k、48k → 96k；已高于 2× 目标的原生高解析源直通不升，目标不支持时回落同族 ≤2× 支持率）。关闭空间后自动恢复用户原倍率偏好。
+- **内存护栏**：非空间纯立体声开升频走整曲 `AudioPipeline.prepare` Float32 缓冲，5 分钟曲在 192 kHz 下约 **439.5 MiB**、384 kHz 下约 **879 MiB**。`deviceMaxRateMemoryGuardEnabled`（默认 true，`dsp.deviceMaxRateMemGuard`）开启时 `ceiling = 192_000`，关闭时 `ceiling = 384_000`（对齐 `SpatialWAVExport` 384 kHz 上限）。
+- **分家族滤波**：`perFamilyFilterEnabled`（默认 true，`dsp.perFamilyFilter`）开启时，`jacketFilterSpec(forSourceRate:targetRate:)` 按源采样率选 `designSpec44`（默认 Halfband 19k/120dB）或 `designSpec48`（默认 Halfband 19k/140dB），再经 `compatibleWithConversion(inputRate:outputRate:)`；`.other` 或关闭分家族时用统一 `designSpec`。参数目录 `SpatialDspHierarchy.parameterCatalog` 保持 **81 键** 不变（这些开关位于「升频与滤波」页，不进空间目录）。
+- **Hog 时钟事实**：`OutputDeviceManager.configure` 在 `hogEnabled == false` 时直接返回、不改 DAC 物理时钟（例如默认输出 External Headphones 实测时钟为 44100 Hz）；此时即使 Jacket 内部目标率为 88.2k/96k/192k，AUHAL 输出端仍由引擎/Core Audio 转回设备当前时钟。只有开 Hog 且允许切钟（播放曲目中）时才调 `setNominalSampleRate` 锁到目标时钟。
+
+- **内置端点（如 External Headphones）**：默认 `.familyFactor`，保留原有「源家族 2×/4× 或固定 96k」行为；非空间也可手动下拉切换其它策略。
+- **外置设备（如 USB DAC）非空间默认**：默认 `.deviceMaxRate`（升到设备报告的最高输入采样率，尊重非空间场景的用户自主性，模式按设备 UID 记忆）。默认开启 `deviceMaxRateMemoryGuardEnabled`（192 kHz 整曲内存保护上限），用户可在同页一键关闭以解锁到设备绝对最高（硬钳 384 kHz，对齐导出上限）；也可下拉自由改选 `deviceFamilyMaxRate`（同家族最高 4×/2×/1× 整数倍）或 `familyFactor`（2×/4× / 固定 96k）。内存参考：5 分钟整曲 Float32 立体声在 192 kHz 下约 **439.5 MiB**、384 kHz 下约 **879 MiB**（非空间纯立体声开升频走整曲预渲染内存分配）。
+- **外置设备开空间音频**：无论 `RateMode` 选哪项（含 `fixed96Active` 或 4× 偏好），目标率一律限制为**最高 2× 家族目标**（44.1k → 88.2k、48k → 96k；源本身已高于 2× 目标时按原生率直通不升，目标不被 DAC 支持时回落同族 ≤2× 的已支持率）。固定 96k 与倍率控件此时禁用并显示橙色原因；关掉空间音频后自动恢复用户原偏好。
+- **线性相位、低前振铃与 18 kHz 原则（Halfband 非 2× 回退）**：统一由纯函数 `UpsamplingDevicePolicy.jacketKernelSpec` 决定，播放（`AudioPlayer.loadCurrent`）、离线 WAV 导出（`spatialExportSettings`）与「升频与滤波」页频响/抽头预览三处共用同一份核规格：
+  - 目标为精确 2× 时保持 Halfband（44.1k 族 19k/120dB、48k 族 19k/140dB）；
+  - 当基础滤波是 Halfband 而目标非 2×（如外置升满 192k、fixed96 或 4×）时，Halfband 结构上不能直接用，自动回退到 **Kaiser 18 kHz / 120 dB / 0.01 dB 严格线性相位多相**；
+  - **用户自己选的非半带规格（Kaiser 等）参数完全保留不改**（非 2× 下 `compatibleWithConversion` 确保线性相位），不强行覆盖用户自填参数。
+- **为什么回退选 Kaiser 18k/120dB（本机真实重采样实测）**：严格线性相位；0–18 kHz 最大偏差实测 **0.0000 dB**（17.5k、18k 均 +0.000 dB，18 kHz 以内完美）；Jacket 原生口径（真实插值脉冲主瓣 ±0.5 ms 外等长窗）前/后振铃能量比为 **−48.9 / −48.8 dB**（44.1k 源，优于 19k/120 的 −41.6/−41.1 dB、19k/140 的 −40.1/−39.6 dB 与 18k/150 的 −45.4/−45.7 dB）和 **−70.9 dB**（48k 源，优于 19k/140 的 −54.4 dB），远好于 Apple Mastering 的 −28.1 dB；同时抽头更少、群延迟更低（44.1k→192k 为 93 taps / 1.04 ms vs 19k/120 的 123 taps / 1.38 ms；48k→192k 为 69 taps / 0.71 ms），阻带仍有约 126 dB 抑制。代价恰为允许的 18 kHz 以上边缘让位：44.1k 源 19k −0.25 dB、20k −5.7 dB；48k 源 19k 仅 −0.04 dB、20k −0.99 dB。
+- **Hog 锁钟事实**：未开 Hog 独占时 DAC 物理时钟保持当前值（例如 External Headphones 实测为 44.1 kHz），Jacket 内部目标率即便升到 192 kHz，引擎输出端仍会经 Core Audio 转回 DAC 当前时钟；只有开 Hog 且允许切钟（播放中）时 DAC 才真正锁到目标采样率。
 
 ### 升频位置（Build 94 实测结论摘要）
 

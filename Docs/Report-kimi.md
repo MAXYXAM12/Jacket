@@ -1,7 +1,93 @@
 # Build 94 增补报告：PHASE 修正版回归、升频位置与 Float64/Float32 精度调查
 
-> **版本与口径**：当前最新交付为 `0.18.1 (95)`（Build 94 已完成 PHASE 回归与升频/精度调查；Build 95 按用户要求把 `EXT-1` / `EXT-2` 默认头动追踪开启并设灵敏度为 `2.0`，见下方 Build 95 增补） · 分支 `kimi` · 本机实测与构建日期 2026-12-30。
+> **版本与口径**：当前最新交付为 `0.18.1 (96)`（Build 96 新增分源家族滤波、6 预设统一配套 2× 与设备感知升频策略，见下方 Build 96 增补；Build 94/95 章节保留当时里程碑记录） · 分支 `kimi` · 本机实测与构建日期 2026-12-30。
 > **重要历史口径提示**：本文件下方紧跟的第 1–N 节及后续章节为 **Build 91（0.17.1）、Build 92（0.18.0）与 Build 93（0.18.1）** 各历史节点的里程碑记录原文。其中关于「PHASE 彻底删除、不再加回」「参数目录 80 键」「参数目录 103 键 / 6 预设」等描述仅对应当时的构建状态；**当前交付版本的一切结论以本 Build 94 增补章节为准**。下文引用的本机实测原始数据均来自本机独立实验记录与本机 CoreAudio 实测日志，曲目仅以留出集 ID 或曲风层描述标识。commit SHA 与最终 DMG SHA256 记录在随交付提供的本地工作报告与 `.dmg.sha256` 文件中；本报告统一以 git `kimi` 分支最新提交和随附 `.dmg.sha256` 为准。
+
+## Build 96 增补报告：分源家族滤波、6 预设统一配套 2×、设备感知采样率策略与非整数倍升频调查
+
+> 当前交付版本 `0.18.1 (96)`，分支 `kimi`；不发 GitHub Release、不推 `main`、不打 tag。下方 Build 95 / Build 94 章节保留历史原文，其中 CTR / FID「关闭升频 `upsampling = false`」仅为 Build 95 当时状态，**Build 96 起 6 个内置预设已全部改为 `upsampling = true, factor = 2, converter = jacket`**。
+
+### 1. 6 个内置预设统一配套 2× + 双家族滤波字段
+
+- `ListeningPreset` 新增可选字段 `filter44k: FilterDesignSpec?` 与 `filter48k: FilterDesignSpec?`（默认 `nil`，`validated()` 里 `normalize()`，Codable 自动省略 `nil` 键；旧 JSON 缺键解码为 `nil`，兼容用户自行导出后删键的场景）。
+- 6 个内置 JSON（EXT-1/2、FID-1/2、CTR-1/2）统一为 `upsampling = true`、`factor = 2`、`converter = "jacket"`，`filter44k` = Halfband 19 kHz / 120 dB / 0.01 dB 线性相位，`filter48k` = Halfband 19 kHz / 140 dB / 0.01 dB 线性相位（顶层 `filter` 同步存 19k/140 作为分家族关闭或 `.other` 时的回退）。均经 `JacketChecks --canonicalize-presets` 规范化并保留原预设 `id`。
+- 依据：HRTF HQ 点源实测 2×（96k）相对原生 48k 在 16/18/19/20 kHz 分别多保留 **+0.64 / +1.60 / +2.29 / +3.06~3.65 dB**（8 kHz 及以下差 ≤0.02 dB）。
+- `applyListeningPreset` 写入 `filter44k`/`filter48k` 时自动开启 `perFamilyFilterEnabled`（无家族字段的旧预设自动关闭分家族开关，完整往返 `perFamilyFilterEnabled` 状态），并在 `value.upsampling && factor ∈ {2,4}` 时把本设备 `prefersFixed96` 置为 `false`，防止固定 96k 覆盖预设 2×。`reload` 判定加入 `filter44k`/`filter48k` 差异。
+
+### 2. 分源家族 Halfband 规格与实测依据（真实重采样后 DFT / 稳态正弦）
+
+- `FilterDesign.measure` / `FilterKernel.magnitudeDb` 在频率超过输入奈奎斯特时存在折叠混叠，本次全部改用 `AudioPipeline.prepare` / `renderFloat64` 真实重采样输出做 DFT 或中段 0.2 s 稳态正弦 RMS 测增益。
+- 44.1 kHz 家族 Halfband 19k/120dB：**65 taps / 0.726 ms**，实测 19k +0.000、20k **−0.024 dB**、20.5k −0.189 dB；若 A 提到 140dB，44.1k 下 `solveHalfband` 阶数估算涨到 **91 taps / 1.020 ms**（20k −0.001 dB、尾音更低但群延迟与预振铃时间窗增加约 40%）。
+- 48 kHz 家族 Halfband 19k/140dB：**65 taps / 0.667 ms**，19k 0.000、20k 0.000、21k **−0.001 dB**，±0.5 ms 外等长窗振铃能量比最低 **−84.4 dB**（对比 A120 −77.3 dB、A110 −73.7 dB）。
+- 半带系数只由 `taps` 与 `beta`（由 A 决定）决定，截止固定在 `fs_in/2`（`passEdgeHz` 只影响初始 `taps` 估算），因此同样 taps 下 HB 18k 与 HB 19k 系数完全一致。
+
+### 3. 6 预设开 2× 后的全链路指标实测（尤其 FID-1 固定 1024 窗）
+
+- **HRTF HQ 离线双耳合成夹具**（`SpatialBinauralLab.evaluate`，`useAppleBinaural = true`，各用对应目标权重）：
+
+| 预设 | 目标 | 48k 总分 → 96k 总分 | 频谱误差 dB | 梳状 dB | mean Si-SDR dB | 中心偏移 | 动态漂移 RMS | 安全门 / 非有限样本 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| EXT-1 | externalization | 64.62 → **65.41** | 1.164 → 1.170 | 0.943 → 0.940 | 10.21 → 10.52 | 0.58° → 0.69° | 20.83° → 20.44° | 全过 / 0 |
+| EXT-2 | externalization | 69.84 → **71.50** | 1.240 → 1.251 | 0.883 → 0.860 | 12.01 → 12.48 | 0.58° → 0.68° | 21.56° → 21.24° | 全过 / 0 |
+| FID-1 | fidelity | 64.94 → **68.23** | 0.976 → 1.054 | 1.576 → 1.512 | 9.26 → **10.61** | 0.32° → 0.48° | 21.80° → 22.02° | 全过 / 0 |
+| FID-2 | fidelity | 68.20 → **68.90** | 0.954 → 1.011 | 1.594 → 1.561 | 9.88 → 10.19 | 0.32° → 0.46° | 21.81° → 22.02° | 全过 / 0 |
+| CTR-1 | centerLock | 76.03 → **77.00** | 0.775 → 0.813 | 1.253 → 1.213 | 10.71 → 11.01 | 0.19° → 0.37° | 4.70° → **3.67°** | 全过 / 0 |
+| CTR-2 | centerLock | 78.74 → **79.55** | 1.206 → 1.216 | 0.892 → 0.849 | 10.71 → 11.01 | 0.13° → 0.31° | 4.59° → **3.40°** | 全过 / 0 |
+
+- **FID-1 经典 PCA 窗长减半的利弊如实拆解**：`PrimaryAmbientProcessor` 固定 `fftSize = 1024, hopSize = 256`，96k 下物理窗长从 21.33 ms 缩为 **10.67 ms**、hop 从 5.33 ms 缩为 **2.67 ms**（频率 bin 间隔 46.875 → 93.75 Hz 变粗、时间分辨率翻倍）。实测结果是分离维度受益（mean Si-SDR +1.35 dB、梳状 −0.064 dB，使总分 64.94 → 68.23），代价是音色纯度轻微让步（`timbre` 84.66 → 84.17，频谱误差 0.976 → 1.054 dB）。属于可接受的小幅频域-时域折中，不存在安全门失败或失真。其余模型（v1/P2/稳健 Wiener）物理窗长基本不变。
+- **L/C/R 中心锁在 2× 下表现**：`CenterLockProbe` 的参考点源 ILD 自检在 44.1k / 48k / 88.2k / 96k 最大误差均 2.72–3.40°（RMS 1.28–1.50°），测角基准跨采样率稳定。CTR-1/CTR-2 在 88.2k 下偏移 0.22°/0.18°、动态漂移 3.30°/3.25°；在 96k 下偏移 0.37°/0.31°、动态漂移 3.67°/3.40°（均优于或接近原生 48k，远好于不追踪的 ~22°）。
+
+### 4. 非整数倍升频必要性调查（本机实测关键发现）
+
+- **非整数比本身可正确执行**：`AudioPipeline.prepare`（`PolyphaseResampler` + `FilterDesign.verifiedKernel` 多相有理数路径）实测 44.1k→192k（`up=640, down=147`）、44.1k→384k（`up=1280`）、48k→384k（`up=8, down=1`）输出采样率与帧数精确（4 s 曲分别 768000 / 1536000 帧，时长精确 4.0000 s）、0 非有限样本，离线 4 秒曲耗时约 0.11–0.15 s。多相浮点有理数重采样是确定性 LTI 实现，**不存在非整数比固有的“时钟抖动”**。
+- **Jacket 当前非半带 Kaiser 的通带边缘滚降特性（18 kHz 内完美，19–22k 让位）**：`FilterDesign.solve`（`FilterDesign.swift:274`）把非半带 `stopEdge` 固定为 `rate / 2`（`clock = min(in, out)`，对 44.1k 源即 22.05 kHz），Kaiser 截止设在过渡中点；而 `measure` / `meets` 只校验 `0...passEdge` 偏差和 `>= stopEdge` 的阻带衰减（`maxTransitionDb` 只取 `max` 不设下限），**`passEdge`（如 19k）到 `stopEdge`（22.05k）之间无任何下限保护**。`compatibleWithConversion` 会把非 2×（含 4× 与一切非整数比）的 Halfband 规格全部转为 Kaiser。实测（44.1k 源、Halfband 19k/120 转 Kaiser 后）：
+  - 非半带 Kaiser 在 2×（88.2k）、4×（176.4k）、fixed96（96k，`320/147`）、外置满率（192k，`640/147`）下结果完全一致：**19k +0.000 dB、20k −0.933 dB、20.5k −5.617 dB、21k −18.009 dB**；默认 `FilterDesignSpec.standard`（Kaiser 18k/150）更在 20 kHz 达 **−5.68 dB**、20.5 kHz −15.4 dB。
+  - 对比 Halfband 2×（不受 `solve` 该公式影响）：44.1k→88.2k HB 19k/120 在 20k 仅 **−0.024 dB**，HB 19k/140 在 20k **−0.001 dB**；48k→96k HB 19k/140 在 21k 仅 **−0.001 dB**（而 48k Kaiser 4× 192k 在 21k 掉 −2.06 dB）。
+  - 现有契约测试 `Tests/JacketTests/main.swift:434` 明确断言 `solution.stopbandEdgeHz == inputRate / 2`（「阻带起点应自动等于输入奈奎斯特频率」）。正确的上采样镜像边界本应是 `min(fs_out/2, fs_in − passEdge)`（如 44.1k、19k 通带对应第一镜像边 25.1k，而非 22.05k）。
+- **Apple SRC 对照实测**：`Apple Mastering · Max` 与 `Apple Mastering · High` 在 44.1→96k、44.1→192k、48→192k 下 19/20/20.5/21 kHz **全部 0.000 dB**；但此前实测其主瓣 ±0.5 ms 外振铃能量比约 **−28.1 dB**（振铃尾巴明显长于 Halfband 19k/140 的 −84.4 dB 与 Kaiser 18k/150 的 −61.2 dB）。`Apple Normal · Max` 在 44.1k 源 20k 掉 −8.25 dB，高频衰减更早。
+
+- **非 2× Kaiser 参数选型实测**（按「18 kHz 内完美 + 线性相位 + 低前/后振铃」原则，对真实 `PolyphaseResampler.renderFloat64` 脉冲计算主瓣 ±0.5 ms 外等长窗能量比，真实重采样正弦测通带增益）：
+
+| 源 → 目标 | 候选 Kaiser 线性规格 | 0–18k 最大偏差 | 前 / 后振铃能量比 | 每相抽头 | 群延迟 | 18k / 19k / 20k 增益 | 阻带抑制 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 44.1k → 192k | 19kHz / 120 dB（旧默认转 Kaiser） | 0.0000 dB | −41.59 / −41.13 dB | 123 | 1.383 ms | +0.000 / +0.000 / −0.933 dB | 126.4 dB |
+| 44.1k → 192k | 19kHz / 140 dB | 0.0000 dB | −40.06 / −39.64 dB | 143 | 1.610 ms | +0.000 / +0.000 / −0.774 dB | 146.8 dB |
+| 44.1k → 192k | **18kHz / 120 dB（采用回退默认）** | **0.0000 dB** | **−48.94 / −48.82 dB** | **93** | **1.043 ms** | +0.000 / −0.247 / −5.715 dB | 126.4 dB |
+| 44.1k → 192k | 18kHz / 150 dB（`.standard` 参数） | 0.0000 dB | −45.54 / −45.44 dB | 115 | 1.293 ms | −0.000 / −0.150 / −5.682 dB | 156.3 dB |
+| 44.1k → 96k（fixed96） | **18kHz / 120 dB** | **0.0000 dB** | **−48.77 / −49.13 dB** | **93** | **1.043 ms** | +0.000 / −0.247 / −5.715 dB | 126.4 dB |
+| 48k → 192k | 19kHz / 140 dB（48k HB 直转） | 0.0000 dB | −54.35 / −54.35 dB | 97 | 1.000 ms | +0.000 / +0.000 / −0.049 dB | 146.5 dB |
+| 48k → 192k | **18kHz / 120 dB（采用回退默认）** | **0.0000 dB** | **−70.89 / −70.89 dB** | **69** | **0.708 ms** | +0.000 / −0.038 / −0.990 dB | 126.0 dB |
+
+注：A=120dB 比 A=140/150dB 的 ±0.5ms 外等长窗振铃能量比更低，是因为过渡带略宽、衰减膝点更柔和，邻近主瓣的旁瓣能量更小且核更短；0–18k 平坦度与 ≥126 dB 阻带抑制均已满足。固定 96k（44.1→96k）同样受益，但 fixed96 仅作为手动选项保留，不再由预设或自动逻辑强推。
+- **调查结论与最终取舍（按用户拍板原则）**：有理数多相非整数比重采样本身数学严谨、工程可靠，非整数比带来的 Kaiser 滚降并非结构错误——它把 18 kHz 以上过渡带换成 0–18 kHz 零纹波与更低的振铃尾部。空间音频（涉及 HRTF HQ）固定走 2× Halfband 以保住极高频延伸并兼顾低振铃；非空间场景把自主权交给用户：外置默认允许升到设备最高输入率（`.deviceMaxRate`），所有滤波与倍率参数开放可调。滤波原则统一为**坚持线性相位、前振铃控制得当、保证 18 kHz 以内完美、允许适度牺牲 18 kHz 以上边缘**，因此 Halfband 非 2× 回退特选调低振铃的 **Kaiser 18k/120dB**，而不改公共 `FilterDesign.solve` 公式、不破坏 `main.swift:434` 的既有契约断言。
+
+### 5. 设备感知升频策略实现与 UI
+
+- **内置端点（如 External Headphones）**：默认 `.familyFactor`，保留原有「源家族 2×/4× 或固定 96k」行为；非空间也可手动下拉切换其它策略。
+- **外置设备（如 USB DAC）非空间默认**：默认 `.deviceMaxRate`（升到设备报告的最高输入采样率，尊重非空间场景的用户自主性，模式按设备 UID 记忆）。默认开启 `deviceMaxRateMemoryGuardEnabled`（192 kHz 整曲内存保护上限），用户可在同页一键关闭以解锁到设备绝对最高（硬钳 384 kHz，对齐导出上限）；也可下拉自由改选 `deviceFamilyMaxRate`（同家族最高 4×/2×/1× 整数倍）或 `familyFactor`（2×/4× / 固定 96k）。内存参考：5 分钟整曲 Float32 立体声在 192 kHz 下约 **439.5 MiB**、384 kHz 下约 **879 MiB**（非空间纯立体声开升频走整曲预渲染内存分配）。
+- **外置设备开空间音频**：无论 `RateMode` 选哪项（含 `fixed96Active` 或 4× 偏好），目标率一律限制为**最高 2× 家族目标**（44.1k → 88.2k、48k → 96k；源本身已高于 2× 目标时按原生率直通不升，目标不被 DAC 支持时回落同族 ≤2× 的已支持率）。固定 96k 与倍率控件此时禁用并显示橙色原因；关掉空间音频后自动恢复用户原偏好。
+- **线性相位、低前振铃与 18 kHz 原则（Halfband 非 2× 回退）**：统一由纯函数 `UpsamplingDevicePolicy.jacketKernelSpec` 决定，播放（`AudioPlayer.loadCurrent`）、离线 WAV 导出（`spatialExportSettings`）与「升频与滤波」页频响/抽头预览三处共用同一份核规格：
+  - 目标为精确 2× 时保持 Halfband（44.1k 族 19k/120dB、48k 族 19k/140dB）；
+  - 当基础滤波是 Halfband 而目标非 2×（如外置升满 192k、fixed96 或 4×）时，Halfband 结构上不能直接用，自动回退到 **Kaiser 18 kHz / 120 dB / 0.01 dB 严格线性相位多相**；
+  - **用户自己选的非半带规格（Kaiser 等）参数完全保留不改**（非 2× 下 `compatibleWithConversion` 确保线性相位），不强行覆盖用户自填参数。
+- **为什么回退选 Kaiser 18k/120dB（本机真实重采样实测）**：严格线性相位；0–18 kHz 最大偏差实测 **0.0000 dB**（17.5k、18k 均 +0.000 dB，18 kHz 以内完美）；Jacket 原生口径（真实插值脉冲主瓣 ±0.5 ms 外等长窗）前/后振铃能量比为 **−48.9 / −48.8 dB**（44.1k 源，优于 19k/120 的 −41.6/−41.1 dB、19k/140 的 −40.1/−39.6 dB 与 18k/150 的 −45.4/−45.7 dB）和 **−70.9 dB**（48k 源，优于 19k/140 的 −54.4 dB），远好于 Apple Mastering 的 −28.1 dB；同时抽头更少、群延迟更低（44.1k→192k 为 93 taps / 1.04 ms vs 19k/120 的 123 taps / 1.38 ms；48k→192k 为 69 taps / 0.71 ms），阻带仍有约 126 dB 抑制。代价恰为允许的 18 kHz 以上边缘让位：44.1k 源 19k −0.25 dB、20k −5.7 dB；48k 源 19k 仅 −0.04 dB、20k −0.99 dB。
+- **Hog 锁钟事实**：未开 Hog 独占时 DAC 物理时钟保持当前值（例如 External Headphones 实测为 44.1 kHz），Jacket 内部目标率即便升到 192 kHz，引擎输出端仍会经 Core Audio 转回 DAC 当前时钟；只有开 Hog 且允许切钟（播放中）时 DAC 才真正锁到目标采样率。
+
+- **实现落点**：
+  - 新增 `Sources/JacketCore/UpsamplingDevicePolicy.swift`（`RateMode`：`familyFactor` / `deviceMaxRate` / `deviceFamilyMaxRate`，纯函数 `targetRate(...)` 与 `ruleExplanation`、`maxSupportedNominalRate` 只读 CoreAudio 查询、`isBuiltInLikeDevice`）；`SampleRateFamilyPolicy` 追加 `ClockFamily` 与 `family(of:)`（原 `target`/`canUseFixed96` 不动）。
+  - `AudioPlayer` 新增 `perFamilyFilterEnabled`、`deviceMaxRateMemoryGuardEnabled`、`designSpec44`、`designSpec48`、`upsamplingRateMode`（按设备 UID 记忆）、`upsamplingRateModeByDevice`、`filterSpecForEditing` / `updateFilterSpec` / `resetFamilyFilterDefaults` / `jacketFilterSpec` / `policyTargetRatePreview`；`targetOutputSampleRate` 与 `policyTargetRate` 统一走 `UpsamplingDevicePolicy.targetRate`（`isSupported` 用 `OutputDeviceManager.supports(nominalSampleRate:)` 实查）；`loadCurrent` 与 `spatialExportSettings` 均使用 `jacketFilterSpec`（内部调用共享纯函数 `UpsamplingDevicePolicy.jacketKernelSpec`）。
+  - 「升频与滤波」页（`BasicSettingsView.swift`）新增：内置/外置端点识别说明、「目标采样率策略」下拉（3 项）、`deviceMaxRate` 模式下的 192 kHz 内存保护开关与 5 分钟整曲内存 MiB 预览、双家族策略目标率预览 caption、Hog 未锁钟时输出端仍转回 DAC 时钟的说明、`rateControlsOverridden` 时固定 96k 与倍率控件的禁用与橙色原因说明、「按源时钟家族分别配置滤波」开关、「滤波配置与图表家族」切换与「恢复 44.1k / 48k 实测最佳默认」按钮；非整数比时「过采样倍率」卡片显示精确分数 `up/down` 与相数而非取整倍率。顶部 3 张质量预设卡点击时自动切回统一滤波（`perFamilyFilterEnabled = false`）。
+  - 参数目录 `parameterCatalog` 保持 **81 键**，与 `parameterControl` 81 个 case 一一对应，未增加目录键。
+
+### 6. Build 96 门禁与验证结果
+
+- `zsh Scripts/package.sh --dmg` 一次通过（`PACKAGE_EXIT=0`）：脚本内 **24 项打包门禁全 PASS**（`--dsp-only`、`--apple-src`、`--release-101`、`--library-clock`、`--lrcself`、`--webdsp`、`--live-input`、`--yaw-calibration`、`--spatial-14`、`--spatial-dsp`、`--pa-ablation`、`--sample-rate-matrix`、`--integration-15`、`--spatial-wav-export`、`--pipeline-trace`、`--review-153`、`--review-154`、`--combination-gate`、`--spatial-basis`、`--nextgen-models`、`--pa-metric-selftest`、`--spatial-lab-core`（含新增 `checkUpsamplingPolicyContract` 与内置 6 预设 2×/`filter44k`/`filter48k` 门禁）、`--spatial-lab-binaural`、`--spatial-corpus-core`），挂载 DMG 严格验签 `codesign --verify --deep --strict` 通过，预设规范化 `PASS canonical portable presets: 6`。
+- 在打包完成后的最终二进制上另跑 **5 项 CI 套件**（`--render-14`、`--directional-room`、`--lcr`、`--adaptive-dsp`、`--stream-tests`）、`--phase-e2e`（真机 PHASE Process Tap 链路，默认输出 External Headphones 时钟前后不变）与 `Scripts/check-portable-development.sh`：**全部 PASS**。
+- 独立挂载外层 DMG 核验：`0.18.1 (96)`、严格验签通过、`Jacket` 与 `JacketAnalyzer` 均链接 `PHASE.framework` 且均不链接 `MusicUnderstanding.framework`；App 内 `Presets/` 与 DMG `精选预设/` 共 **12 份 JSON** 全部满足 `backend = HRTF HQ`、`upsampling = true`、`factor = 2`、`converter = "jacket"`、`filter44k`（19k/120dB）与 `filter48k`（19k/140dB）非空，随附 README 均为 `0.18.1 (96)`。
+- 隔离 Bundle ID（`app.jacket.audio.verify96`）GUI 验证：窗口缩放自检 `pass = true`、`windowResizableStyleMask = true`、25 Hz 风暴下 `studioBodyEvalsDuringStorm = 0`；「升频与滤波」页快照（`src_page.png`）目视确认新策略/分家族开关、18k/120 回退说明、65 taps 与 0.73 ms 实测指标排版无截断；普通启动 6 秒冒烟正常退出并清理测试偏好。
+- 参数目录 `SpatialDspHierarchy.parameterCatalog` 保持 **81 键**，与 `SpatialSettingsView.parameterControl` **81 个 case** 双向差集为空。
+
+---
 
 ## Build 95 增补：外部化预设默认开启头动追踪、灵敏度 2.0
 
