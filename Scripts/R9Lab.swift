@@ -23,7 +23,8 @@ import AVFAudio
               let p = b.floatChannelData else { throw Usage.output }
         b.frameLength = b.frameCapacity
         for i in data.indices { p[0][i] = data[i].x; p[1][i] = data[i].y }
-        let out = try AVAudioFile(forWriting:file,settings:format.settings,commonFormat:.pcmFormatFloat32,interleaved:false)
+        guard let disk = AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:Double(rate),channels:2,interleaved:true) else { throw Usage.output }
+        let out = try AVAudioFile(forWriting:file,settings:disk.settings,commonFormat:.pcmFormatFloat32,interleaved:false)
         try out.write(from:b)
     }
     static func testHQ(_ rate:Int)throws {
@@ -53,7 +54,7 @@ import AVFAudio
         print("R9CHECK Apple HQ",rate,"ILD",ild,"elevation delta",sqrt(d/e))
         guard ild[0] < -0.1, abs(ild[1])<1, ild[2]>0.1, sqrt(d/e)>1e-5 else { throw R9.Failure.hq }
     }
-    static func page(_ report:Report,_ directory:URL,_ compare:Bool)throws {
+    static func page(_ report:Report,_ directory:URL,_ levels:[String:Double])throws {
         var html = """
         <!doctype html><html lang="zh"><meta charset="utf-8"><title>Jacket Next · R9</title>
         <style>body{background:#101820;color:#e9f1f4;font:16px system-ui;max-width:920px;margin:5% auto;padding:0 4%}
@@ -64,7 +65,7 @@ import AVFAudio
         """
         if report.hqRendered {
             html += "<section><audio controls preload=metadata src=binaural.wav></audio>"
-            if compare {
+            if !levels.isEmpty {
                 html += """
                 <p>按全段双声道均方根值匹配，切换时保留播放位置。文件本身保留原电平。</p>
                 <script>
@@ -81,21 +82,9 @@ import AVFAudio
                 """
                 let names = ["binaural","point-HQ","stereo-HQ","original"]
                 let labels = ["R9","单点","双音箱","原始"]
-                var levels = [Double]()
-                for name in names {
-                    let f = try AVAudioFile(forReading:directory.appendingPathComponent(name+".wav"))
-                    guard let buf = AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:8192),
-                          let p = buf.floatChannelData else {throw Usage.output}
-                    var sum = 0.0
-                    while true {
-                        try f.read(into:buf,frameCount:8192)
-                        if buf.frameLength==0 {break}
-                        for i in 0..<Int(buf.frameLength) { sum += R9.norm(R9.V(Double(p[0][i]),Double(p[1][i]))) }
-                    }
-                    levels.append(sqrt(max(sum,1e-30)))
-                }
                 for i in names.indices {
-                    let scale = (levels.min() ?? 0)/levels[i]
+                    guard let level = levels[names[i]],let lowest = levels.values.min() else { throw Usage.output }
+                    let scale = lowest/level
                     html += "<button value='\(names[i])' onclick='choose(this,\(scale))'>\(labels[i])</button>"
                 }
                 html += "<script>document.querySelector('button').click()</script>"
@@ -192,10 +181,17 @@ import AVFAudio
         for (id,move) in options.placements {
             guard scene.controls.contains(id),abs(move.azimuth)<=180,abs(move.elevation)<=90 else { throw R9.Failure.placement }
         }
-        let stage = dst.deletingLastPathComponent().appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let stage = dst.absoluteURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString,isDirectory:true)
         try fm.createDirectory(at:stage,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer { try? fm.removeItem(at:stage) }
+        var levels = [String:Double]()
         func save(_ name:String,_ pcm:R9.PCM,_ hz:Int)throws {
+            // All comparison clips have equal duration. Measure directly on the
+            // floating-point buffers to avoid an extra read through AVAudioFile.
+            if compare && ["original","binaural","point-HQ","stereo-HQ"].contains(name) {
+                let energy = pcm.reduce(0.0){$0+R9.norm(R9.V($1))}
+                levels[name] = sqrt(max(energy,1e-30))
+            }
             try write(pcm,hz,stage.appendingPathComponent(name+".wav"))
         }
         if export {
@@ -230,8 +226,8 @@ import AVFAudio
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
         try encoder.encode(report).write(to:stage.appendingPathComponent("report.json"))
-        try page(report,stage,compare)
-        try fm.moveItem(at:stage,to:dst)
+        try page(report,stage,levels)
+        try fm.moveItem(at:stage,to:dst.absoluteURL)
         print("R9",records.map{$0.solver},"groups",scene.controls,"lanes",lanes.count,"closure",scene.peak)
     }
     static func main() {
