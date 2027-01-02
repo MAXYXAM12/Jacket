@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   swift:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -21,3 +21,7 @@ jobs:
           swift --version
           swiftc -whole-module-optimization -typecheck Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift
 
+      - name: Compare with Python R9 references
+        run: |
+          swiftc -O -whole-module-optimization Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R9Parity.swift -o "$RUNNER_TEMP/r9"
+          "$RUNNER_TEMP/r9"
