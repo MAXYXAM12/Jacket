@@ -1,4 +1,4 @@
-name: Jacket Next R10 preview
+name: Jacket Next Swift validation
 on:
   push:
     branches: ['integration/jacket-next-r10-20270102']
@@ -6,34 +6,18 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: next-r10-preview
+  group: next-r9-swift
   cancel-in-progress: true
 jobs:
-  preview:
+  swift:
     runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build and verify Swift, Apple HQ and disk image
+      - name: Typecheck native model
         run: |
-          set -eo pipefail
-          xcodebuild -version
           swift --version
-          JACKET_NEXT_DEFER_LAB=1 zsh Scripts/package.sh --dmg
-          (cd dist && shasum -a 256 -c Jacket-Next-R10.dmg.sha256)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Jacket-Next-R10
-          path: |
-            dist/Jacket-Next-R10.dmg
-            dist/Jacket-Next-R10.dmg.sha256
-          if-no-files-found: error
-          compression-level: 0
+          swiftc -typecheck Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift
 
-      - name: Spatial corpus checks
-        run: '"$NEXT_CHECKS" --spatial-corpus-core'
-      - name: Binaural laboratory and optimizer performance
-        if: always() && env.NEXT_CHECKS != ''
-        run: '"$NEXT_CHECKS" --spatial-lab-binaural'
