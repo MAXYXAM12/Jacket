@@ -160,6 +160,20 @@ enum R9 {
     static func hann(_ n:Int)->[Double] {
         (0..<n).map { 0.5-0.5*cos(2*Double.pi*Double($0)/Double(n)) }
     }
+    // scipy.istft divides by the actual squared-window sum. Near finite
+    // record boundaries there are fewer than four overlapping Hann windows.
+    static func restoreEdges(_ x:inout PCM,_ frames:Int) {
+        let w = hann(1024)
+        let end = (frames-1)*256
+        for i in 0..<min(256,x.count) {
+            let missing = w[768+i]
+            x[i] *= Float(1.5/(1.5-missing*missing))
+        }
+        for i in max(0,end-255)..<x.count {
+            let missing = w[i-end+256]
+            x[i] *= Float(1.5/(1.5-missing*missing))
+        }
+    }
     struct Grid {
         let z:[[Z]], raw:[H], c:[H], n:Double, nt:Int, level:[Double], size:Int
         init(_ x:PCM) throws {

@@ -248,6 +248,7 @@ extension R9 {
             for f in row.indices { row[f].r = mul(row[f].r,conj(rot[f])) }
             fft.add(row,t*256-512,win,&out)
         }
+        restoreEdges(&out,nt)
         return out
     }
     static func infer(_ x:PCM,online:Bool=false,cancel:()->Bool = {false})throws->Block {

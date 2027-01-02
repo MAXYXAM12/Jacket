@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: next-swift-integration
+  group: next-swift-objects
   cancel-in-progress: true
 jobs:
   swift:
@@ -22,8 +22,22 @@ jobs:
           swiftc -whole-module-optimization -typecheck Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R9Parity.swift
           swiftc -O -whole-module-optimization Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R9Parity.swift -o "$RUNNER_TEMP/r9"
           "$RUNNER_TEMP/r9"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recreate synthetic input only and verify Swift on 96 paired cases
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.17.0
+          python Scripts/R9Fixtures.py "$RUNNER_TEMP/probes"
+          "$RUNNER_TEMP/r9" "$RUNNER_TEMP/probes"
+  player:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build Jacket and test both Next routes
-        if: always()
         run: |
           swift build -c release --disable-sandbox -debug-info-format none
           bin="$(swift build -c release --show-bin-path)"

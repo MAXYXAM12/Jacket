@@ -31,7 +31,55 @@ import Foundation
         }
         return x
     }
+    struct Reference:Decodable {
+        var name:String, seed:Int, solver:String, ids:[String], count:Int
+        var turn:Double?, norms:[Double], samples:[Double], bedNorm:Double
+    }
+    static func verify(_ directory:String)throws {
+        let refs = try JSONDecoder().decode([Reference].self,from:Data(contentsOf:URL(fileURLWithPath:"Scripts/R9Reference.json")))
+        var mismatch = 0, grouped = 0, rejected = 0, independent = 0
+        var maxTurn = 0.0, maxSample = 0.0, maxNorm = 0.0, maxBed = 0.0, maxRemix = 0.0
+        for r in refs {
+            let url = URL(fileURLWithPath:directory).appendingPathComponent(r.name+"-"+String(r.seed)+".pcm")
+            let data = try Data(contentsOf:url)
+            var x = R9.PCM(repeating:.zero,count:data.count/8)
+            _ = x.withUnsafeMutableBytes{data.copyBytes(to:$0)}
+            var error = 0.0, sample = 0.0, score = 0.0, solver = ""
+            let scene = try R9.analyze(x,rate:48000,inspect:{ _, b, _ in
+                solver = b.solver
+                score = abs((b.tracks.probability ?? -1)-(r.turn ?? -1))
+                if b.images.count != r.norms.count { error = 1; return }
+                for (j,y) in b.images.enumerated() {
+                    let energy = sqrt(y.reduce(0.0){$0+R9.norm(R9.V($1))})
+                    error = max(error,abs(energy-r.norms[j]))
+                    for t in 0..<19 {
+                        let v = y[t*(y.count-1)/18]
+                        for c in 0..<2 {
+                            let diff = abs(Double(v[c])-r.samples[(19*j+t)*2+c])
+                            sample = max(sample,diff)
+                        }
+                    }
+                }
+            })
+            let bed = sqrt(scene.bed.reduce(0.0){$0+R9.norm(R9.V($1))})
+            let diff = abs(bed-r.bedNorm)
+            if r.solver != solver || scene.controls.map({String($0)}) != r.ids || scene.lanes.count != r.count ||
+                error>0.003 || diff>0.003 || sample>0.0002 || score>0.0005 || scene.peak>1e-6 {
+                print("R9CHECK mismatch",r.name,r.seed,solver,scene.controls,error,diff,sample,score)
+                mismatch += 1
+            }
+            if scene.controls.isEmpty { rejected += 1 }
+            else if scene.controls.count==1 { grouped += 1 }
+            else { independent += 1 }
+            maxTurn = max(maxTurn,score); maxSample = max(maxSample,sample)
+            maxNorm = max(maxNorm,error); maxBed = max(maxBed,diff); maxRemix = max(maxRemix,scene.peak)
+        }
+        print("R9CHECK holdout",refs.count,"mismatches",mismatch,"bed/grouped/separate",rejected,grouped,independent)
+        print("R9CHECK maxima turn/sample/norm/bed/remix",maxTurn,maxSample,maxNorm,maxBed,maxRemix)
+        if refs.count != 96 || mismatch>0 { exit(1) }
+    }
     static func main() throws {
+        if CommandLine.arguments.count==2 { try verify(CommandLine.arguments[1]); return }
         var errors = 0
         func check(_ ok:Bool,_ label:String) {
             if !ok { print("R9CHECK failed",label); errors += 1 }

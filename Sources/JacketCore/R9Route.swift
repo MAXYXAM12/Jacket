@@ -180,7 +180,7 @@ extension R9 {
         }
     }
     static func analyze(_ input:PCM,rate:Int,options:Options = Options(),
-                        cancel:()->Bool = {false})throws->Scene {
+                        cancel:()->Bool = {false}, inspect:((Int,Block,[Int])->Void)? = nil)throws->Scene {
         guard [44100,48000,88200,96000,176400,192000].contains(rate),
               !input.isEmpty,input.count<=24*rate,input.allSatisfy({$0.x.isFinite && $0.y.isFinite}),
               (0...1).contains(options.send),(0...1).contains(options.spread),
@@ -197,6 +197,7 @@ extension R9 {
                 paths.append(.init(repeating:.nan,count:nt)); images.append(.init(repeating:.zero,count:x.count))
                 ids[j] = paths.count; groups[ids[j]] = ids[j]
             }
+            inspect?(start,b,ids)
             prev = b.tracks.uncertain ? nil : Link(b,ids)
             if b.tracks.uncertain { excluded.formUnion(ids) }
             if b.tracks.method=="moment", let leader = ids.compactMap({groups[$0]}).min() {

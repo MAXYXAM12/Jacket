@@ -184,6 +184,7 @@ extension R9 {
             }
             for j in 0..<k { fft.add(frame[j],t*256-512,win,&out[j]) }
         }
+        for j in 0..<k { restoreEdges(&out[j],g.z.count) }
         return out
     }
     struct Block {
