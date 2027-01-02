@@ -582,7 +582,10 @@ struct SpatialStudioView: View, Equatable {
                 Text(String(format:"%.0f%%",draft.experiments.objectSpread*100))
             }
             Toggle("R9-online · 交会时递推估计功率",isOn:binding(\.experiments.objectOnline))
-            Text("固定头位 · 整曲预渲染，分析期间需要等待。身份不确定的对象留在双声道底层。关闭侧向展开可对比单点渲染。外部输入使用双音箱。")
+            Toggle("R11 实验 · 匿名双源",isOn:binding(\.experiments.anonymousPair))
+            Text(draft.experiments.anonymousPair ? "交会前后身份难以分辨时，保留通过检查的左右位置，禁止单独移动。其他不确定成分留在底层。" : "身份不确定的对象留在双声道底层。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Text("固定头位 · 整曲预渲染，分析期间需要等待。关闭侧向展开可对比单点渲染。外部输入使用双音箱。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }

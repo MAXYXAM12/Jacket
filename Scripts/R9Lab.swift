@@ -99,7 +99,7 @@ import AVFAudio
                 let scores = b.driftScores.map{String(format:"%.4f",$0)}.joined(separator:" / ")
                 html += "<p>左右平移复核 \(scores)</p>"
             }
-            if b.uncertain { html += "<p>身份不确定，本块留在底层。</p>" }
+            if b.uncertain { html += "<p>身份不确定，禁止单独移动。匿名渲染的通道在报告中标为组 0。</p>" }
             if !b.paths.isEmpty {
                 html += "<svg viewBox='0 0 800 200'><path d='M0 100H800' stroke='#617884'/>"
                 for (j,path) in b.paths.enumerated() {
@@ -138,6 +138,7 @@ import AVFAudio
             case "--width": options.width = try number()
             case "--spread": options.spread = try number()
             case "--send": options.send = try number()
+            case "--anonymous": options.anonymous = true
             case "--online": options.online = true
             case "--solver":
                 let mode = try token()
@@ -234,7 +235,7 @@ import AVFAudio
         do { try run() }
         catch {
             print("R9Lab --check-hq")
-            print("R9Lab input.wav new-directory [--seconds 12] [--start 0] [--send 0.85] [--spread 1] [--width 45] [--yaw 0] [--place id az el] [--online] [--analyze] [--scene] [--compare]")
+            print("R9Lab input.wav new-directory [--seconds 12] [--start 0] [--send 0.85] [--spread 1] [--width 45] [--yaw 0] [--place id az el] [--online] [--anonymous] [--analyze] [--scene] [--compare]")
             print(error); exit(1)
         }
     }

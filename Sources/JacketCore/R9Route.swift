@@ -4,6 +4,7 @@ extension R9 {
     struct Options: Codable, Equatable, Sendable {
         var send = 0.85, spread = 1.0, width = 45.0, yaw = 0.0
         var online = false
+        var anonymous = false
         var placements = [Int:Move]()
         struct Move: Codable, Equatable, Sendable {
             var azimuth:Double, elevation:Double
@@ -21,7 +22,7 @@ extension R9 {
     }
     struct Scene {
         var rate:Int, bed:PCM, lanes:[Lane], peak:Double, blocks:[String]
-        var controls:[Int] { Array(Set(lanes.map{$0.group})).sorted() }
+        var controls:[Int] { Array(Set(lanes.map{$0.group}.filter{$0>0})).sorted() }
         func remix()->PCM {
             var y = bed
             for lane in lanes { lane.project(&y,rate,1) }
@@ -186,6 +187,7 @@ extension R9 {
               (0...1).contains(options.send),(0...1).contains(options.spread),
               SceneWeights.values.count==9081,R9PriorWeights.values.count==701 else { throw Failure.invalid }
         let x = convert(input,rate,48000), nt = (x.count+step-1)/step
+        var lockedPairs = [[Int]]()
         var prev:Link?, start = 0, groups = [Int:Int](), excluded = Set<Int>()
         var paths = [[Double]](), images = [PCM](), methods = [String]()
         while true {
@@ -199,7 +201,12 @@ extension R9 {
             }
             inspect?(start,b,ids)
             prev = b.tracks.uncertain ? nil : Link(b,ids)
-            if b.tracks.uncertain { excluded.formUnion(ids) }
+            if b.tracks.uncertain {
+                excluded.formUnion(ids)
+                if options.anonymous && b.tracks.method=="moment" && ids.count==2 {
+                    lockedPairs.append(ids)
+                }
+            }
             if b.tracks.method=="moment", let leader = ids.compactMap({groups[$0]}).min() {
                 let pair = Set(ids.compactMap{groups[$0]})
                 for (id,v) in groups where pair.contains(v) { groups[id] = leader }
@@ -228,6 +235,12 @@ extension R9 {
             let lanes = try split(images[j],paths[j],rate,input.count,j+1,groups[j+1]!,options,cancel)
             let sent = lanes[0].audio.reduce(0.0){$0+Double($1)*Double($1)}
             if sent<1e-12*max(power,1e-18) { continue }
+            for lane in lanes { lane.project(&scene.bed,rate,-1) }
+            scene.lanes += lanes
+        }
+        for ids in lockedPairs where options.send>0 {
+            let a = ids[0]-1, b = ids[1]-1
+            let lanes = try anonymousPair(images[a],images[b],paths[a],paths[b],ids,rate,input.count,options.send,cancel)
             for lane in lanes { lane.project(&scene.bed,rate,-1) }
             scene.lanes += lanes
         }

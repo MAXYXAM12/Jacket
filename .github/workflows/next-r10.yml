@@ -2,6 +2,8 @@ name: Jacket Next Swift validation
 on:
   push:
     branches: ['integration/jacket-next-r10-20270102']
+    paths-ignore:
+      - 'Docs/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -72,10 +74,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare R11 synthetic scenes and the independent oracle
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.17.0
+          python Scripts/R11Study.py make "$RUNNER_TEMP/study"
+          swiftc -O -whole-module-optimization Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R11Probe.swift -o "$RUNNER_TEMP/probe11"
       - name: Build Jacket and test both Next routes
         run: |
           swift build -c release --disable-sandbox -debug-info-format none
           bin="$(swift build -c release --show-bin-path)"
-          "$bin/JacketChecks" --next-scene
+          JACKET_R11_STUDY="$RUNNER_TEMP/study" "$bin/JacketChecks" --next-scene
           "$bin/JacketChecks" --spatial-wav-export
           "$bin/JacketChecks" --live-input
+      - name: Measure matched Apple HQ outputs and native P/A taps
+        run: |
+          "$RUNNER_TEMP/probe11" "$RUNNER_TEMP/study"
+          python Scripts/R11Study.py score "$RUNNER_TEMP/study"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R11-paired-metrics
+          path: ${{ runner.temp }}/study/scores.csv

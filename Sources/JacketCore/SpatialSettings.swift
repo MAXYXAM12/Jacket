@@ -692,7 +692,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
         if settings.usesObjectScene {
             objectOptions = R9.Options(send:settings.experiments.objectSend,spread:settings.experiments.objectSpread,
                 width:settings.sideAzimuthDeg,yaw:settings.manualYawEnabled ? settings.manualYawDeg : 0,
-                online:settings.experiments.objectOnline)
+                online:settings.experiments.objectOnline,anonymous:settings.experiments.anonymousPair)
         } else { nextMix = settings.usesNextScene ? settings.experiments.nextMix : nil }
         separateTail = tail
         modelVersion = model ? settings.effectiveModelVersion : SpatialModelVersion.legacy

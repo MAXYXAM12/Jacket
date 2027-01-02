@@ -112,5 +112,6 @@ import Foundation
         print("R9CHECK playback/export",rate,peak)
         try expect(peak<1e-5,"R9 offline repeatability")
     }
+    if let study = ProcessInfo.processInfo.environment["JACKET_R11_STUDY"] { try await checkR11(study) }
     print("PASS Next R10 and R9 objects")
 }

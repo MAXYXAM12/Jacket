@@ -70,7 +70,7 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
                 }
             }
             if let o = c.objectOptions {
-                layout = "R9 动态对象"
+                layout = o.anonymous ? "R9 动态对象 · R11 匿名双源" : "R9 动态对象"
                 analysis = "跨频分组 · 交会网络 · MNMF / 复协方差 EM · 多通道 Wiener"
                 fields.append(String(format:"对象发送 %.0f%% · 宽度 %.0f%% · ±%.0f°",o.send*100,o.spread*100,o.width))
             } else if let amount = c.nextMix {

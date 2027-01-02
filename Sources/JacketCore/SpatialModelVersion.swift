@@ -30,6 +30,7 @@ public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     /// E6: calibration-driven constant-power panner & target-coherence ambient map.
     public var objectScene = false
     public var objectOnline = false
+    public var anonymousPair = false
     public var objectSend = 0.85
     public var objectSpread = 1.0
     public var nextScene = false
@@ -42,13 +43,14 @@ public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case objectScene, objectOnline, objectSend, objectSpread, nextScene, nextMix, parametricScene, softYawLimit
+        case objectScene, objectOnline, anonymousPair, objectSend, objectSpread, nextScene, nextMix, parametricScene, softYawLimit
     }
 
     public init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
         objectScene = try c.decodeIfPresent(Bool.self, forKey: .objectScene) ?? false
+        anonymousPair = try c.decodeIfPresent(Bool.self, forKey: .anonymousPair) ?? false
         objectOnline = try c.decodeIfPresent(Bool.self, forKey: .objectOnline) ?? false
         objectSend = try c.decodeIfPresent(Double.self, forKey: .objectSend) ?? 0.85
         objectSpread = try c.decodeIfPresent(Double.self, forKey: .objectSpread) ?? 1
