@@ -7,7 +7,7 @@ import AVFAudio
     enum Usage: Error { case arguments, existingDirectory, unsupportedStereo, output }
     struct Record: Codable {
         let start48:Int, ids:[Int], solver:String, method:String
-        let uncertain:Bool, turn:Double?, paths:[[Double]], observed:[[Bool]], objective:[Double]
+        let uncertain:Bool, turn:Double?, driftScores:[Double], paths:[[Double]], observed:[[Bool]], objective:[Double]
     }
     struct Lane: Codable {
         let id:Int, group:Int, part:String, pan:[Double]
@@ -106,6 +106,10 @@ import AVFAudio
             let start = String(format:"%.3f",Double(b.start48)/48000)
             html += "<section><b>\(start) s · \(b.solver) · \(b.method) · 编号 \(b.ids)</b>"
             if let turn = b.turn { html += "<p>折返得分 \(String(format:"%.4f",turn))</p>" }
+            if b.driftScores.count==2 {
+                let scores = b.driftScores.map{String(format:"%.4f",$0)}.joined(separator:" / ")
+                html += "<p>左右平移复核 \(scores)</p>"
+            }
             if b.uncertain { html += "<p>身份不确定，本块留在底层。</p>" }
             if !b.paths.isEmpty {
                 html += "<svg viewBox='0 0 800 200'><path d='M0 100H800' stroke='#617884'/>"
@@ -176,7 +180,7 @@ import AVFAudio
         let scene = try R9.analyze(x,rate:rate,options:options,inspect:{ start,b,ids in
             let tr = b.tracks
             records.append(Record(start48:start,ids:ids,solver:b.solver,method:tr.method,
-                uncertain:tr.uncertain,turn:tr.probability,paths:tr.paths,observed:tr.seen,objective:b.loss))
+                uncertain:tr.uncertain,turn:tr.probability,driftScores:tr.driftScores,paths:tr.paths,observed:tr.seen,objective:b.loss))
             if export {
                 let direct = b.aggregate ?? b.images.reduce(R9.PCM(repeating:.zero,count:b.images.first?.count ?? 0)) { v,image in
                     zip(v,image).map{$0+$1}

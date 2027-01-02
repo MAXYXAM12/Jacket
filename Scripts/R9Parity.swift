@@ -1,4 +1,5 @@
 import Foundation
+import AVFAudio
 // Reference values from Lab R9 collision9.infer and route8.analyze (48 kHz).
 @main struct R9Parity {
     static func signal(_ kind:Int)->R9.PCM {
@@ -175,6 +176,45 @@ import Foundation
         }
         print("R9CHECK live closure",err)
         check(err<1e-6,"live")
+        let test = signal(4)
+        for hz in [44100,48000,88200,96000,176400,192000] {
+            let n = Int(Double(test.count)*Double(hz)/48000)
+            let converted = R9.convert(test,48000,hz,n)
+            let stereo = try R9.analyze(converted,rate:hz)
+            check(stereo.bed.count==n && stereo.peak<1e-6 && !stereo.lanes.isEmpty,"resampled scene")
+            let rendered = try R9.render(stereo,R9.Options())
+            check(rendered.count==n && rendered.contains(where:{$0 != .zero}),"HQ rate")
+            print("R9CHECK native rate",hz,"groups",stereo.controls,"remix",stereo.peak)
+        }
+        let short = Array(x.prefix(137))
+        let tiny = try R9.analyze(short,rate:48000)
+        check(tiny.bed==short && tiny.lanes.isEmpty,"short HPSS padding")
+        var mute = R9.Options(); mute.send = 0
+        let bedOnly = try R9.analyze(test,rate:48000,options:mute)
+        check(bedOnly.bed==test && bedOnly.lanes.isEmpty,"send zero")
+        do {
+            _ = try R9.analyze(test,rate:48000,cancel:{true})
+            check(false,"cancellation")
+        } catch R9.Failure.cancelled {}
+        let fixed = signal(2)
+        var ids = [[Int]]()
+        let longer = try R9.analyze(fixed+fixed+fixed+fixed,rate:48000,inspect:{ _,_,track in ids.append(track) })
+        print("R9CHECK overlap",longer.blocks,ids,longer.peak)
+        check(longer.blocks.count==2 && longer.peak<1e-6 && !Set(ids[0]).isDisjoint(with:ids[1]),"overlap linking")
+        let frames = 25*48000+37
+        guard let format = AVAudioFormat(standardFormatWithSampleRate:48000,channels:2),
+              let buf = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(frames)),
+              let p = buf.floatChannelData else {throw R9.Failure.invalid}
+        buf.frameLength = buf.frameCapacity
+        for i in 0..<frames {
+            p[0][i] = fixed[i%fixed.count].x
+            p[1][i] = fixed[i%fixed.count].y
+        }
+        let summary = try R9.prepare(buf,options:R9.Options(),ceiling:-1,cancel:{false},report:{_ in})
+        let seam = (414*R9.step-R9.overlap)..<(414*R9.step)
+        let power = seam.reduce(0.0){$0+Double(p[0][$1]*p[0][$1]+p[1][$1]*p[1][$1])}
+        print("R9CHECK long playback",summary,"overlap energy",power)
+        check(power>1e-6 && Int(buf.frameLength)==frames,"long crossfade")
         if errors>0 { exit(1) }
     }
 }

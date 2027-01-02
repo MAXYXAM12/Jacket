@@ -9,6 +9,7 @@ extension R9 {
         var uncertain = false
         var support = 1.0
         var probability:Double?
+        var driftScores = [Double]()
         init(_ pos:[[Double]],_ kind:String,_ active:[[Bool]]? = nil) {
             paths = pos; method = kind
             seen = active ?? pos.map { Array(repeating:true,count:$0.count) }

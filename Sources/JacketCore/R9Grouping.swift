@@ -130,10 +130,18 @@ extension R9 {
             return Tracks(p,"spectral")
         }
         guard abs(id)<=0.16 else { return nil }
-        let slice = (-18...18).map{m[min(g.nt-1,max(0,k+$0))]}
-        guard let y = SceneEncounter.predict(slice),
-              let lo = SceneEncounter.predict(slice,drift:-0.009),
-              let hi = SceneEncounter.predict(slice,drift:0.009) else { return nil }
+        // Shift real frames before endpoint replication. At k = 14...17 a
+        // repeated endpoint must receive the same shift as the original.
+        func slice(_ speed:Double)->[SceneMoment] {
+            (-18...18).map { offset in
+                let j = min(g.nt-1,max(0,k+offset))
+                var v = m[j]; v.angle += speed*Double(j-k)
+                return v
+            }
+        }
+        guard let y = SceneEncounter.predict(slice(0)),
+              let lo = SceneEncounter.predict(slice(-0.009)),
+              let hi = SceneEncounter.predict(slice(0.009)) else { return nil }
         var offsets = [Double]()
         for (j,t) in [k-5,k-3,k-2,k+2,k+3,k+5].enumerated() {
             let v = y.contrast[j]
@@ -156,7 +164,7 @@ extension R9 {
             p[0][t] = clip(centers[t]-s,-1,1); p[1][t] = clip(centers[t]+s,-1,1)
         }
         var result = Tracks(p,"moment")
-        result.probability = y.turn
+        result.probability = y.turn; result.driftScores = [lo.turn,hi.turn]
         let robust = y.turn>=0.5 ? min(lo.turn,hi.turn)>0.72 : max(lo.turn,hi.turn)<0.28
         result.uncertain = abs(y.turn-0.5)<0.4 || !robust
         return result

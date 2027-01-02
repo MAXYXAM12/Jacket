@@ -254,6 +254,15 @@ extension R9 {
     static func infer(_ x:PCM,online:Bool=false,cancel:()->Bool = {false})throws->Block {
         guard !x.isEmpty,x.allSatisfy({$0.x.isFinite && $0.y.isFinite}) else { throw Failure.invalid }
         if cancel() { throw Failure.cancelled }
+        if !x.contains(where:{$0 != .zero}) {
+            return Block(tracks:Tracks([],"R4"),images:[],solver:"R4",aggregate:x)
+        }
+        if x.count<4096 {
+            // As in engine.estimate, fix the long HPSS window and trim after synthesis.
+            let padded = x+PCM(repeating:.zero,count:4096-x.count)
+            let direct = try fallback(padded,Grid(padded),cancel)
+            return Block(tracks:Tracks([],"R4"),images:[],solver:"R4",aggregate:Array(direct.prefix(x.count)))
+        }
         let g = try Grid(x)
         if x.count>=48000 {
             let (tr,d) = track(g)
