@@ -112,7 +112,8 @@ extension R9 {
     }
 
     // The Lab preserves IDs within each <=24 s selection. Longer tracks use overlapped
-    // scenes with new local IDs. A manual move is never recycled onto another selection.
+    // scenes. Optional state carries only reliable independent centers forward.
+    // A manual move is never recycled onto a later selection.
     static func prepare(_ buffer:AVAudioPCMBuffer,options:Options,ceiling:Double?,cancel:()->Bool,
                         report:(String)->Void)throws->String {
         let rate = Int(buffer.format.sampleRate.rounded()), total = Int(buffer.frameLength)
@@ -122,13 +123,14 @@ extension R9 {
         let length = total<=24*rate ? total : 414*step*rate/48000
         let fade = overlap*rate/48000
         var start = 0, peak:Float = 0, maxLanes = 0, sections = 0
+        let continuity = options.handoff && total>24*rate ? Continuity() : nil
         var tail = PCM(), ids = [Int]()
         while start<total {
             if cancel() { throw Failure.cancelled }
             let stop = min(start+length,total), count = stop-start
             report("R9 · 场景分析 " + String(start/rate) + "–" + String(stop/rate) + " s")
             let input = (start..<stop).map{SIMD2<Float>(src[0][$0],src[1][$0])}
-            let scene = try analyze(input,rate:rate,options:options,cancel:cancel)
+            let scene = try analyze(input,rate:rate,options:options,continuity:continuity,cancel:cancel)
             maxLanes = max(maxLanes,scene.lanes.count); sections += 1
             ids = scene.controls
             report("R9 · Apple HRTF HQ · " + String(scene.lanes.count) + " 路对象 + 立体声底层")
@@ -153,7 +155,8 @@ extension R9 {
                 for i in 0..<total { src[0][i] *= scale; src[1][i] *= scale }
             }
         }
+        let linkSummary = continuity.map{" · 跨场景续接 \($0.carried) 次"} ?? ""
         return "Apple HRTF HQ · R9 · 最多 \(maxLanes) 路对象 + 双声道底层 · " +
-            (sections==1 ? "可控组 \(ids)" : "\(sections) 个重叠场景")
+            (sections==1 ? "可控组 \(ids)" : "\(sections) 个重叠场景") + linkSummary
     }
 }

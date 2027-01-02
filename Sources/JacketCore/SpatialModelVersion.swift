@@ -31,6 +31,8 @@ public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     public var objectScene = false
     public var objectOnline = false
     public var anonymousPair = false
+    public var followPairMotion = false
+    public var continueObjects = false
     public var objectSend = 0.85
     public var objectSpread = 1.0
     public var nextScene = false
@@ -43,13 +45,15 @@ public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case objectScene, objectOnline, anonymousPair, objectSend, objectSpread, nextScene, nextMix, parametricScene, softYawLimit
+        case objectScene, objectOnline, anonymousPair, followPairMotion, continueObjects, objectSend, objectSpread, nextScene, nextMix, parametricScene, softYawLimit
     }
 
     public init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
         objectScene = try c.decodeIfPresent(Bool.self, forKey: .objectScene) ?? false
+        followPairMotion = try c.decodeIfPresent(Bool.self,forKey:.followPairMotion) ?? false
+        continueObjects = try c.decodeIfPresent(Bool.self,forKey:.continueObjects) ?? false
         anonymousPair = try c.decodeIfPresent(Bool.self, forKey: .anonymousPair) ?? false
         objectOnline = try c.decodeIfPresent(Bool.self, forKey: .objectOnline) ?? false
         objectSend = try c.decodeIfPresent(Double.self, forKey: .objectSend) ?? 0.85

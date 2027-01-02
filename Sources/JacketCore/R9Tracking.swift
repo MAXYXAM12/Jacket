@@ -10,6 +10,7 @@ extension R9 {
         var support = 1.0
         var probability:Double?
         var driftScores = [Double]()
+        var motion:PairMotion? = nil
         init(_ pos:[[Double]],_ kind:String,_ active:[[Bool]]? = nil) {
             paths = pos; method = kind
             seen = active ?? pos.map { Array(repeating:true,count:$0.count) }

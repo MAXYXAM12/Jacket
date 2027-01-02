@@ -251,7 +251,7 @@ extension R9 {
         restoreEdges(&out,nt)
         return out
     }
-    static func infer(_ x:PCM,online:Bool=false,cancel:()->Bool = {false})throws->Block {
+    static func infer(_ x:PCM,online:Bool=false,motion:Bool=false,cancel:()->Bool = {false})throws->Block {
         guard !x.isEmpty,x.allSatisfy({$0.x.isFinite && $0.y.isFinite}) else { throw Failure.invalid }
         if cancel() { throw Failure.cancelled }
         if !x.contains(where:{$0 != .zero}) {
@@ -265,7 +265,7 @@ extension R9 {
         }
         let g = try Grid(x)
         if x.count>=48000 {
-            let (tr,d) = track(g)
+            let (tr,d) = track(g,motion:motion)
             if let tr {
                 var block = try moving(g,tr,d,online,cancel)
                 if tr.method=="span" { block.aggregate = try fixed(g,cancel)?.images.reduce(PCM(repeating:.zero,count:x.count)){sum,v in zip(sum,v).map{$0+$1}} ?? fallback(x,g,cancel) }

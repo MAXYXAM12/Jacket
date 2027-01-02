@@ -7,6 +7,7 @@ import AVFAudio
     enum Usage: Error { case arguments, existingDirectory, unsupportedStereo, output }
     struct Record: Codable {
         let start48:Int, ids:[Int], solver:String, method:String
+        let motionCenter:[Double]?, motionSupport:[Double]?
         let uncertain:Bool, turn:Double?, driftScores:[Double], paths:[[Double]], observed:[[Bool]], objective:[Double]
     }
     struct Lane: Codable {
@@ -99,6 +100,11 @@ import AVFAudio
                 let scores = b.driftScores.map{String(format:"%.4f",$0)}.joined(separator:" / ")
                 html += "<p>左右平移复核 \(scores)</p>"
             }
+            if let c = b.motionCenter,let support = b.motionSupport {
+                let span = ((c.max() ?? 0)-(c.min() ?? 0))*report.options.width
+                let mean = support.reduce(0,+)/Double(max(1,support.count))
+                html += "<p>共同移动范围 \(String(format:"%.1f",span))° · 平均观测权重 \(String(format:"%.2f",mean))</p>"
+            }
             if b.uncertain { html += "<p>身份不确定，禁止单独移动。匿名渲染的通道在报告中标为组 0。</p>" }
             if !b.paths.isEmpty {
                 html += "<svg viewBox='0 0 800 200'><path d='M0 100H800' stroke='#617884'/>"
@@ -138,6 +144,7 @@ import AVFAudio
             case "--width": options.width = try number()
             case "--spread": options.spread = try number()
             case "--send": options.send = try number()
+            case "--motion": options.followMotion = true; options.anonymous = true
             case "--anonymous": options.anonymous = true
             case "--online": options.online = true
             case "--solver":
@@ -170,6 +177,7 @@ import AVFAudio
         let scene = try R9.analyze(x,rate:rate,options:options,inspect:{ start,b,ids in
             let tr = b.tracks
             records.append(Record(start48:start,ids:ids,solver:b.solver,method:tr.method,
+                motionCenter:tr.motion?.center,motionSupport:tr.motion?.confidence,
                 uncertain:tr.uncertain,turn:tr.probability,driftScores:tr.driftScores,paths:tr.paths,observed:tr.seen,objective:b.loss))
             if export {
                 let direct = b.aggregate ?? b.images.reduce(R9.PCM(repeating:.zero,count:b.images.first?.count ?? 0)) { v,image in
@@ -235,7 +243,7 @@ import AVFAudio
         do { try run() }
         catch {
             print("R9Lab --check-hq")
-            print("R9Lab input.wav new-directory [--seconds 12] [--start 0] [--send 0.85] [--spread 1] [--width 45] [--yaw 0] [--place id az el] [--online] [--anonymous] [--analyze] [--scene] [--compare]")
+            print("R9Lab input.wav new-directory [--seconds 12] [--start 0] [--send 0.85] [--spread 1] [--width 45] [--yaw 0] [--place id az el] [--online] [--anonymous] [--motion] [--analyze] [--scene] [--compare]")
             print(error); exit(1)
         }
     }

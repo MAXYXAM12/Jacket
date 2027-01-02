@@ -133,7 +133,7 @@ extension R9 {
         out.uncertain = !sparse || abs(s)<0.028
         return out
     }
-    static func track(_ g:Grid)->(Tracks?,Detection) {
+    static func track(_ g:Grid,motion:Bool=false)->(Tracks?,Detection) {
         let d = Detection(g)
         var tr = follow(d.frames)
         if d.purity>0.62 { tr = reunite(d.frames,tr) }
@@ -150,6 +150,6 @@ extension R9 {
                 if let bands { tr = bands }
             }
         }
-        return (encounter(g,d,tr) ?? tr,d)
+        return (encounter(g,d,tr,motion:motion) ?? tr,d)
     }
 }

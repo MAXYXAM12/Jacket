@@ -585,6 +585,14 @@ struct SpatialStudioView: View, Equatable {
             Toggle("R11 实验 · 匿名双源",isOn:binding(\.experiments.anonymousPair))
             Text(draft.experiments.anonymousPair ? "交会前后身份难以分辨时，保留通过检查的左右位置，禁止单独移动。其他不确定成分留在底层。" : "身份不确定的对象留在双声道底层。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if draft.experiments.anonymousPair {
+                Toggle("R12 实验 · 跟随双源共同移动",isOn:binding(\.experiments.followPairMotion))
+                Text("按各频带的空间分布估计两路声音的共同偏移。线索不足时沿用原轨迹。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+            Toggle("R12 实验 · 长曲跨场景续接",isOn:binding(\.experiments.continueObjects))
+            Text("超过 24 秒时，尝试延续重叠区中可信的独立对象。匿名双源和合组对象不跨场景续接。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             Text("固定头位 · 整曲预渲染，分析期间需要等待。关闭侧向展开可对比单点渲染。外部输入使用双音箱。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }

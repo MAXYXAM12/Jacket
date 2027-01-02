@@ -94,7 +94,7 @@ extension R9 {
         return inner(l,r)
     }
 
-    static func encounter(_ g:Grid,_ d:Detection,_ old:Tracks?)->Tracks? {
+    static func encounter(_ g:Grid,_ d:Detection,_ old:Tracks?,motion:Bool=false)->Tracks? {
         guard g.nt>=37, g.n>0.00016, g.n<0.08, d.quad<=0.075 else { return nil }
         let threshold = max(9*g.n,0.035*(g.level.max() ?? 0))
         let active = g.level.indices.filter{g.level[$0]>threshold}
@@ -167,6 +167,9 @@ extension R9 {
         result.probability = y.turn; result.driftScores = [lo.turn,hi.turn]
         let robust = y.turn>=0.5 ? min(lo.turn,hi.turn)>0.72 : max(lo.turn,hi.turn)<0.28
         result.uncertain = abs(y.turn-0.5)<0.4 || !robust
+        if motion && result.uncertain {
+            result.motion = chordMotion(g,active,m,q,centers,gaps,k)
+        }
         return result
     }
 }

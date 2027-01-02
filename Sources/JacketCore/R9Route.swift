@@ -5,6 +5,7 @@ extension R9 {
         var send = 0.85, spread = 1.0, width = 45.0, yaw = 0.0
         var online = false
         var anonymous = false
+        var followMotion = false, handoff = false
         var placements = [Int:Move]()
         struct Move: Codable, Equatable, Sendable {
             var azimuth:Double, elevation:Double
@@ -181,18 +182,20 @@ extension R9 {
         }
     }
     static func analyze(_ input:PCM,rate:Int,options:Options = Options(),
-                        cancel:()->Bool = {false}, inspect:((Int,Block,[Int])->Void)? = nil)throws->Scene {
+                        continuity:Continuity? = nil,cancel:()->Bool = {false}, inspect:((Int,Block,[Int])->Void)? = nil)throws->Scene {
         guard [44100,48000,88200,96000,176400,192000].contains(rate),
               !input.isEmpty,input.count<=24*rate,input.allSatisfy({$0.x.isFinite && $0.y.isFinite}),
               (0...1).contains(options.send),(0...1).contains(options.spread),
               SceneWeights.values.count==9081,R9PriorWeights.values.count==701 else { throw Failure.invalid }
         let x = convert(input,rate,48000), nt = (x.count+step-1)/step
+        var incoming = [Int]()
         var lockedPairs = [[Int]]()
         var prev:Link?, start = 0, groups = [Int:Int](), excluded = Set<Int>()
         var paths = [[Double]](), images = [PCM](), methods = [String]()
         while true {
             let end = min(x.count,start+window)
-            let b = try infer(Array(x[start..<end]),online:options.online,cancel:cancel)
+            let b = try infer(Array(x[start..<end]),online:options.online,motion:options.anonymous && options.followMotion,cancel:cancel)
+            if start==0,let continuity {incoming = continuity.candidates(b)}
             methods.append(b.solver)
             var ids = prev?.match(b) ?? Array(repeating:0,count:b.images.count)
             for j in ids.indices where ids[j]==0 {
@@ -217,11 +220,14 @@ extension R9 {
                 let v = sin((Double(j)+0.5)*rad/Double(overlap))
                 return v*v
             }
+            // Motion adjusts anonymous rendering only. Keep all original
+            // image estimates, scores and named controls untouched.
+            let renderPaths = b.tracks.motion?.paths ?? b.tracks.paths
             for j in ids.indices {
                 let id = ids[j]-1
                 for i in b.images[j].indices { images[id][start+i] += b.images[j][i]*Float(weight(i)) }
-                for t in b.tracks.paths[j].indices {
-                    let i = start/step+t, old = paths[id][i], p = b.tracks.paths[j][t]
+                for t in renderPaths[j].indices {
+                    let i = start/step+t, old = paths[id][i], p = renderPaths[j][t]
                     paths[id][i] = old.isFinite ? old+(p-old)*weight(t*step) : p
                 }
             }
@@ -244,6 +250,7 @@ extension R9 {
             for lane in lanes { lane.project(&scene.bed,rate,-1) }
             scene.lanes += lanes
         }
+        continuity?.join(&scene,incoming,prev,groups)
         let restored = scene.remix()
         var sum = 0.0
         for i in input.indices {
