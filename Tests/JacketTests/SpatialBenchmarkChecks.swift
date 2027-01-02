@@ -480,6 +480,14 @@ func checkSpatialLabBinaural() async throws {
     cleanDirect.next.backend = .hrtfHQ
     cleanDirect.normalize()
 
+    // The NNLS statistic counts contributions at |azimuth| >= 45 degrees.
+    // Isolate geometry with the same dry pipeline and a known outer basis pair.
+    // A diffuse room can reduce IACC without increasing direct side mass.
+    var wideDirect = cleanDirect
+    wideDirect.sideAzimuthDeg = 60
+    wideDirect.layoutAzimuths = LayoutAzimuthMemory(all: 60)
+    wideDirect.normalize()
+
     var reverbHeavy = cleanDirect
     reverbHeavy.roomEnabledAcrossLayouts = true
     reverbHeavy.next.room = .apple
@@ -512,6 +520,7 @@ func checkSpatialLabBinaural() async throws {
         SpatialCandidateInput(id: "bl-adapt-ref", label: "自适应参考", settings: SpatialSettings.adaptiveReference),
         SpatialCandidateInput(id: "bl-ext", label: "外化扩散+房间", settings: extCandidate),
         SpatialCandidateInput(id: "bl-reverb-heavy", label: "重混响双音箱", settings: reverbHeavy),
+        SpatialCandidateInput(id: "bl-wide-direct", label: "干净双音箱 60° HRTF HQ", settings: wideDirect),
     ]
 
     let outcomes = try await SpatialBinauralLab.evaluate(
@@ -556,8 +565,8 @@ func checkSpatialLabBinaural() async throws {
                   "bone-dry directStereo externalization (\(clean.scores.externalization)) must be lower than externalized candidate (\(ext.scores.externalization))")
     try sblExpect(ext.metrics.lateIacc < clean.metrics.lateIacc || ext.metrics.wrapAroundFraction > clean.metrics.wrapAroundFraction + 0.1,
                   "externalization candidate must have lower lateIacc or higher wrapAroundFraction than dry direct")
-    try sblExpect(clean.metrics.wrapAroundFraction < 0.2 && ext.metrics.wrapAroundFraction > clean.metrics.wrapAroundFraction,
-                  "clean direct wrapAroundFraction should be low and lower than wide diffuse wrap (\(clean.metrics.wrapAroundFraction) vs \(ext.metrics.wrapAroundFraction))")
+    try sblExpect(clean.metrics.wrapAroundFraction < 0.2 && results[4].metrics.wrapAroundFraction > clean.metrics.wrapAroundFraction + 0.1,
+                  "dry 30° wrapAroundFraction should be low and lower than dry 60° wrap (\(clean.metrics.wrapAroundFraction) vs \(results[4].metrics.wrapAroundFraction))")
     try sblExpect(clean.metrics.frontIldSpanDb >= 18 && adaptRef.metrics.frontIldSpanDb >= 18, "clean ±30° front ILD span should be >= 18 dB")
 
     // Optimizer A: pure CPU (allowAppleBinaural = false) determinism + structure/held-out fields.

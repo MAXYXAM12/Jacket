@@ -46,16 +46,37 @@ import Foundation
         }
         try expect(error < 0.000001 && center > 0.01,"LCR reconstruction and active center")
         print("Next R10",rate,"remix",error,"center",center)
-        if rate == 48000 {
-            let input = dir.appendingPathComponent("input.caf")
+        if rate == 48000 || rate == 96000 {
+            let input = dir.appendingPathComponent("input-\(Int(rate)).caf")
             do {
                 let f = try AVAudioFile(forWriting:input,settings:fmt.settings,commonFormat:.pcmFormatFloat32,interleaved:false)
                 try f.write(from:src)
             }
-            let dest = dir.appendingPathComponent("output.wav")
+            let dest = dir.appendingPathComponent("output-\(Int(rate)).wav")
             let result = try await SpatialWAVExport.write(source:input,to:dest,settings:SpatialExportSettings(spatial:s))
             try expect(result.samplePeak > 0 && !result.usedCustomRenderer && result.frames == Int64(n),"Apple HQ offline export")
-            print("Next HQ export",result.frames,result.samplePeak)
+            print("Next HQ export",rate,result.frames,result.samplePeak)
+            let file = try AVAudioFile(forReading: dest)
+            let buf = try require(AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:AVAudioFrameCount(n)),"read back HQ")
+            try file.read(into:buf)
+            let pcm = try require(buf.floatChannelData,"read back planes")
+            try expect(Int(buf.frameLength) == n && file.processingFormat.sampleRate == rate,"HQ export rate and duration")
+            for hz in [100.0,1500.0] {
+                var power = 0.0
+                for channel in 0..<2 {
+                    var re = 0.0, im = 0.0
+                    for i in Int(rate*0.1)..<Int(rate*0.5) {
+                        let phase = 2*Double.pi*hz*Double(i)/rate
+                        let value = Double(pcm[channel][i])
+                        re += value*cos(phase)
+                        im += value*sin(phase)
+                    }
+                    power += re*re + im*im
+                }
+                let amplitude = sqrt(2*power)/(rate*0.4)
+                try expect(amplitude.isFinite && amplitude > 1e-6,"missing test frequency")
+                print("Next HQ tone",rate,hz,amplitude)
+            }
         }
         for i in 0..<n { x[1][i] = -x[0][i] }
         let anti = try require(SpatialPreprocessor.process(stereo:src,config:config),"anti")
