@@ -38,7 +38,7 @@ import AVFAudio
     }
     // bench6.score specialized to two complete reference trajectories, using
     // position and visibility for assignment (never waveform similarity).
-    static func score(_ b:R9.Block,_ url:URL,_ n:Int)throws->(Double,Double) {
+    static func pairedErrors(_ b:R9.Block,_ url:URL,_ n:Int)throws->(Double,Double) {
         let nt = (n+R9.step-1)/R9.step
         let data = try Data(contentsOf:url)
         var truth = R9.PCM(repeating:.zero,count:2*n+nt)
@@ -102,7 +102,7 @@ import AVFAudio
             })
             let bed = sqrt(scene.bed.reduce(0.0){$0+R9.norm(R9.V($1))})
             guard let block else {throw R9.Failure.invalid}
-            let (individual,direct) = try score(block,url.deletingPathExtension().appendingPathExtension("truth"),x.count)
+            let (individual,direct) = try pairedErrors(block,url.deletingPathExtension().appendingPathExtension("truth"),x.count)
             let delta = max(abs(individual-r.parts),abs(direct-r.dry))
             if !delta.isFinite || delta>0.0001 { print("R9CHECK score mismatch",r.name,r.seed,individual,direct); mismatch += 1 }
             parts.append(individual); dry.append(direct); largest = max(largest,delta)

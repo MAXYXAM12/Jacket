@@ -21,16 +21,18 @@ jobs:
           swift --version
           swiftc -whole-module-optimization -typecheck Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R9Parity.swift
           swiftc -O -whole-module-optimization Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R9Parity.swift -o "$RUNNER_TEMP/r9"
-          "$RUNNER_TEMP/r9"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Recreate synthetic input only and verify Swift on 96 paired cases
+      - name: Recreate synthetic inputs and separate reference stems
         run: |
           python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.17.0
           python Scripts/R9Fixtures.py "$RUNNER_TEMP/probes"
+      - name: Score Swift on 96 paired cases
+        run: |
           "$RUNNER_TEMP/r9" "$RUNNER_TEMP/probes"
       - name: Verify native Apple HQ, track controls, report and online mode
+        if: ${{ !cancelled() }}
         run: |
           swiftc -O -whole-module-optimization Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R9Lab.swift -o "$RUNNER_TEMP/r9lab"
           cd "$RUNNER_TEMP"
@@ -53,6 +55,10 @@ jobs:
               hz,x=read("scene/"+key+".wav")
               assert hz==48000 and x.shape==(153600,2) and np.isfinite(x).all() and x.any()
           PY
+      - name: Validate native probes, six output rates, live and long playback
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/r9"
   player:
     runs-on: macos-26
     timeout-minutes: 35
