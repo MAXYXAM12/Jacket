@@ -1,0 +1,33 @@
+name: Jacket Next R10 preview
+on:
+  push:
+    branches: ['integration/jacket-next-r10-20270102']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: next-r10-preview
+  cancel-in-progress: true
+jobs:
+  preview:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify Swift, Apple HQ and disk image
+        run: |
+          set -eo pipefail
+          xcodebuild -version
+          swift --version
+          zsh Scripts/package.sh --dmg
+          (cd dist && shasum -a 256 -c Jacket-Next-R10.dmg.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jacket-Next-R10
+          path: |
+            dist/Jacket-Next-R10.dmg
+            dist/Jacket-Next-R10.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0

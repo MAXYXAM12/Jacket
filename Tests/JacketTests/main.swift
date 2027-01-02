@@ -1085,6 +1085,13 @@ if CommandLine.arguments.contains("--integration-15") {
     do { try checkIntegration15(); exit(0) } catch { print("FAIL",error); exit(1) }
 }
 
+if CommandLine.arguments.contains("--next-scene") {
+    Task { @MainActor in
+        do { try await checkNextScene(); exit(0) }
+        catch { print("FAIL", error); exit(1) }
+    }
+    dispatchMain()
+}
 if CommandLine.arguments.contains("--spatial-wav-export") {
     Task { @MainActor in
         do { try await checkSpatialWAVExport(); exit(0) }

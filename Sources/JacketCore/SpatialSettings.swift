@@ -133,6 +133,24 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var next = AppleSpatialOptions()
     public var modelVersion: String
     public var experiments = SpatialExperimentOptions()
+    public var usesNextScene: Bool { layout == .msThree && experiments.nextScene }
+    public var sceneTitle: String { usesNextScene ? "Next R10 · L/C/R" : layout.title }
+
+    public mutating func activateNextScene() {
+        selectLayout(.msThree)
+        enabled = true
+        experiments.nextScene = true
+        sideAzimuthDeg = 45
+        centerElevationMeters = 0
+        sideElevationMeters = 0
+        centerDistanceFactor = 1
+        sideDistanceFactor = 1
+        roomEnabledAcrossLayouts = false
+        next.backend = .hrtfHQ
+        progressiveStart = false
+        streamingAnalysis = false
+        normalize()
+    }
     public var layoutAzimuths = LayoutAzimuthMemory()
     public var progressiveStart = true
     public var streamingAnalysis = false
@@ -355,6 +373,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     }
     public mutating func selectLayout(_ value: SpatialLayout) {
         let previousRoom = roomEnabledAcrossLayouts
+        if value != .msThree { experiments.nextScene = false }
         if value != layout {
             layoutAzimuths.set(sideAzimuthDeg, for: layout)
             let remembered = layoutAzimuths.angle(for: value) ?? sideAzimuthDeg
@@ -504,6 +523,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
 
 public struct SpatialPrepConfig: Equatable, Sendable {
+    public var nextMix: Double? = nil
     public var midSend = 1.0
     public var sideSend = 1.0
     public var streaming = false
@@ -613,7 +633,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
     /// do not unnecessarily decode/render the current track again.
     public init(settings: SpatialSettings) {
         let defaults = SpatialSettings()
-        let ms = settings.layout == .msThree
+        let ms = settings.layout == .msThree && !settings.usesNextScene
         let cf = settings.layout.usesCrossfeed
         let tail = settings.usesCalibratedRoom && settings.next.lateEnabled
         let adaptive = settings.layout == .adaptive
@@ -650,6 +670,7 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             lateLevelDb: tail ? settings.lateLevelDb : defaults.lateLevelDb,
             lateDampingHz: tail ? settings.lateDampingHz : defaults.lateDampingHz
         )
+        nextMix = settings.usesNextScene ? settings.experiments.nextMix : nil
         separateTail = tail
         modelVersion = model ? settings.effectiveModelVersion : SpatialModelVersion.legacy
         fdnEnabled = tail && settings.next.fdnEnabled

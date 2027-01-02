@@ -189,6 +189,15 @@ public enum SpatialPreprocessor {
                   let (nBuf, n) = makeMono() else { return nil }
             let left = source[0]
             let right = source[1]
+            if let amount = config.nextMix {
+                work?.stage("Next R10 · 声像分析与三路重建")
+                guard let processor = NextSceneProcessor(rate: fs),
+                      processor.process(left: left, right: right, center: m,
+                                        outL: s, outR: n, count: frames,
+                                        amount: amount, cancelled: isCancelled) else { return nil }
+                probe?("nextLCR", fs, 0..<frames, [UnsafePointer(s), UnsafePointer(m), UnsafePointer(n)])
+                return SpatialChannels(layout: .msThree, buffers: [mBuf,sBuf,nBuf], monoFormat: monoFormat)
+            }
             let cg = Float(config.centerGain)
             for i in 0..<frames {
                 m[i] = (left[i] + right[i]) * 0.5 * cg

@@ -9,7 +9,7 @@ extension PreparedAudio {
         if usesPreparedBinauralBuffer { parts.append("自定义 HRIR / BRIR") }
         else if s.enabled && s.layout == .crossfeed { parts.append("Crossfeed") }
         else if s.enabled {
-            parts.append(s.layout.title)
+            parts.append(s.sceneTitle)
             if s.layout.hasPointSources {
                 parts.append(String(format:"±%.0f°",s.sideAzimuthDeg))
             }
@@ -19,7 +19,8 @@ extension PreparedAudio {
                 let wet = s.hasArtificialRoomWetSignal
                 parts.append(wet ? s.effectiveRoomEngine.rawValue : "房间已开启 · 无湿声发送")
             }
-            if s.layout == .msThree { parts.append(String(format:"S ×%.2f",s.sideGain)) }
+            if s.usesNextScene { parts.append(String(format:"Next R10 · %.0f%%",s.experiments.nextMix * 100)) }
+            else if s.layout == .msThree { parts.append(String(format:"S ×%.2f",s.sideGain)) }
         }
         if truncatedFrames > 0 { parts.append("解码不完整") }
         return parts.joined(separator:" · ")

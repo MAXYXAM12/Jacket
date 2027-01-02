@@ -172,6 +172,10 @@ public final class LiveInputSession: ObservableObject {
         var config=settings
         var notes=[String]()
         if !config.enabled { config.layout = .crossfeed; notes.append("空间音频关闭：直通") }
+        if config.enabled && config.usesNextScene {
+            config.selectLayout(.directStereo)
+            notes.append("Next R10 仅支持本地文件，实时输入使用虚拟双音箱 HRTF HQ")
+        }
         if config.layout == .msThree && config.enabled { notes.append("实时 M/S 使用因果分频，本地使用零相位分频") }
         if config.layout == .adaptive && config.enabled {
             notes.append("连续 STFT · 因果版：\(config.primaryAmbientAlgorithm.title)")

@@ -562,7 +562,9 @@ public final class AudioPlayer: ObservableObject {
             savedSpatial.normalize()
             spatialSettings = savedSpatial
         } else {
-            spatialSettings = .firstLaunchDefaults
+            var initial = SpatialSettings.firstLaunchDefaults
+            if JacketAppVariant.isNext { initial.activateNextScene() }
+            spatialSettings = initial
         }
         spatialRenderer = SpatialRenderer(engine: engine)
         if UserDefaults.standard.object(forKey: "dsp.peakProtection") == nil {
@@ -2789,7 +2791,7 @@ public final class AudioPlayer: ObservableObject {
             return prepared.effectivePath(settings:s,converter:srcMode)
         }
         let state = isLoading ? "正在准备" : (connectedSpatial ? "空间图已连接" : "待播放")
-        var parts = [s.layout.title, state, String(format: "%.1f kHz", playbackSampleRate / 1000)]
+        var parts = [s.sceneTitle, state, String(format: "%.1f kHz", playbackSampleRate / 1000)]
         if s.layout == .crossfeed {
             parts.append("无 HRTF")
         } else {
@@ -2797,7 +2799,8 @@ public final class AudioPlayer: ObservableObject {
             parts.append(s.effectiveBackend.rawValue)
             if s.layout == .adaptive { parts.append(s.effectiveAmbient.rawValue) }
             if s.effectiveRoomEnabled { parts.append(s.effectiveRoomEngine.rawValue) }
-            if s.layout == .msThree { parts.append(String(format: "S ×%.2f", s.sideGain)) }
+            if s.usesNextScene { parts.append(String(format:"Next R10 · %.0f%%",s.experiments.nextMix * 100)) }
+            else if s.layout == .msThree { parts.append(String(format:"S ×%.2f",s.sideGain)) }
         }
         return parts.joined(separator: " · ")
     }

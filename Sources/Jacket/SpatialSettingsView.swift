@@ -266,6 +266,7 @@ struct SpatialStudioView: View, Equatable {
                 ScrollView {
                     SettingsLazyStack(alignment: .leading, spacing: 12) {
                         Color.clear.frame(height: 0).id("studio-top-anchor")
+                        if scope == .spatialMain { nextSceneCard }
                         menuContent(reports: reports, reasons: rawReasons, proxy: proxy)
                     }
                     .padding(.horizontal, 20)
@@ -478,7 +479,7 @@ struct SpatialStudioView: View, Equatable {
                 if draft.layout == .adaptive {
                     adaptiveDecompositionSimpleCard(reasons: raw)
                 } else {
-                    nonPASimpleCard
+                    if !draft.usesNextScene { nonPASimpleCard }
                 }
                 SettingsCard("起播策略与分解独听", subtitle: "渐进起播写入草稿、应用后生效；独听为当前播放会话的即时试听，不改预设。", systemImage: "play.circle") {
                     startupExtrasContent
@@ -488,7 +489,7 @@ struct SpatialStudioView: View, Equatable {
                 if draft.layout == .adaptive {
                     adaptiveSendSimpleCard(reasons: raw)
                 } else if draft.layout == .msThree {
-                    msSimpleCard(reasons: raw, proxy: proxy)
+                    if !draft.usesNextScene { msSimpleCard(reasons: raw, proxy: proxy) }
                 } else {
                     SettingsCard("环境发送", subtitle: "当前方案不经过自适应 P/A 环境总线。", systemImage: "speaker.wave.3") {
                         Text(emptyStageMessage(for: .ambienceSend))
@@ -528,6 +529,43 @@ struct SpatialStudioView: View, Equatable {
         }
     }
 
+    private var nextSceneCard: some View {
+        SettingsCard("Jacket Next · R10", subtitle: "本地文件与 WAV 导出 · Apple HRTF HQ", systemImage: "waveform.path") {
+            HStack {
+                Button("Next 三路") { edit { $0.activateNextScene() } }
+                Button("双音箱") { edit {
+                    $0.enabled = true
+                    $0.selectLayout(.directStereo)
+                    $0.sideAzimuthDeg = 45
+                    $0.next.backend = .hrtfHQ
+                    $0.roomEnabledAcrossLayouts = false
+                } }
+                Button("P/A") { edit {
+                    $0.enabled = true
+                    $0.selectLayout(.adaptive)
+                    $0.next.backend = .hrtfHQ
+                    if $0.adaptiveAmbientBlend == 0 { $0.adaptiveAmbientBlend = 0.5 }
+                } }
+                Button("M/S") { edit {
+                    $0.enabled = true
+                    $0.experiments.nextScene = false
+                    $0.selectLayout(.msThree)
+                } }
+                Spacer()
+                Text(draft.enabled ? draft.sceneTitle : "关闭").font(.caption).foregroundStyle(.secondary)
+            }
+            if draft.usesNextScene {
+                HStack {
+                    Text("中置发送上限")
+                    Slider(value: binding(\.experiments.nextMix), in: 0...1, step: 0.05)
+                    Text(String(format: "%.0f%%", draft.experiments.nextMix*100)).monospacedDigit()
+                }
+                Text("570–8300 Hz 内按声像分配中置。其余信号保留在左右音箱。外部实时输入使用双音箱。修改后请应用草稿。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false, vertical:true)
+            }
+        }
+    }
+
     private var nonPASimpleCard: some View {
         SettingsCard("主声分解（当前方案未运行 P/A）", subtitle: "P/A 分解只在「自适应空间增强」方案下运行。", systemImage: "waveform") {
             Text("当前为「\(draft.layout.title)」：声音直接按当前拓扑渲染，不做主声/环境 STFT 分解。需要分离前景主声与环绕环境时，可切换到自适应方案。")
@@ -552,7 +590,7 @@ struct SpatialStudioView: View, Equatable {
         switch layout {
         case .adaptive: return "自适应空间增强（推荐 · 分离前景与环境）"
         case .directStereo: return "虚拟双音箱（经典音箱摆位）"
-        case .msThree: return "M/S 三路（强宽度 · 分频调侧）"
+        case .msThree: return draft.usesNextScene ? "Next R10 · L/C/R" : "M/S 三路（强宽度 · 分频调侧）"
         case .crossfeed: return "独立 Crossfeed（串音柔化 · 非 HRTF）"
         }
     }
@@ -575,7 +613,7 @@ struct SpatialStudioView: View, Equatable {
                 }
                 .id("param:layout")
 
-                Text(draft.layout.detail)
+                Text(draft.usesNextScene ? "Next R10 · 前方三点声源，保留立体声残差" : draft.layout.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -1123,7 +1161,7 @@ extension SpatialStudioView {
                 .frame(maxWidth: 440, alignment: .leading)
             }
             .id("param:layout")
-            Text(draft.layout.detail)
+            Text(draft.usesNextScene ? "Next R10 · 前方三点声源，保留立体声残差" : draft.layout.detail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1340,7 +1378,7 @@ extension SpatialStudioView {
             "next.ambient", "next.ambientAngle", "next.diffusionAmount"
         ]
         if crossfeedKeys.contains(key) { return draft.layout.usesCrossfeed }
-        if msKeys.contains(key) { return draft.layout == .msThree }
+        if msKeys.contains(key) { return draft.layout == .msThree && !draft.usesNextScene }
         if adaptiveKeys.contains(key) { return draft.layout == .adaptive }
         if key == "centerReverbBlend" { return draft.layout == .msThree }
         if key == "listeningPose" || key == "trackingEnabled" || key == "manualYawEnabled" || key == "manualYawDeg" || key == "trackerSource" {
@@ -1369,7 +1407,7 @@ extension SpatialStudioView {
             Divider()
             startupExtrasContent
         case .ambienceSend:
-            if draft.layout == .msThree {
+            if draft.layout == .msThree && !draft.usesNextScene {
                 Divider()
                 SideResponsePreview(settings: draft).equatable()
             }

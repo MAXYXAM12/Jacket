@@ -28,6 +28,8 @@ public enum SpatialModelVersion {
 /// `SpatialSettings` coding or breaks partial preset decoding.
 public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     /// E6: calibration-driven constant-power panner & target-coherence ambient map.
+    public var nextScene = false
+    public var nextMix = 0.60
     public var parametricScene = false
     /// E7: state-space subband filter/smoother prior feeding covariance analysis.
     /// 4.7: soft yaw compression past comfort zone instead of hard angle clamp.
@@ -36,18 +38,21 @@ public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case parametricScene, softYawLimit
+        case nextScene, nextMix, parametricScene, softYawLimit
     }
 
     public init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        nextScene = try c.decodeIfPresent(Bool.self, forKey: .nextScene) ?? false
+        nextMix = try c.decodeIfPresent(Double.self, forKey: .nextMix) ?? 0.60
         parametricScene = try c.decodeIfPresent(Bool.self, forKey: .parametricScene) ?? false
         softYawLimit = try c.decodeIfPresent(Bool.self, forKey: .softYawLimit) ?? false
         normalize()
     }
 
     public mutating func normalize() {
+        nextMix = nextMix.isFinite ? min(1,max(0,nextMix)) : 0.60
     }
 }
 

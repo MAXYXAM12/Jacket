@@ -20,6 +20,7 @@ print "Jacket SDK: $linked_sdk (active: $sdk_version)"
     print -u2 "Unexpected MusicUnderstanding.framework link in JacketAnalyzer"
     exit 1
 }
+"$bin/JacketChecks" --next-scene
 "$bin/JacketChecks" --dsp-only
 "$bin/JacketChecks" --apple-src
 "$bin/JacketChecks" --release-101
@@ -47,7 +48,8 @@ print "Jacket SDK: $linked_sdk (active: $sdk_version)"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")
-name="Jacket"
+name="Jacket Next R10"
+version="Next-R10"
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :JacketLocalExperiment' Resources/Info.plist 2>/dev/null || true)" == true ]]; then
     name="Jacket ${version} Lab"
 fi
@@ -60,6 +62,12 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/Jacket" "$bin/JacketAnalyzer" "$contents/MacOS/"
 cp Resources/Info.plist "$contents/"
+plist="$contents/Info.plist"
+plutil -replace CFBundleIdentifier -string app.jacket.audio.next.r10 "$plist"
+plutil -replace CFBundleName -string "$name" "$plist"
+plutil -replace CFBundleDisplayName -string "$name" "$plist"
+plutil -replace JacketLocalExperiment -bool true "$plist"
+plutil -replace CFBundleVersion -string "110" "$plist"
 if [[ "${JACKET_PROBE_LAB:-0}" == 1 ]]; then
     plist="$contents/Info.plist"
     plutil -replace CFBundleIdentifier -string app.jacket.audio.probelab "$plist"
@@ -113,7 +121,7 @@ if [[ "$1" == "--dmg" ]]; then
     fi
     # makehybrid adds synthetic FinderInfo despite xattr cleanup.
     # Remove only that catalog metadata from the signed app subtree.
-    hdiutil makehybrid -quiet -hfs -hfs-volume-name Jacket -o "$stage/source.dmg" "$image"
+    hdiutil makehybrid -quiet -hfs -hfs-volume-name "Jacket Next R10" -o "$stage/source.dmg" "$image"
     python3 Scripts/clean-hfs-finderinfo.py "$stage/source.dmg" "$name.app"
     python3 Scripts/clean-hfs-finderinfo.py "$stage/source.dmg" "$name.app" --verify
     hdiutil convert -quiet "$stage/source.dmg" -format UDZO -o "$stage/release.dmg"

@@ -69,7 +69,11 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
                                "置信保护 \(c.confidenceProtection ? "开" : "关")"]
                 }
             }
-            if c.layout == .msThree {
+            if let amount = c.nextMix {
+                layout = "Next R10 · L/C/R"
+                analysis = "时频声像 · 双源 MNMF · R9 交会判断"
+                fields.append(String(format:"中置发送上限 %.0f%% · 570–8300 Hz",amount*100))
+            } else if c.layout == .msThree {
                 analysis = "M/S · 四段互补零相位分频"
                 fields += [String(format:"实际分频 %.0f / %.0f / %.0f Hz · Mid ×%.2f · Side ×%.2f",c.bassMonoHz,c.sideMidCrossoverHz,c.hfSoftenFcHz,c.centerGain,c.sideGain)]
             }
@@ -79,7 +83,7 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
         var measurements: [PCMObservation] = []
         if let buffer { measurements.append(.sample(buffer,label:"SRC / 静态电平之后（双声道）")) }
         if let channels {
-            let labels = channels.layout == .msThree ? ["Mid 中置", "Side 左", "−Side 右"] :
+            let labels = c?.nextMix != nil ? ["中置 C","左 L","右 R"] : channels.layout == .msThree ? ["Mid 中置", "Side 左", "−Side 右"] :
                 ["前左 L", "前右 R", "前中 C", "内左", "内右"]
             for (i,b) in channels.buffers.enumerated() {
                 measurements.append(.sample(b,label:i < labels.count ? labels[i] : "前方声源 #\(i+1)"))
