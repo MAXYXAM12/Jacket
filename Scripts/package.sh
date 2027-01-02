@@ -43,8 +43,14 @@ print "Jacket SDK: $linked_sdk (active: $sdk_version)"
 "$bin/JacketChecks" --nextgen-models
 "$bin/JacketChecks" --pa-metric-selftest
 "$bin/JacketChecks" --spatial-lab-core
-"$bin/JacketChecks" --spatial-lab-binaural
-"$bin/JacketChecks" --spatial-corpus-core
+# On the R10 preview runner, keep slow optimizer checks as a separate
+# workflow step against this exact binary, after archiving the test DMG.
+if [[ "${JACKET_NEXT_DEFER_LAB:-0}" == 1 && "${GITHUB_ACTIONS:-}" == true ]]; then
+    print -r -- "NEXT_CHECKS=$bin/JacketChecks" >> "$GITHUB_ENV"
+else
+    "$bin/JacketChecks" --spatial-lab-binaural
+    "$bin/JacketChecks" --spatial-corpus-core
+fi
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/stage.XXXXXXXX")

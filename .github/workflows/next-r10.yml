@@ -21,7 +21,7 @@ jobs:
           set -eo pipefail
           xcodebuild -version
           swift --version
-          zsh Scripts/package.sh --dmg
+          JACKET_NEXT_DEFER_LAB=1 zsh Scripts/package.sh --dmg
           (cd dist && shasum -a 256 -c Jacket-Next-R10.dmg.sha256)
       - uses: actions/upload-artifact@v4
         with:
@@ -31,3 +31,9 @@ jobs:
             dist/Jacket-Next-R10.dmg.sha256
           if-no-files-found: error
           compression-level: 0
+
+      - name: Spatial corpus checks
+        run: '"$NEXT_CHECKS" --spatial-corpus-core'
+      - name: Binaural laboratory and optimizer performance
+        if: always() && env.NEXT_CHECKS != ''
+        run: '"$NEXT_CHECKS" --spatial-lab-binaural'
