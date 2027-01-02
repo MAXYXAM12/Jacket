@@ -19,5 +19,5 @@ jobs:
       - name: Typecheck native model
         run: |
           swift --version
-          swiftc -typecheck Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift
+          swiftc -whole-module-optimization -typecheck Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift
 

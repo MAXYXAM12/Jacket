@@ -63,7 +63,11 @@ extension R9 {
             for t in 0..<nt { for f in 0..<bins {
                 let i = t*bins+f
                 var h = H(n,n,0,0)
-                for j in 0..<k { h += design[t*k+j]*(a[t*k+j]*w[f*k+j]).sum() }
+                for j in 0..<k {
+                    let ta = t*k+j, fw = f*k+j
+                    let weight:Double = (a[ta]*w[fw]).sum()
+                    h += design[ta]*weight
+                }
                 let u = inv(h)
                 for j in 0..<k {
                     let d = design[t*k+j]
@@ -168,7 +172,10 @@ extension R9 {
                 var num = [V](repeating:.zero,count:k), den = num
                 for f in 0..<count {
                     var m = H(n,n,0,0)
-                    for j in 0..<k { m += d[j]*(w[f*k+j]*h[j]).sum() }
+                    for j in 0..<k {
+                        let power:Double = (w[f*k+j]*h[j]).sum()
+                        m += d[j]*power
+                    }
                     let u = inv(m), a = sandwich(u,c[c.startIndex+f])
                     for j in 0..<k {
                         let i = f*k+j, plus = max(0,trace(a,d[j])), minus = max(0,trace(u,d[j]))
