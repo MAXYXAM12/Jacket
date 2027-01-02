@@ -563,7 +563,7 @@ public final class AudioPlayer: ObservableObject {
             spatialSettings = savedSpatial
         } else {
             var initial = SpatialSettings.firstLaunchDefaults
-            if JacketAppVariant.isNext { initial.activateNextScene() }
+            if JacketAppVariant.isNext { initial.activateObjectScene() }
             spatialSettings = initial
         }
         spatialRenderer = SpatialRenderer(engine: engine)
@@ -2530,7 +2530,7 @@ public final class AudioPlayer: ObservableObject {
     /// 校准当前头位为正前方（yaw = 0）。
     @discardableResult
     public func calibrateSpatialCenter() -> Bool {
-        guard !previewingExport, spatialSettings.enabled, spatialSettings.layout.usesHeadTracking,
+        guard !previewingExport, spatialSettings.enabled, !spatialSettings.usesObjectScene, spatialSettings.layout.usesHeadTracking,
               spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return false }
         let ok: Bool
         switch spatialSettings.trackerSource {
@@ -2569,7 +2569,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func handleTrackedPose(yaw: Double, pitch: Double, roll: Double, position: SIMD3<Float> = .zero,timing:PoseTiming) {
-        guard !previewingExport, spatialSettings.enabled, spatialSettings.layout.usesHeadTracking, spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return }
+        guard !previewingExport, spatialSettings.enabled, !spatialSettings.usesObjectScene, spatialSettings.layout.usesHeadTracking, spatialSettings.trackingEnabled, !spatialSettings.manualYawEnabled else { return }
         lastPoseYaw = yaw
         lastPosePitch = pitch
         lastPoseRoll = roll
@@ -2799,7 +2799,8 @@ public final class AudioPlayer: ObservableObject {
             parts.append(s.effectiveBackend.rawValue)
             if s.layout == .adaptive { parts.append(s.effectiveAmbient.rawValue) }
             if s.effectiveRoomEnabled { parts.append(s.effectiveRoomEngine.rawValue) }
-            if s.usesNextScene { parts.append(String(format:"Next R10 · %.0f%%",s.experiments.nextMix * 100)) }
+            if s.usesObjectScene { parts.append("R9 动态对象") }
+            else if s.usesNextScene { parts.append(String(format:"Next R10 · %.0f%%",s.experiments.nextMix * 100)) }
             else if s.layout == .msThree { parts.append(String(format:"S ×%.2f",s.sideGain)) }
         }
         return parts.joined(separator: " · ")

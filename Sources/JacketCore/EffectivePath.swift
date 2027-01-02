@@ -6,7 +6,9 @@ extension PreparedAudio {
         let src = trace?.src ?? (!converted ? "同率" : filterInfo == nil ? converter.title :
             (converter == .jacket ? "Jacket SRC" : "Apple SRC → Jacket 回退"))
         var parts = [String(format:"%.4g kHz",buffer.format.sampleRate/1000),src]
-        if usesPreparedBinauralBuffer { parts.append("自定义 HRIR / BRIR") }
+        if usesPreparedBinauralBuffer && s.usesObjectScene {
+            parts.append(trace?.spatialParameters.last ?? "R9 动态对象 · Apple HRTF HQ")
+        } else if usesPreparedBinauralBuffer { parts.append("自定义 HRIR / BRIR") }
         else if s.enabled && s.layout == .crossfeed { parts.append("Crossfeed") }
         else if s.enabled {
             parts.append(s.sceneTitle)

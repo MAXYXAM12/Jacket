@@ -6,22 +6,27 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: next-r9-swift
+  group: next-swift-integration
   cancel-in-progress: true
 jobs:
   swift:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Typecheck native model
+      - name: Check Swift and compare R9 against Python references
         run: |
           swift --version
-          swiftc -whole-module-optimization -typecheck Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift
-
-      - name: Compare with Python R9 references
-        run: |
+          swiftc -whole-module-optimization -typecheck Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R9Parity.swift
           swiftc -O -whole-module-optimization Sources/JacketCore/{R9*,SceneEncounter,SceneWeights}.swift Scripts/R9Parity.swift -o "$RUNNER_TEMP/r9"
           "$RUNNER_TEMP/r9"
+      - name: Build Jacket and test both Next routes
+        if: always()
+        run: |
+          swift build -c release --disable-sandbox -debug-info-format none
+          bin="$(swift build -c release --show-bin-path)"
+          "$bin/JacketChecks" --next-scene
+          "$bin/JacketChecks" --spatial-wav-export
+          "$bin/JacketChecks" --live-input

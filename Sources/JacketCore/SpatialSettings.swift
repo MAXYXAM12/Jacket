@@ -134,9 +134,19 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var modelVersion: String
     public var experiments = SpatialExperimentOptions()
     public var usesNextScene: Bool { layout == .msThree && experiments.nextScene }
-    public var sceneTitle: String { usesNextScene ? "Next R10 · L/C/R" : layout.title }
+    public var usesObjectScene: Bool { usesNextScene && experiments.objectScene }
+    public var sceneTitle: String { usesObjectScene ? "Next · R9 动态对象" : usesNextScene ? "Next R10 · L/C/R" : layout.title }
 
+    public mutating func activateObjectScene() {
+        activateNextScene()
+        experiments.objectScene = true
+        trackingEnabled = false
+        manualYawEnabled = false
+        outputLimiter = false
+        normalize()
+    }
     public mutating func activateNextScene() {
+        experiments.objectScene = false
         selectLayout(.msThree)
         enabled = true
         experiments.nextScene = true
@@ -408,7 +418,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
     public var hasConfiguredRoomSend: Bool {
         effectiveRoomEnabled && (sideReverbBlend > 0 || (layout == .msThree && centerReverbBlend > 0))
     }
-    public var effectiveRoomEnabled: Bool { layout.supportsRoom && roomEnabledAcrossLayouts }
+    public var effectiveRoomEnabled: Bool { !usesObjectScene && layout.supportsRoom && roomEnabledAcrossLayouts }
     public var usesEarlyRoomStage: Bool {
         hasRoomSend && effectiveRoomEngine == .calibrated
     }
@@ -491,6 +501,14 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
         oneEuroDerivativeCutoff = clamp(oneEuroDerivativeCutoff, 0.05, 10)
         manualYawDeg = clamp(manualYawDeg, -180, 180)
         if !SpatialModelVersion.isKnown(modelVersion) { modelVersion = SpatialModelVersion.legacy }
+        if usesObjectScene {
+            next.backend = .hrtfHQ
+            trackingEnabled = false
+            progressiveStart = false
+            streamingAnalysis = false
+            sideAzimuthDeg = max(1,sideAzimuthDeg)
+            outputLimiter = false
+        }
         experiments.normalize()
         layoutAzimuths.normalize()
     }
@@ -523,6 +541,7 @@ public struct SpatialSettings: Codable, Equatable, Sendable {
 
 
 public struct SpatialPrepConfig: Equatable, Sendable {
+    var objectOptions: R9.Options? = nil
     public var nextMix: Double? = nil
     public var midSend = 1.0
     public var sideSend = 1.0
@@ -670,7 +689,11 @@ public struct SpatialPrepConfig: Equatable, Sendable {
             lateLevelDb: tail ? settings.lateLevelDb : defaults.lateLevelDb,
             lateDampingHz: tail ? settings.lateDampingHz : defaults.lateDampingHz
         )
-        nextMix = settings.usesNextScene ? settings.experiments.nextMix : nil
+        if settings.usesObjectScene {
+            objectOptions = R9.Options(send:settings.experiments.objectSend,spread:settings.experiments.objectSpread,
+                width:settings.sideAzimuthDeg,yaw:settings.manualYawEnabled ? settings.manualYawDeg : 0,
+                online:settings.experiments.objectOnline)
+        } else { nextMix = settings.usesNextScene ? settings.experiments.nextMix : nil }
         separateTail = tail
         modelVersion = model ? settings.effectiveModelVersion : SpatialModelVersion.legacy
         fdnEnabled = tail && settings.next.fdnEnabled

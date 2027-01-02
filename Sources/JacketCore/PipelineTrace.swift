@@ -69,7 +69,11 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
                                "置信保护 \(c.confidenceProtection ? "开" : "关")"]
                 }
             }
-            if let amount = c.nextMix {
+            if let o = c.objectOptions {
+                layout = "R9 动态对象"
+                analysis = "跨频分组 · 交会网络 · MNMF / 复协方差 EM · 多通道 Wiener"
+                fields.append(String(format:"对象发送 %.0f%% · 宽度 %.0f%% · ±%.0f°",o.send*100,o.spread*100,o.width))
+            } else if let amount = c.nextMix {
                 layout = "Next R10 · L/C/R"
                 analysis = "时频声像 · 双源 MNMF · R9 交会判断"
                 fields.append(String(format:"中置发送上限 %.0f%% · 570–8300 Hz",amount*100))
@@ -81,7 +85,7 @@ public struct PreparedTrace: Codable, Equatable, Sendable {
             if c.separateTail { room = c.fdnEnabled ? "分频镜像 + 八向 FDN 晚场" : "分频镜像 + 独立晚场" }
         }
         var measurements: [PCMObservation] = []
-        if let buffer { measurements.append(.sample(buffer,label:"SRC / 静态电平之后（双声道）")) }
+        if let buffer { measurements.append(.sample(buffer,label:c?.objectOptions != nil ? "R9 · Apple HQ 双耳" : "SRC / 静态电平之后（双声道）")) }
         if let channels {
             let labels = c?.nextMix != nil ? ["中置 C","左 L","右 R"] : channels.layout == .msThree ? ["Mid 中置", "Side 左", "−Side 右"] :
                 ["前左 L", "前右 R", "前中 C", "内左", "内右"]

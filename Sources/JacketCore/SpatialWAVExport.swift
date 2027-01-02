@@ -365,7 +365,7 @@ public enum SpatialWAVExport {
             path += abs(hp.sampleRate-reference.sampleRate) < 0.01 ? " · HpTF" : " · HpTF 采样率不符，已旁路"
         }
         return Result(frames:Int64(total),sampleRate:format.sampleRate,samplePeak:peak,signalPath:path,
-                      usedCustomRenderer:audio.usesPreparedBinauralBuffer)
+                      usedCustomRenderer:audio.usesPreparedBinauralBuffer && !s.spatial.usesObjectScene)
     }
 
     private static func failure(_ message:String) -> AudioPipelineError { .conversionFailed(message) }

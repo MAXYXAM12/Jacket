@@ -291,7 +291,18 @@ public enum AudioPipeline {
         // 增益等空间预处理；如启用峰值保护，随后检查生成的声源并预留 HRTF 余量。
         var spatialChannels: SpatialChannels?
         var spatialHeadroomGain: Float = 1
-        if let rolling {
+        var objectSummary:String?
+        if let options = spatial?.objectOptions {
+            work?.startedSpatial = true
+            do {
+                objectSummary = try R9.prepare(buffer,options:options,ceiling:peakProtection ? ceilingDb : nil,
+                    cancel:isCancelled,report:{ work?.stage($0) })
+            } catch R9.Failure.cancelled {
+                throw AudioPipelineError.cancelled
+            } catch {
+                throw AudioPipelineError.conversionFailed("R9 对象场景处理失败（支持 44.1 / 48 / 88.2 / 96 / 176.4 / 192 kHz）· " + String(describing:error))
+            }
+        } else if let rolling {
             try rolling.consume(written,final:true,publish:publish)
             spatialChannels = rolling.output
         } else if let spatial {
@@ -310,7 +321,8 @@ public enum AudioPipeline {
         if isCancelled() { throw AudioPipelineError.cancelled }
 
         work?.stage("记录已准备 PCM 的抽样诊断")
-        let completedTrace = trace(true,channels:spatialChannels)
+        var completedTrace = trace(true,channels:spatialChannels)
+        if let objectSummary { completedTrace.spatialParameters.append(objectSummary) }
         let dspElapsedMs = Date().timeIntervalSince(startedAt) * 1000
         let blockSize = 8_192
         let blockCount = max(1, Int(ceil(Double(buffer.frameLength) / Double(blockSize))))
@@ -329,6 +341,7 @@ public enum AudioPipeline {
             truncatedFrames: rendered.truncatedFrames,
             spatial: spatialChannels,
             spatialHeadroomGain: spatialHeadroomGain,
+            usesPreparedBinauralBuffer: objectSummary != nil,
             trace: completedTrace
         )
     }

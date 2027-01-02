@@ -28,6 +28,10 @@ public enum SpatialModelVersion {
 /// `SpatialSettings` coding or breaks partial preset decoding.
 public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     /// E6: calibration-driven constant-power panner & target-coherence ambient map.
+    public var objectScene = false
+    public var objectOnline = false
+    public var objectSend = 0.85
+    public var objectSpread = 1.0
     public var nextScene = false
     public var nextMix = 0.60
     public var parametricScene = false
@@ -38,12 +42,16 @@ public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case nextScene, nextMix, parametricScene, softYawLimit
+        case objectScene, objectOnline, objectSend, objectSpread, nextScene, nextMix, parametricScene, softYawLimit
     }
 
     public init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        objectScene = try c.decodeIfPresent(Bool.self, forKey: .objectScene) ?? false
+        objectOnline = try c.decodeIfPresent(Bool.self, forKey: .objectOnline) ?? false
+        objectSend = try c.decodeIfPresent(Double.self, forKey: .objectSend) ?? 0.85
+        objectSpread = try c.decodeIfPresent(Double.self, forKey: .objectSpread) ?? 1
         nextScene = try c.decodeIfPresent(Bool.self, forKey: .nextScene) ?? false
         nextMix = try c.decodeIfPresent(Double.self, forKey: .nextMix) ?? 0.60
         parametricScene = try c.decodeIfPresent(Bool.self, forKey: .parametricScene) ?? false
@@ -52,6 +60,8 @@ public struct SpatialExperimentOptions: Codable, Equatable, Sendable {
     }
 
     public mutating func normalize() {
+        objectSend = objectSend.isFinite ? min(1,max(0,objectSend)) : 0.85
+        objectSpread = objectSpread.isFinite ? min(1,max(0,objectSpread)) : 1
         nextMix = nextMix.isFinite ? min(1,max(0,nextMix)) : 0.60
     }
 }

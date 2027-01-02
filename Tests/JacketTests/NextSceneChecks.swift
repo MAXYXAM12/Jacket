@@ -84,5 +84,33 @@ import Foundation
         try expect((0..<n).allSatisfy { null[$0] == 0 },"anti-phase rejected")
         try expect(SpatialPreprocessor.process(stereo:src,config:config,isCancelled:{true}) == nil,"cancel")
     }
-    print("PASS Next R10")
+    var r9 = SpatialSettings()
+    r9.activateObjectScene()
+    let saved = try JSONDecoder().decode(SpatialSettings.self,from:JSONEncoder().encode(r9))
+    try expect(saved.usesObjectScene && saved.effectiveBackend == .hrtfHQ,"object preset")
+    try expect(saved.requiresPreparation(comparedTo:s),"distinct R10 cache")
+    var changed = saved
+    changed.experiments.objectSpread = 0
+    try expect(changed.requiresPreparation(comparedTo:saved),"R9 width invalidation")
+    for rate in [48000,96000] {
+        let input = dir.appendingPathComponent("input-\(rate).caf")
+        let dest = dir.appendingPathComponent("R9-\(rate).wav")
+        let options = SpatialExportSettings(spatial:saved)
+        let prepared = try await SpatialWAVExport.prepare(input,settings:options)
+        try expect(prepared.usesPreparedBinauralBuffer && prepared.spatial == nil,"pre-render exactly once")
+        let result = try await SpatialWAVExport.write(source:input,to:dest,settings:options)
+        try expect(result.samplePeak>0 && !result.usedCustomRenderer,"Apple HQ objects")
+        let file = try AVAudioFile(forReading:dest)
+        let out = try require(AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:prepared.buffer.frameLength),"read R9")
+        try file.read(into:out)
+        try expect(out.frameLength==prepared.buffer.frameLength && file.processingFormat.sampleRate==Double(rate),"R9 length")
+        var peak:Float = 0
+        for c in 0..<2 {
+            let a = prepared.buffer.floatChannelData![c], b = out.floatChannelData![c]
+            for i in 0..<Int(out.frameLength) { peak = max(peak,abs(a[i]-b[i])) }
+        }
+        print("R9CHECK playback/export",rate,peak)
+        try expect(peak<1e-5,"R9 offline repeatability")
+    }
+    print("PASS Next R10 and R9 objects")
 }

@@ -13,6 +13,9 @@ public enum SpatialPreprocessor {
         evidence: SpatialAudit.Evidence? = nil,
         isCancelled: () -> Bool = { false }
     ) -> SpatialChannels? {
+        // Dynamic objects are pre-rendered by AudioPipeline. Never interpret the
+        // layout carrier as M/S in legacy auxiliary analyzers.
+        guard config.objectOptions == nil else { return nil }
         let total = Int(stereo.frameLength)
         guard tailFrames >= 0, tailFrames < total else { return nil }
         let frames = total - tailFrames

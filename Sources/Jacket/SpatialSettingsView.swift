@@ -530,9 +530,10 @@ struct SpatialStudioView: View, Equatable {
     }
 
     private var nextSceneCard: some View {
-        SettingsCard("Jacket Next · R10", subtitle: "本地文件与 WAV 导出 · Apple HRTF HQ", systemImage: "waveform.path") {
+        SettingsCard("Jacket Next", subtitle: "本地文件与 WAV 导出 · Apple HRTF HQ", systemImage: "waveform.path") {
             HStack {
-                Button("Next 三路") { edit { $0.activateNextScene() } }
+                Button("R9 动态对象") { edit { $0.activateObjectScene() } }
+                Button("R10 三路") { edit { $0.activateNextScene() } }
                 Button("双音箱") { edit {
                     $0.enabled = true
                     $0.selectLayout(.directStereo)
@@ -554,7 +555,9 @@ struct SpatialStudioView: View, Equatable {
                 Spacer()
                 Text(draft.enabled ? draft.sceneTitle : "关闭").font(.caption).foregroundStyle(.secondary)
             }
-            if draft.usesNextScene {
+            if draft.usesObjectScene {
+                objectControls
+            } else if draft.usesNextScene {
                 HStack {
                     Text("中置发送上限")
                     Slider(value: binding(\.experiments.nextMix), in: 0...1, step: 0.05)
@@ -563,6 +566,24 @@ struct SpatialStudioView: View, Equatable {
                 Text("570–8300 Hz 内按声像分配中置。其余信号保留在左右音箱。外部实时输入使用双音箱。修改后请应用草稿。")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false, vertical:true)
             }
+        }
+    }
+
+    private var objectControls: some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                Text("对象发送")
+                Slider(value:binding(\.experiments.objectSend),in:0...1,step:0.05)
+                Text(String(format:"%.0f%%",draft.experiments.objectSend*100))
+            }
+            HStack {
+                Text("侧向展开")
+                Slider(value:binding(\.experiments.objectSpread),in:0...1,step:0.05)
+                Text(String(format:"%.0f%%",draft.experiments.objectSpread*100))
+            }
+            Toggle("R9-online · 交会时递推估计功率",isOn:binding(\.experiments.objectOnline))
+            Text("固定头位 · 整曲预渲染，分析期间需要等待。身份不确定的对象留在双声道底层。关闭侧向展开可对比单点渲染。外部输入使用双音箱。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }
 
@@ -590,7 +611,7 @@ struct SpatialStudioView: View, Equatable {
         switch layout {
         case .adaptive: return "自适应空间增强（推荐 · 分离前景与环境）"
         case .directStereo: return "虚拟双音箱（经典音箱摆位）"
-        case .msThree: return draft.usesNextScene ? "Next R10 · L/C/R" : "M/S 三路（强宽度 · 分频调侧）"
+        case .msThree: return draft.usesObjectScene ? "R9 动态对象" : draft.usesNextScene ? "Next R10 · L/C/R" : "M/S 三路（强宽度 · 分频调侧）"
         case .crossfeed: return "独立 Crossfeed（串音柔化 · 非 HRTF）"
         }
     }
@@ -613,7 +634,7 @@ struct SpatialStudioView: View, Equatable {
                 }
                 .id("param:layout")
 
-                Text(draft.usesNextScene ? "Next R10 · 前方三点声源，保留立体声残差" : draft.layout.detail)
+                Text(draft.usesObjectScene ? "R9 · 独立对象、多点宽度与立体声底层" : draft.usesNextScene ? "Next R10 · 前方三点声源，保留立体声残差" : draft.layout.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -1161,7 +1182,7 @@ extension SpatialStudioView {
                 .frame(maxWidth: 440, alignment: .leading)
             }
             .id("param:layout")
-            Text(draft.usesNextScene ? "Next R10 · 前方三点声源，保留立体声残差" : draft.layout.detail)
+            Text(draft.usesObjectScene ? "R9 · 独立对象、多点宽度与立体声底层" : draft.usesNextScene ? "Next R10 · 前方三点声源，保留立体声残差" : draft.layout.detail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

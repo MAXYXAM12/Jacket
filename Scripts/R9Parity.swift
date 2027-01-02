@@ -53,6 +53,36 @@ import Foundation
             }
             if i==3 { check(b.loss.count==5 && abs((b.loss.last ?? 0)+3.30521896)<0.001,"EM loss") }
         }
+        for i in [0,2,3,4] {
+            let x = signal(i)
+            let scene = try R9.analyze(x,rate:48000)
+            let bed = sqrt(scene.bed.reduce(0.0){$0+R9.norm(R9.V($1))})
+            print("R9CHECK route",i,scene.controls,scene.lanes.count,bed,scene.peak)
+            check(scene.lanes.count==[0,0,3,5,2][i],"lane count")
+            check(abs(bed-[33.24114,33.24046,32.48788,32.50172,32.44650][i])<0.035,"bed")
+            check(scene.peak<1e-6,"projection")
+            if i==0 { check(scene.bed==x,"uncertain bed") }
+            if i==3 {
+                let y = try R9.render(scene,R9.Options())
+                check(y.count==x.count && y.contains(where:{$0 != .zero}),"HQ")
+                var edit = R9.Options()
+                if let id = scene.controls.first { edit.placements[id] = .init(azimuth:15,elevation:10) }
+                let moved = try R9.render(scene,edit)
+                check(y != moved,"object placement")
+            }
+        }
+        let live = try R9.Live(count:2), x = signal(0)
+        var err = 0.0
+        for i in 0..<16 {
+            let y = try live.push(Array(x[(256*i)..<(256*i+256)]),pan:[-0.7,0.7])
+            for j in 0..<256 {
+                let expected = i<3 ? SIMD2<Float>.zero : x[(i-3)*256+j]
+                let delta = y[0][j]+y[1][j]+y[2][j]-expected
+                err = max(err,Double(abs(delta.x)),Double(abs(delta.y)))
+            }
+        }
+        print("R9CHECK live closure",err)
+        check(err<1e-6,"live")
         if errors>0 { exit(1) }
     }
 }

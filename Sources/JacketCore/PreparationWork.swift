@@ -50,7 +50,8 @@ public struct PlaybackPlan: Equatable, Sendable {
         else if peakProtection { progressiveBlockReason = "需要关闭电平页的整曲峰值余量" }
         else if !streaming { progressiveBlockReason = "需要流式分块分析" }
         else { progressiveBlockReason = nil }
-        if phaseBlock { reason = "PHASE 实时引擎采用整曲批次排程" }
+        if s.enabled && s.usesObjectScene { reason = "动态对象分析与 Apple HRTF HQ 整曲预渲染" }
+        else if phaseBlock { reason = "PHASE 实时引擎采用整曲批次排程" }
         else if let block = progressiveBlockReason { reason = peakProtection ? block : "整曲准备" }
         else if !s.progressiveStart { reason = "已选择完整准备后播放" }
         else { reason = "" }
@@ -73,6 +74,7 @@ public extension SpatialSettings {
     var signalPath: String {
         guard enabled else { return "原始立体声" }
         if layout == .crossfeed { return "L/R → Crossfeed → 双声道输出" }
+        if usesObjectScene { return "R9 场景分析 → 多对象反演 → 中心与边缘 + 立体声底层 → Apple HRTF HQ" }
         var steps: [String] = []
         switch layout {
         case .adaptive:
