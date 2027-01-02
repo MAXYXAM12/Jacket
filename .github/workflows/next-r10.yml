@@ -40,16 +40,22 @@ jobs:
           python - <<'PY'
           import numpy as np
           import scipy.io.wavfile as wav
-          wav.write("input.wav",48000,np.fromfile("probes/cross-773191.pcm","<f4").reshape(-1,2))
+          for name in ("cross","same_band"):
+              wav.write(name+".wav",48000,np.fromfile("probes/"+name+"-773191.pcm","<f4").reshape(-1,2))
           PY
-          ./r9lab input.wav scene --place 1 15 10 --scene --compare
-          ./r9lab input.wav online --solver R9-online --analyze
+          ./r9lab cross.wav scene --place 1 15 10 --scene --compare
+          # Only the new pair solver uses the optional recursive update.
+          ./r9lab cross.wav unchanged --solver R9-online --analyze
+          ./r9lab same_band.wav online --solver R9-online --analyze
           python - <<'PY'
           import json, pathlib, numpy as np
           from scipy.io.wavfile import read
           r=json.load(open("scene/report.json"))
           assert r["controls"]==[1,2] and r["hqRendered"] and r["remixPeak"]<1e-6
-          assert json.load(open("online/report.json"))["blocks"][0]["solver"]=="R9-online"
+          assert r["blocks"][0]["solver"]==json.load(open("unchanged/report.json"))["blocks"][0]["solver"]=="R6"
+          online=json.load(open("online/report.json"))
+          assert online["blocks"][0]["solver"]=="R9-online" and online["controls"]==[1]
+          assert not online["hqRendered"] and not pathlib.Path("online/binaural.wav").exists()
           assert pathlib.Path("scene/tracks.html").stat().st_size>1024
           for key in ("binaural","original","bed","stereo-HQ","point-HQ","block-0-direct"):
               hz,x=read("scene/"+key+".wav")
