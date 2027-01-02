@@ -33,20 +33,58 @@ import Foundation
     }
     struct Reference:Decodable {
         var name:String, seed:Int, solver:String, ids:[String], count:Int
-        var turn:Double?, norms:[Double], samples:[Double], bedNorm:Double
+        var turn:Double?, norms:[Double], samples:[Double], bedNorm:Double, dry:Double, parts:Double
+    }
+    // bench6.score specialized to two complete reference trajectories, using
+    // position and visibility for assignment (never waveform similarity).
+    static func score(_ b:R9.Block,_ url:URL,_ n:Int)throws->(Double,Double) {
+        let nt = (n+R9.step-1)/R9.step
+        let data = try Data(contentsOf:url)
+        var truth = R9.PCM(repeating:.zero,count:2*n+nt)
+        guard data.count==truth.count*8,b.images.count==2 else { throw R9.Failure.invalid }
+        _ = truth.withUnsafeMutableBytes{data.copyBytes(to:$0)}
+        var cost = [[Double]](repeating:[0,0],count:2)
+        for j in 0..<2 {
+            var energy = [Double](repeating:0,count:nt)
+            for i in 0..<n { energy[i/R9.step] += R9.norm(R9.V(truth[j*n+i])) }
+            let threshold = (energy.max() ?? 0)*0.0025
+            let active = (0..<nt).filter{energy[$0]>threshold}
+            for k in 0..<2 {
+                var hits = 0, diff = 0.0
+                for i in active {
+                    let d = abs(Double(truth[2*n+i][j])-b.tracks.paths[k][i])
+                    if d<=0.15 && b.tracks.seen[k][i] { hits += 1 }
+                    diff += min(d,1)
+                }
+                cost[j][k] = diff/Double(max(active.count,1))-Double(hits)/Double(nt)
+            }
+        }
+        let a = cost[0][0]+cost[1][1]<=cost[1][0]+cost[0][1] ? 0 : 1
+        var err = [Double](repeating:0,count:3), power = err
+        for i in 0..<n {
+            let l = truth[i], r = truth[n+i]
+            let p = b.images[a][i], q = b.images[1-a][i]
+            power[0] += R9.norm(R9.V(l)); power[1] += R9.norm(R9.V(r))
+            power[2] += R9.norm(R9.V(l+r))
+            err[0] += R9.norm(R9.V(p-l)); err[1] += R9.norm(R9.V(q-r))
+            err[2] += R9.norm(R9.V((p+q)-(l+r)))
+        }
+        return ((sqrt(err[0]/power[0])+sqrt(err[1]/power[1]))/2,sqrt(err[2]/power[2]))
     }
     static func verify(_ directory:String)throws {
         let refs = try JSONDecoder().decode([Reference].self,from:Data(contentsOf:URL(fileURLWithPath:"Scripts/R9Reference.json")))
         var mismatch = 0, grouped = 0, rejected = 0, independent = 0
         var maxTurn = 0.0, maxSample = 0.0, maxNorm = 0.0, maxBed = 0.0, maxRemix = 0.0
+        var parts = [Double](), dry = [Double](), largest = 0.0
         for r in refs {
             let url = URL(fileURLWithPath:directory).appendingPathComponent(r.name+"-"+String(r.seed)+".pcm")
             let data = try Data(contentsOf:url)
             var x = R9.PCM(repeating:.zero,count:data.count/8)
             _ = x.withUnsafeMutableBytes{data.copyBytes(to:$0)}
             var error = 0.0, sample = 0.0, score = 0.0, solver = ""
+            var block:R9.Block?
             let scene = try R9.analyze(x,rate:48000,inspect:{ _, b, _ in
-                solver = b.solver
+                block = b; solver = b.solver
                 score = abs((b.tracks.probability ?? -1)-(r.turn ?? -1))
                 if b.images.count != r.norms.count { error = 1; return }
                 for (j,y) in b.images.enumerated() {
@@ -62,6 +100,11 @@ import Foundation
                 }
             })
             let bed = sqrt(scene.bed.reduce(0.0){$0+R9.norm(R9.V($1))})
+            guard let block else {throw R9.Failure.invalid}
+            let (individual,direct) = try score(block,url.deletingPathExtension().appendingPathExtension("truth"),x.count)
+            let delta = max(abs(individual-r.parts),abs(direct-r.dry))
+            if !delta.isFinite || delta>0.0001 { print("R9CHECK score mismatch",r.name,r.seed,individual,direct); mismatch += 1 }
+            parts.append(individual); dry.append(direct); largest = max(largest,delta)
             let diff = abs(bed-r.bedNorm)
             if r.solver != solver || scene.controls.map({String($0)}) != r.ids || scene.lanes.count != r.count ||
                 error>0.003 || diff>0.003 || sample>0.0002 || score>0.0005 || scene.peak>1e-6 {
@@ -74,6 +117,7 @@ import Foundation
             maxTurn = max(maxTurn,score); maxSample = max(maxSample,sample)
             maxNorm = max(maxNorm,error); maxBed = max(maxBed,diff); maxRemix = max(maxRemix,scene.peak)
         }
+        print("R9CHECK median object/direct errors and largest delta",R9.quant(parts),R9.quant(dry),largest)
         print("R9CHECK holdout",refs.count,"mismatches",mismatch,"bed/grouped/separate",rejected,grouped,independent)
         print("R9CHECK maxima turn/sample/norm/bed/remix",maxTurn,maxSample,maxNorm,maxBed,maxRemix)
         if refs.count != 96 || mismatch>0 { exit(1) }

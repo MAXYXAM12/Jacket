@@ -83,5 +83,10 @@ if __name__ == "__main__":
     directory.mkdir(exist_ok=True)
     cases = json.loads(Path(__file__).with_name("R9Reference.json").read_text())
     for row in cases:
-        x, _, _ = sample(row["name"], row["seed"])
+        x, pan, stems = sample(row["name"], row["seed"])
         x.astype("<f4").tofile(directory / f"{row['name']}-{row['seed']}.pcm")
+        # Separate file for the independent scorer. Never passed to analyze().
+        with (directory / f"{row['name']}-{row['seed']}.truth").open("wb") as reference:
+            for stem in stems:
+                stem.astype("<f4").tofile(reference)
+            pan[::2560].astype("<f4").tofile(reference)
